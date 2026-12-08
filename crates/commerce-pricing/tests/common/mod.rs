@@ -1,5 +1,8 @@
 //! The `catalog` fixture of spec `catalog.md` 9 as in-memory snapshots and rates.
 
+// Each test file compiles this module on its own and uses only part of it, so the helpers a
+// file does not use are dead code there. `#[expect]` would fail in the files that use them all
+// (rust-best-practices 2.4), so this stays an `allow`.
 #![allow(dead_code)]
 
 use oxleaf_commerce_pricing::{

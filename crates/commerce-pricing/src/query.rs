@@ -55,6 +55,10 @@ impl Quantity {
     pub const ONE: Quantity = Quantity(1);
 
     /// A quantity of `value` units, at least 1.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidQuantity`] when `value` is 0 or below.
     pub fn new(value: i64) -> Result<Quantity, InvalidQuantity> {
         if value >= 1 {
             Ok(Quantity(value))
@@ -64,6 +68,7 @@ impl Quantity {
     }
 
     /// The number of units.
+    #[must_use]
     pub fn get(self) -> i64 {
         self.0
     }

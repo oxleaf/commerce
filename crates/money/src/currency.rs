@@ -16,6 +16,11 @@ pub struct Currency {
 
 impl Currency {
     /// Looks up an upper-case ISO 4217 code, such as `"EUR"`.
+    ///
+    /// # Errors
+    ///
+    /// [`MoneyError::UnknownCurrency`] when `code` is not an active ISO 4217 code in upper
+    /// case.
     pub fn from_code(code: &str) -> Result<Currency, MoneyError> {
         CURRENCIES
             .binary_search_by(|(candidate, _)| (*candidate).cmp(code))
@@ -27,11 +32,13 @@ impl Currency {
     }
 
     /// The three-letter code.
+    #[must_use]
     pub fn code(&self) -> &'static str {
         self.code
     }
 
     /// The number of decimals of the minor unit: 2 for EUR, 0 for JPY, 3 for KWD.
+    #[must_use]
     pub fn exponent(&self) -> u8 {
         self.exponent
     }

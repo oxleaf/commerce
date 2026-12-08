@@ -13,11 +13,13 @@ pub struct Rate(#[serde(with = "rust_decimal::serde::str")] Decimal);
 
 impl Rate {
     /// Wraps a decimal.
+    #[must_use]
     pub fn new(value: Decimal) -> Rate {
         Rate(value)
     }
 
     /// The decimal value.
+    #[must_use]
     pub fn value(&self) -> Decimal {
         self.0
     }
