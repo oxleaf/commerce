@@ -56,10 +56,21 @@ impl RoundingRule {
                 minor.round_dp_with_strategy(0, RoundingStrategy::MidpointAwayFromZero)
             }
             RoundingRule::Increment { step } => {
+                // Rounds on the exact remainder: dividing first can round the quotient to
+                // 28 digits and make a midpoint that the amount does not have.
                 let step = Decimal::from(step);
-                let steps = (minor / step)
-                    .round_dp_with_strategy(0, RoundingStrategy::MidpointAwayFromZero);
-                steps.checked_mul(step).ok_or(MoneyError::Overflow)?
+                let remainder = minor % step;
+                let toward_zero = minor - remainder;
+                if remainder.abs() * Decimal::TWO >= step {
+                    let away = if minor.is_sign_negative() {
+                        -step
+                    } else {
+                        step
+                    };
+                    toward_zero.checked_add(away).ok_or(MoneyError::Overflow)?
+                } else {
+                    toward_zero
+                }
             }
             RoundingRule::Ending { modulus, remainder } => {
                 let base = minor.ceil().to_i128().ok_or(MoneyError::Overflow)?;
