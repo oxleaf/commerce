@@ -19,3 +19,50 @@ core and, through the private workbench, the design of both.
 - **Client privacy:** describe agency client projects by their shape (for example "32-site
   multisite") instead of by name.
 - **Language:** write docs and code in English.
+
+## Workspace
+
+| Crate | Path | Rule |
+|---|---|---|
+| `oxleaf-money` | `crates/money` | Money, currencies, rates, rounding. No IO, no framework, no dependency on another crate of this workspace and no workspace inheritance, so it can move to its own repository (`oxleaf/money`) unchanged |
+| `oxleaf-commerce-pricing` | `crates/commerce-pricing` | Pure calculations: price resolution, rate selection, later tax and discounts. No IO: no `oxleaf`, `laravel`, `tokio`, HTTP client or clock |
+| `oxleaf-commerce` | `crates/commerce` | The Laravel Rust package that plugs commerce into Oxleaf |
+
+## The package crate
+
+`crates/commerce` follows the Laravel Rust package skeleton
+(`ryangjchandler/laravel-rust-package-skeleton`) and the framework's `packages.md`, without its
+routes, views and assets: commerce is headless, and its admin screens are declarative resources that
+core renders.
+
+- **Layout:** `src/lib.rs` holds only `mod` declarations and public exports (Rust skips a file no
+  `mod` line names, so `discover` never sees it); `src/provider.rs` only registers the package's
+  parts; `src/config.rs` holds `#[derive(Section)]` structs; `database/migrations/` with `build.rs`;
+  further modules as an application names them (`src/console/`, `src/services/`, `src/models/`,
+  `src/listeners/`).
+- **Features:** keep `laravel-rust` at `default-features = false` in `[dependencies]` and enable only
+  what commerce's own code uses; Cargo forces every feature here onto every site that installs
+  commerce. Features only tests need go in `[dev-dependencies]`.
+- **Shared names:** prefix everything commerce puts in a site's shared namespaces with `commerce`:
+  environment variables (`COMMERCE_`), tables (`commerce_`), commands (`commerce:`), and every key
+  registered with Oxleaf (`commerce.`, `commerce_`; core `actions.md` 3.5).
+- **Overridable defaults:** a site's own configuration runs after every provider and overrides
+  commerce's. Design defaults to be overridden.
+- **State through actions:** commerce writes its tables only inside the `execute` of its own actions;
+  commands, listeners, jobs and webhooks dispatch an action (core `actions.md` 3.5 rule 5).
+- **Packaging:** every file a compiled site needs at build time (migrations read by `migrations!`)
+  is listed in `include` in `Cargo.toml`.
+- **Tests:** integration tests live in `crates/commerce/tests/package.rs`, on a test application
+  built with `for_testing` and in-memory SQLite.
+- **Skills:** `.agents/skills/` (linked from `.claude/skills/`) holds `adding-migrations`,
+  `adding-commands` and `adding-configuration` for this crate.
+
+## Checks
+
+Before you finish a change, run these and fix what they report (CI runs the same):
+
+```shell
+cargo fmt --all
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
