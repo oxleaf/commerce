@@ -47,5 +47,5 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
    spec's ACs also need Postgres parity where storage is involved.
 
 Read the framework's `migrations.md` and `packages.md` for the pinned version
-(`node ../oxleaf/.agents/skills/writing-laravel-rust-apps/scripts/docs-path.mjs`). Then run
+(`(cd ../oxleaf && node .agents/skills/writing-laravel-rust-apps/scripts/docs-path.mjs)`). Then run
 `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace`.

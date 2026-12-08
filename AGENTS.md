@@ -20,6 +20,37 @@ core and, through the private workbench, the design of both.
   multisite") instead of by name.
 - **Language:** write docs and code in English.
 
+## Start every task up to date
+
+Two maintainers commit to these repositories. Before you start a task, run `sh scripts/sync.sh`:
+it fast-forwards commerce's `main` when it is checked out and clean, and runs
+`git pull --rebase && git wb pull --no-rebase` in `../oxleaf` when both its trees are clean;
+otherwise it only fetches and says what needs attention. Resolve what it reports before you begin.
+Claude Code sessions run it automatically through the SessionStart hook in
+`.claude/settings.json`; Codex and other agents run it themselves.
+
+## Sessions and workflows
+
+- Start Claude Code in this repository with `claude --add-dir ../oxleaf`, which gives access to
+  the workbench and core files. The Laravel Rust skills of core are symlinked into
+  `.agents/skills/` (`../../../oxleaf/.agents/skills/<name>`), so Claude Code and Codex load them
+  here too, from the one copy core keeps up to date; never copy them. The links need the
+  sibling layout of the README.
+- `rust-best-practices` (Apollo GraphQL, `.agents/skills/`, pinned in `skills-lock.json`; update
+  with `npx skills update`) applies to all Rust code here. Where it differs from the framework
+  docs, the specs or an AC convention (one test per AC with the spec's exact values), those win,
+  as in core.
+- `docs-path.mjs` of `writing-laravel-rust-apps` reads `cargo metadata` of the directory it runs
+  in. Until `oxleaf-commerce` depends on laravel-rust, run it from core:
+  `(cd ../oxleaf && node .agents/skills/writing-laravel-rust-apps/scripts/docs-path.mjs)`.
+- Workflows load only from `.claude/workflows/` of the directory a session starts in, so
+  `../oxleaf`'s `oxleaf-*` workflows are not available here, and must never be run for commerce:
+  they build core and commit on `main` of `oxleaf/cms`.
+- `commerce-slice-build` builds one slice `C-NN` of `docs/commerce/slices.md` and commits it on a
+  feature branch with the trailer `Slice: C-NN` (args `{"slice": "C-NN"}`, `"pr": true` to push
+  and open a PR). `commerce-review` reviews a branch or PR with Codex, Claude and a Laravel Rust
+  compatibility check, and changes nothing.
+
 ## Workspace
 
 | Crate | Path | Rule |
