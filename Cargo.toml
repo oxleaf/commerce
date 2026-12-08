@@ -12,8 +12,14 @@ repository = "https://github.com/oxleaf/commerce"
 [workspace.dependencies]
 oxleaf-commerce-pricing = { path = "crates/commerce-pricing" }
 oxleaf-money = { path = "crates/money" }
+# Instants (`at`, `observed_at`): the type `laravel::time::Timestamp` re-exports (laravel-rust 0.2.0
+# depends on jiff ^1.0.0 with `serde`).
+jiff = { version = "1.1.0", default-features = false, features = ["std", "serde"] }
 rust_decimal = { version = "1", default-features = false, features = ["std", "serde-with-str"] }
-schemars = { version = "1", default-features = false, features = ["derive", "std"] }
+# `uuid1` gives identifiers `format: uuid`, as in core (which pins schemars =1.2.3).
+schemars = { version = "1", default-features = false, features = ["derive", "std", "uuid1"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
+# Identifiers of variants, price lists, groups and companies; core pins uuid =1.29.3.
+uuid = { version = "1.29.3", default-features = false, features = ["std", "serde"] }

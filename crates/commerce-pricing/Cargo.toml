@@ -9,7 +9,13 @@ repository.workspace = true
 
 # This crate does no IO: no oxleaf, laravel, tokio, HTTP client or clock (spec/catalog.md 2).
 [dependencies]
+jiff.workspace = true
 oxleaf-money.workspace = true
+rust_decimal.workspace = true
 serde.workspace = true
 schemars.workspace = true
 thiserror.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
