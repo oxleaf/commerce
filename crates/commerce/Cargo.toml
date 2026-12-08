@@ -1,0 +1,13 @@
+[package]
+name = "oxleaf-commerce"
+description = "The Oxleaf Commerce extension: tables, actions, reads and providers."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+# Slice C-03 adds `oxleaf` (path `../oxleaf/crates/oxleaf`, TC-CAT-01) and `laravel`.
+[dependencies]
+oxleaf-commerce-pricing.workspace = true
+oxleaf-money.workspace = true
