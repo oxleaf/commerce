@@ -25,16 +25,28 @@ pub enum RoundingRule {
     /// To a whole minor unit, half away from zero.
     Minor,
     /// To the nearest multiple of `step` minor units, half away from zero (Swiss cash: 5).
-    Increment { step: u32 },
+    Increment {
+        /// The step in minor units, at least 1.
+        step: u32,
+    },
     /// Up to the smallest amount at or above the value whose minor units modulo `modulus`
     /// equal `remainder` (`.99` prices: modulus 100, remainder 99). It never rounds down,
     /// so a derived price never falls below its exact value.
-    Ending { modulus: u32, remainder: u32 },
+    Ending {
+        /// What the minor units are taken modulo, at least 1 (100 for a cent ending).
+        modulus: u32,
+        /// The ending the result has, below `modulus` (99 for .99).
+        remainder: u32,
+    },
 }
 
 impl RoundingRule {
     /// Checks the rule's numbers: a step or modulus of at least 1 and a remainder below
     /// the modulus.
+    ///
+    /// # Errors
+    ///
+    /// [`MoneyError::InvalidRule`] when one of those does not hold.
     pub fn validate(&self) -> Result<(), MoneyError> {
         let valid = match *self {
             RoundingRule::Minor => true,

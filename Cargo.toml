@@ -23,3 +23,13 @@ serde_json = "1"
 thiserror = "2"
 # Identifiers of variants, price lists, groups and companies; core pins uuid =1.29.3.
 uuid = { version = "1.29.3", default-features = false, features = ["std", "serde"] }
+
+# rust-best-practices 2.5: deny clippy's default set, warn on pedantic and missing docs. CI runs
+# clippy with -D warnings, so every warning fails the build. oxleaf-money repeats this block
+# because it inherits nothing from the workspace.
+[workspace.lints.rust]
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "warn", priority = -1 }

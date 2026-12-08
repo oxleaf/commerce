@@ -33,28 +33,44 @@ pub struct Money {
 
 impl Money {
     /// An amount of `minor` units of `currency`.
+    #[must_use]
     pub fn new(minor: i64, currency: Currency) -> Money {
         Money { minor, currency }
     }
 
     /// Adds an amount of the same currency.
+    ///
+    /// # Errors
+    ///
+    /// [`MoneyError::CurrencyMismatch`] when `other` has another currency, and
+    /// [`MoneyError::Overflow`] when the sum does not fit an `i64`.
     pub fn checked_add(self, other: Money) -> Result<Money, MoneyError> {
         self.same_currency(other)?;
         self.with_minor(self.minor.checked_add(other.minor))
     }
 
     /// Subtracts an amount of the same currency.
+    ///
+    /// # Errors
+    ///
+    /// [`MoneyError::CurrencyMismatch`] when `other` has another currency, and
+    /// [`MoneyError::Overflow`] when the difference does not fit an `i64`.
     pub fn checked_sub(self, other: Money) -> Result<Money, MoneyError> {
         self.same_currency(other)?;
         self.with_minor(self.minor.checked_sub(other.minor))
     }
 
     /// Multiplies by a whole quantity.
+    ///
+    /// # Errors
+    ///
+    /// [`MoneyError::Overflow`] when the product does not fit an `i64`.
     pub fn checked_mul(self, quantity: i64) -> Result<Money, MoneyError> {
         self.with_minor(self.minor.checked_mul(quantity))
     }
 
     /// The same amount as an exact value, to calculate with before rounding once.
+    #[must_use]
     pub fn to_exact(self) -> Exact {
         Exact {
             minor: Decimal::from(self.minor),
@@ -64,6 +80,10 @@ impl Money {
 
     /// The same amount in currency `to` at `rate` (units of `to` per unit of this
     /// currency), still unrounded.
+    ///
+    /// # Errors
+    ///
+    /// As [`Exact::convert`].
     pub fn convert(self, rate: Rate, to: Currency) -> Result<Exact, MoneyError> {
         self.to_exact().convert(rate, to)
     }
@@ -98,11 +118,17 @@ pub struct Exact {
 
 impl Exact {
     /// An exact amount of `minor` units of `currency`.
+    #[must_use]
     pub fn new(minor: Decimal, currency: Currency) -> Exact {
         Exact { minor, currency }
     }
 
     /// Rounds to whole minor units with `rule`.
+    ///
+    /// # Errors
+    ///
+    /// [`MoneyError::InvalidRule`] when `rule` is invalid ([`RoundingRule::validate`]), and
+    /// [`MoneyError::Overflow`] when the result does not fit an `i64`.
     pub fn round(&self, rule: RoundingRule) -> Result<Money, MoneyError> {
         Ok(Money {
             minor: rule.apply(self.minor)?,
@@ -111,6 +137,10 @@ impl Exact {
     }
 
     /// Multiplies by an exact factor, such as `1 + margin`, without rounding.
+    ///
+    /// # Errors
+    ///
+    /// [`MoneyError::Overflow`] when the product exceeds the range of a decimal.
     pub fn scaled(&self, factor: Rate) -> Result<Exact, MoneyError> {
         let minor = self
             .minor
@@ -124,6 +154,11 @@ impl Exact {
 
     /// Converts to currency `to` at `rate` (units of `to` per unit of this currency),
     /// without rounding: `minor / 10^exponent(from) × rate × 10^exponent(to)`.
+    ///
+    /// # Errors
+    ///
+    /// [`MoneyError::InvalidRate`] when `rate` is zero or below, and
+    /// [`MoneyError::Overflow`] when the result exceeds the range of a decimal.
     pub fn convert(&self, rate: Rate, to: Currency) -> Result<Exact, MoneyError> {
         if rate.value() <= Decimal::ZERO {
             return Err(MoneyError::InvalidRate);

@@ -52,6 +52,7 @@ pub enum PriceListAudience {
 
 impl PriceListAudience {
     /// The kind of list this audience makes.
+    #[must_use]
     pub fn kind(&self) -> PriceListKind {
         match self {
             PriceListAudience::Default => PriceListKind::Default,

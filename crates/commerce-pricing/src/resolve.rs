@@ -181,8 +181,15 @@ pub enum PriceError {
 /// rule.
 ///
 /// Every list passed over is in the result's `skipped`, or in [`NoPrice`] when no list
-/// gives a price. A derived price that cannot be calculated stops resolution with
-/// [`PriceError::CalculationFailed`].
+/// gives a price.
+///
+/// # Errors
+///
+/// - [`PriceError::NoPrice`] when no candidate list gives a price; it carries every list
+///   passed over with its reason.
+/// - [`PriceError::CalculationFailed`] when a derived price cannot be calculated from a
+///   list's stored data (an invalid rounding rule, a rate of zero or below, an overflow).
+///   Resolution stops there instead of falling through to a list of lower precedence.
 pub fn resolve_price(
     query: &PriceQuery,
     lists: &[PriceListSnapshot],
