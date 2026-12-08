@@ -1,4 +1,19 @@
-# Oxleaf Commerce
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/oxleaf/cms/main/docs/brand/oxleaf-logo-dark.svg">
+    <img src="https://raw.githubusercontent.com/oxleaf/cms/main/docs/brand/oxleaf-logo.svg" alt="Oxleaf" width="260">
+  </picture>
+</p>
+
+<h3 align="center">Commerce for Oxleaf.</h3>
+
+<p align="center">
+  <a href="https://github.com/oxleaf/cms">Oxleaf CMS</a> ·
+  <a href="https://github.com/oxleaf/workbench/blob/main/docs/commerce/core-needs.md">Core needs</a> ·
+  <a href="https://github.com/oxleaf/commerce/issues/new">Report an issue</a>
+</p>
+
+## About Oxleaf Commerce
 
 The pluggable e-commerce extension for [Oxleaf CMS](https://github.com/oxleaf/cms), built on Laravel
 Rust, the way Craft Commerce extends Craft. This repository is private and holds the code.
