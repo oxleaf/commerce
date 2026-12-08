@@ -19,3 +19,8 @@ pub use money::{Exact, Money};
 pub use rate::Rate;
 pub use rounding::RoundingRule;
 pub use rust_decimal::Decimal;
+
+/// Runs the examples of `README.md` as doc tests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;

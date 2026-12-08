@@ -10,10 +10,15 @@ use oxleaf_money::{Currency, Money, Rate, RoundingRule};
 let eur = Currency::from_code("EUR")?;
 let usd = Currency::from_code("USD")?;
 
-let price = Money::new(1995, eur);                                 // €19.95
-let exact = price.convert(Rate::from_str("1.0832")?, usd)?;      // 2160.984 cents, unrounded
-let shown = exact.round(RoundingRule::Ending { modulus: 100, remainder: 99 })?; // $21.99
+let price = Money::new(1995, eur); // €19.95
+let exact = price.convert(Rate::from_str("1.0832")?, usd)?; // 2160.984 cents, unrounded
+let shown = exact.round(RoundingRule::Ending { modulus: 100, remainder: 99 })?;
+
+assert_eq!(shown, Money::new(2199, usd)); // $21.99
+Ok::<(), Box<dyn std::error::Error>>(())
 ```
+
+The example is compiled and run as a doc test (`cargo test --doc`), so it cannot go stale.
 
 - **Money** is a whole number of minor units of one currency. Adding two currencies or
   overflowing an `i64` is an error, never a wrap.
