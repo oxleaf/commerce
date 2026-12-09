@@ -1,8 +1,76 @@
 //! Oxleaf Commerce: the extension that plugs commerce into Oxleaf.
 //!
-//! Empty until slice C-03 adds the configuration, tables and operations
-//! (`docs/commerce/slices.md` in the workbench). Money lives in [`oxleaf_money`], the
-//! pure price calculations in [`oxleaf_commerce_pricing`].
+//! A site installs it with two lines: [`Commerce`] in Oxleaf's `configure`, and
+//! [`CommerceServiceProvider`] after Oxleaf's provider, whose closure configures the purchasable
+//! content types and the [`Market`]s. Money lives in [`oxleaf_money`], the pure price calculations
+//! in [`oxleaf_commerce_pricing`].
 
+#![allow(
+    clippy::result_large_err,
+    reason = "the operations return oxleaf::Error, the error the dispatcher returns (spec 2.1)"
+)]
+
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "C-05's actions and reads delegate to the operations"
+    )
+)]
+mod catalog;
+mod config;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "C-05's actions and reads delegate to the operations"
+    )
+)]
+mod customers;
+mod extension;
+mod markets;
+mod messages;
+mod migration;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        unused_imports,
+        reason = "the operations of C-03 read and write them"
+    )
+)]
+mod models;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the operations of C-03 build on it, and C-05's actions delegate to them"
+    )
+)]
+mod ops;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "C-05's actions and reads delegate to the operations"
+    )
+)]
+mod prices;
+mod provider;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "C-04's import and C-05's actions and reads delegate to the operations"
+    )
+)]
+mod rates;
+#[cfg(test)]
+mod tests;
+
+pub use config::CommerceConfig;
+pub use extension::Commerce;
+pub use markets::{CommerceBuilder, Market};
 pub use oxleaf_commerce_pricing as pricing;
 pub use oxleaf_money as money;
+pub use provider::CommerceServiceProvider;

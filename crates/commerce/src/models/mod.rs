@@ -1,0 +1,27 @@
+//! The crate-private models of commerce's tables. No model type is public: a site reads and writes
+//! commerce's records only through its operations, which check their rules.
+//!
+//! A table with an `id` has a `#[model]`. A table whose primary key is several columns has a row
+//! struct deriving `db::FromRow` instead, since a model is addressed by one key; an operation
+//! writes those rows with `db::table(..).insert(values! {..})` and deletes them by filter.
+//!
+//! Reads chain `.use_write_connection()`, as core's stores do, so an operation sees the writes of
+//! its own transaction. Ids are [`laravel::str::Uuid`], the `uuid` crate's type, which an
+//! operation turns into the pricing crate's ids at the edge (`VariantId::from(variant.id)`).
+//! Decimals (a margin, a rate) are canonical decimal strings (spec catalog.md 3, rule 8): an
+//! operation parses them with the money crate.
+
+mod catalog;
+mod customers;
+mod prices;
+mod rates;
+
+pub(crate) use catalog::{
+    LeafState, OptionValue, ProductOption, Variant, VariantOptionValue, VariantStatus,
+};
+pub(crate) use customers::{Company, CustomerGroup};
+pub(crate) use prices::{
+    CurrencyMode, Price, PriceList, PriceListCurrency, PriceListKind, PriceListMarket,
+    PriceListStatus,
+};
+pub(crate) use rates::ExchangeRate;

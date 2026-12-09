@@ -8,11 +8,52 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The test kit of `oxleaf` builds its apps on the database `OXLEAF_TEST_DB` names; the
+        # package tests on `for_testing` apps stay on in-memory SQLite in both legs.
+        db: [sqlite, postgres]
+    services:
+      postgres:
+        image: postgres:19
+        env:
+          POSTGRES_USER: oxleaf
+          POSTGRES_HOST_AUTH_METHOD: trust
+        # The port and URL of core's test harness (harness.md 3.3).
+        ports:
+          - 54329:5432
+        options: >-
+          --health-cmd "pg_isready -U oxleaf"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      OXLEAF_TEST_DB: ${{ matrix.db }}
+      OXLEAF_TEST_PG_URL: postgres://oxleaf@127.0.0.1:54329/postgres
+    defaults:
+      run:
+        working-directory: commerce
     steps:
+      # The sibling layout of the README: `oxleaf` is a path dependency on `../oxleaf`
+      # (spec catalog.md 2, TC-CAT-01).
       - uses: actions/checkout@v4
+        with:
+          path: commerce
+      # oxleaf/cms is private: OXLEAF_CMS_TOKEN is a read-only token for it.
+      - uses: actions/checkout@v4
+        with:
+          repository: oxleaf/cms
+          token: ${{ secrets.OXLEAF_CMS_TOKEN }}
+          path: oxleaf
       # Installs the toolchain pinned in rust-toolchain.toml, the same one core uses.
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
-      - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets -- -D warnings
+        with:
+          workspaces: commerce -> target
+          key: ${{ matrix.db }}
+      - if: matrix.db == 'sqlite'
+        run: cargo fmt --all --check
+      - if: matrix.db == 'sqlite'
+        run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace

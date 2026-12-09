@@ -83,8 +83,10 @@ core renders.
   commands, listeners, jobs and webhooks dispatch an action (core `actions.md` 3.5 rule 5).
 - **Packaging:** every file a compiled site needs at build time (migrations read by `migrations!`)
   is listed in `include` in `Cargo.toml`.
-- **Tests:** integration tests live in `crates/commerce/tests/package.rs`, on a test application
-  built with `for_testing` and in-memory SQLite.
+- **Tests:** `crates/commerce/tests/package.rs` covers installing the package, on a test
+  application built with `for_testing` and in-memory SQLite. The operation and AC tests live in
+  `crates/commerce/src/tests/`, because the operations are crate-private, on
+  `oxleaf::testing::TestApp` (SQLite, or Postgres through `OXLEAF_TEST_DB`).
 - **Skills:** `.agents/skills/` (linked from `.claude/skills/`) holds `adding-migrations`,
   `adding-commands` and `adding-configuration` for this crate.
 

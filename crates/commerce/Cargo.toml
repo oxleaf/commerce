@@ -6,11 +6,29 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 repository.workspace = true
+readme = "README.md"
+# Every file a site compiles: `migrations!` reads database/migrations when the site builds.
+include = ["src/**", "database/migrations/**", "build.rs", "Cargo.toml", "README.md"]
 
-# Slice C-03 adds `oxleaf` (path `../oxleaf/crates/oxleaf`, TC-CAT-01) and `laravel`.
+# Only what commerce's own code uses: Cargo forces every feature enabled here onto every site that
+# installs commerce. `database` gives the schema builder and `migrations!`; the site picks the
+# driver. Without a driver neither `laravel-rust` nor `oxleaf` compiles, so the crate builds through
+# its test targets (see the workspace manifest).
 [dependencies]
+laravel-rust = { workspace = true, features = ["database"] }
+oxleaf.workspace = true
 oxleaf-commerce-pricing.workspace = true
 oxleaf-money.workspace = true
+rust_decimal.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_path_to_error.workspace = true
+
+# `testing` gives the test kit and both storage drivers (Postgres and SQLite).
+[dev-dependencies]
+oxleaf = { workspace = true, features = ["testing"] }
+serde_json.workspace = true
 
 [lints]
 workspace = true

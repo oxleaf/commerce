@@ -85,3 +85,31 @@ fn increment_rounding_decides_on_the_exact_remainder_not_a_rounded_quotient() {
         );
     }
 }
+
+#[test]
+fn a_rate_reads_its_decimal_string_exactly() {
+    let rate: Rate = serde_json::from_value(serde_json::json!("-1.0832")).unwrap();
+
+    assert_eq!(rate, Rate::from_str("-1.0832").unwrap());
+    assert_eq!(serde_json::to_value(rate).unwrap(), "-1.0832");
+}
+
+#[test]
+fn a_rate_with_more_digits_than_a_decimal_holds_is_refused_not_rounded() {
+    let over_precise = "1.00000000000000000000000000001";
+
+    let read = serde_json::from_value::<Rate>(serde_json::json!(over_precise));
+
+    assert!(read.is_err(), "{read:?}");
+}
+
+#[test]
+fn a_rate_outside_the_plain_decimal_form_is_refused() {
+    for text in [
+        "1e-2", "1E2", "+1.5", "1_000", ".5", "5.", "", "-", "1.2.3", " 1",
+    ] {
+        let read = serde_json::from_value::<Rate>(serde_json::json!(text));
+
+        assert!(read.is_err(), "{text:?}: {read:?}");
+    }
+}

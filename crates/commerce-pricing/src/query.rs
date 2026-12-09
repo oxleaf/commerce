@@ -43,11 +43,10 @@ pub enum CustomerContext {
 /// quantity tier. Always at least 1, so an empty or negative quantity cannot reach a
 /// calculation.
 ///
-/// Its wire form is the integer; reading a value below 1 fails.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
-)]
-#[serde(try_from = "i64", into = "i64")]
+/// Its wire form is the integer; reading a value below 1 fails as an integer out of range
+/// (`invalid value: integer `0`, expected an integer of at least 1`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize)]
+#[serde(into = "i64")]
 pub struct Quantity(i64);
 
 impl Quantity {
@@ -85,6 +84,18 @@ impl TryFrom<i64> for Quantity {
 impl From<Quantity> for i64 {
     fn from(quantity: Quantity) -> i64 {
         quantity.0
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Quantity {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Quantity, D::Error> {
+        let value = i64::deserialize(deserializer)?;
+        Quantity::new(value).map_err(|_| {
+            serde::de::Error::invalid_value(
+                serde::de::Unexpected::Signed(value),
+                &"an integer of at least 1",
+            )
+        })
     }
 }
 

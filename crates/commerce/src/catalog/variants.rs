@@ -1,0 +1,608 @@
+//! The variant writes (spec `catalog.md` 5.2 and 11): `CreateVariant`, `UpdateVariant`,
+//! `ReorderVariants`, `ArchiveVariant` and `UnarchiveVariant`.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use laravel::db::{self, col, values};
+use laravel::str::Uuid;
+use oxleaf::Error;
+use oxleaf::action::Outcome;
+use oxleaf::id::LeafId;
+use oxleaf::storage::Version;
+use oxleaf_commerce_pricing::VariantId;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use super::reads::{VariantView, view_of, views};
+use super::{
+    LoadedOption, SKU_INDEX, checked_variant, combination_taken, combinations_of, db_failed,
+    find_variant, next_version, options_of, sku_taken, taken_or_failed, variants_of,
+};
+use crate::messages;
+use crate::models::{LeafState, Variant, VariantStatus};
+use crate::ops::errors::{Problems, problem, validation_failed};
+use crate::ops::input::{Change, Sku, lost_race, stored_version};
+
+/// The table of variants.
+const VARIANTS: &str = "commerce_variants";
+use crate::ops::leaves::purchasable_leaf;
+use crate::ops::{OpCx, Target, changed};
+
+/// The input of `commerce_variant_create`: a variant of the purchasable `leaf` with one value of
+/// each of the leaf's options. It starts `active`, unless `status` says `inactive`.
+#[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CreateVariant {
+    pub(crate) leaf: LeafId,
+    pub(crate) sku: Sku,
+    /// The value of each option of the leaf: option handle to value handle.
+    #[serde(default)]
+    pub(crate) option_values: BTreeMap<String, String>,
+    pub(crate) status: Option<SettableStatus>,
+    /// In grams, from 0.
+    pub(crate) weight_g: Option<i32>,
+    /// In millimetres, from 0.
+    pub(crate) length_mm: Option<i32>,
+    /// In millimetres, from 0.
+    pub(crate) width_mm: Option<i32>,
+    /// In millimetres, from 0.
+    pub(crate) height_mm: Option<i32>,
+}
+
+/// The statuses an input may set; `archived` is set only by `ArchiveVariant` (spec 5.2, rule 5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum SettableStatus {
+    Active,
+    Inactive,
+}
+
+impl From<SettableStatus> for VariantStatus {
+    fn from(status: SettableStatus) -> VariantStatus {
+        match status {
+            SettableStatus::Active => VariantStatus::Active,
+            SettableStatus::Inactive => VariantStatus::Inactive,
+        }
+    }
+}
+
+impl CreateVariant {
+    /// Checks rules 1 to 3 of spec 5.2 against the stored state. Writes nothing.
+    ///
+    /// # Errors
+    ///
+    /// `NotFound` for a leaf no site has; `ValidationFailed` with the problems of the input, and
+    /// then with `option_values` / `commerce.variant.duplicate_combination`.
+    pub(crate) async fn validate(&self, cx: &OpCx<'_>) -> Result<(), Error> {
+        self.check(cx).await.map(drop)
+    }
+
+    /// Stores the variant last among the leaf's variants, at version 1, with its option values.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Self::validate`], checked again in the same transaction; `Internal` when
+    /// the database fails.
+    pub(crate) async fn execute(self, cx: &OpCx<'_>) -> Result<Outcome<VariantView>, Error> {
+        let values = self.check(cx).await?;
+        let leaf = self.leaf.as_uuid();
+        let position = variants_of(leaf)
+            .await?
+            .iter()
+            .map(|variant| variant.position)
+            .max()
+            .map_or(0, |last| last + 1);
+        let status: VariantStatus = self.status.unwrap_or(SettableStatus::Active).into();
+        let variant = laravel::model::create!(Variant {
+            leaf_id: leaf,
+            sku: self.sku.to_string(),
+            status,
+            leaf_state: LeafState::Present,
+            weight_g: self.weight_g,
+            length_mm: self.length_mm,
+            width_mm: self.width_mm,
+            height_mm: self.height_mm,
+            position,
+            version: 1,
+            created_at: cx.now,
+            updated_at: cx.now,
+        })
+        .await
+        .map_err(taken_or_failed(SKU_INDEX, "sku", messages::SKU_TAKEN))?;
+        link_values(variant.id, &values).await?;
+
+        let id = variant.id;
+        let view = view_of(variant).await?;
+        let label = view.sku.clone();
+        Ok(changed(view, Target::Variant, Some(id), label, json!({})))
+    }
+
+    /// The option values of the new variant, when the input is valid.
+    async fn check(&self, cx: &OpCx<'_>) -> Result<BTreeSet<Uuid>, Error> {
+        let mut problems = Problems::default();
+        let leaf_problem = purchasable_leaf(cx, self.leaf).await?;
+        let purchasable = leaf_problem.is_none();
+        if let Some(leaf_problem) = leaf_problem {
+            problems.push(leaf_problem);
+        }
+        if sku_taken(&self.sku, None).await? {
+            problems.add("sku", messages::SKU_TAKEN);
+        }
+        let values = if purchasable {
+            let options = options_of(self.leaf.as_uuid()).await?;
+            resolve_values(&options, &self.option_values, &mut problems)
+        } else {
+            None
+        };
+        check_measures(
+            &mut problems,
+            [
+                ("weight_g", self.weight_g),
+                ("length_mm", self.length_mm),
+                ("width_mm", self.width_mm),
+                ("height_mm", self.height_mm),
+            ],
+        );
+        problems.finish()?;
+
+        let values = values.unwrap_or_default();
+        if combination_taken(self.leaf.as_uuid(), &values, None).await? {
+            return Err(duplicate_combination("option_values"));
+        }
+        Ok(values)
+    }
+}
+
+/// The ids of the values `input` names, one of every option of `options` (spec 5.2, rule 3), or
+/// `None` after adding a problem at `option_values.<option>` for each option without a value,
+/// each value the option does not have, and each handle that is no option of the leaf.
+pub(crate) fn resolve_values(
+    options: &[LoadedOption],
+    input: &BTreeMap<String, String>,
+    problems: &mut Problems,
+) -> Option<BTreeSet<Uuid>> {
+    let mut values = BTreeSet::new();
+    let mut complete = true;
+    for option in options {
+        let path = format!("option_values.{}", option.option.handle);
+        let value = input
+            .get(&option.option.handle)
+            .map(|handle| option.values.iter().find(|value| &value.handle == handle));
+        match value {
+            None => {
+                problems.add(path, "validation.required");
+                complete = false;
+            }
+            Some(None) => {
+                problems.add(path, messages::OPTION_VALUE_UNKNOWN);
+                complete = false;
+            }
+            Some(Some(value)) => {
+                values.insert(value.id);
+            }
+        }
+    }
+    for handle in input.keys() {
+        if !options.iter().any(|option| &option.option.handle == handle) {
+            problems.add(format!("option_values.{handle}"), messages::OPTION_UNKNOWN);
+            complete = false;
+        }
+    }
+    complete.then_some(values)
+}
+
+/// `validation.intMin` with `min: 0` at each measure below 0.
+fn check_measures<const N: usize>(problems: &mut Problems, measures: [(&str, Option<i32>); N]) {
+    for (path, measure) in measures {
+        if measure.is_some_and(|measure| measure < 0) {
+            problems.push(problem(path, "validation.intMin").with("min", 0_i64));
+        }
+    }
+}
+
+/// `ValidationFailed` with `commerce.variant.duplicate_combination` at `path`.
+pub(crate) fn duplicate_combination(path: &str) -> Error {
+    validation_failed(vec![problem(path, messages::VARIANT_DUPLICATE_COMBINATION)])
+}
+
+/// Stores that the variant `variant` has the option values `values`.
+async fn link_values(variant: Uuid, values: &BTreeSet<Uuid>) -> Result<(), Error> {
+    if values.is_empty() {
+        return Ok(());
+    }
+    let rows: Vec<_> = values
+        .iter()
+        .map(|value| laravel::db::values! { variant_id: variant, option_value_id: *value })
+        .collect();
+    laravel::db::table("commerce_variant_option_values")
+        .insert(rows)
+        .await
+        .map_err(db_failed)?;
+    Ok(())
+}
+
+/// The input of `commerce_variant_update`: the fields to change. A field left out keeps its
+/// value; a measure set to `null` is cleared. An archived variant keeps its status until
+/// `UnarchiveVariant`.
+#[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct UpdateVariant {
+    pub(crate) variant: VariantId,
+    pub(crate) base_version: Version,
+    pub(crate) sku: Option<Sku>,
+    pub(crate) status: Option<SettableStatus>,
+    /// The value of each option of the leaf, all of them: option handle to value handle.
+    pub(crate) option_values: Option<BTreeMap<String, String>>,
+    #[serde(default)]
+    #[schemars(extend("x-oxleaf-nullable" = true))]
+    pub(crate) weight_g: Change<i32>,
+    #[serde(default)]
+    #[schemars(extend("x-oxleaf-nullable" = true))]
+    pub(crate) length_mm: Change<i32>,
+    #[serde(default)]
+    #[schemars(extend("x-oxleaf-nullable" = true))]
+    pub(crate) width_mm: Change<i32>,
+    #[serde(default)]
+    #[schemars(extend("x-oxleaf-nullable" = true))]
+    pub(crate) height_mm: Change<i32>,
+}
+
+/// What an [`UpdateVariant`] found valid: the stored variant and the option values it gets.
+struct VariantPlan {
+    stored: Variant,
+    values: Option<BTreeSet<Uuid>>,
+}
+
+impl UpdateVariant {
+    /// Checks the variant, its version and the fields against spec 5.2, rules 2 and 3.
+    ///
+    /// # Errors
+    ///
+    /// `NotFound`, `StaleVersion`, `ValidationFailed` with the problems, then
+    /// `option_values` / `commerce.variant.duplicate_combination`.
+    pub(crate) async fn validate(&self, _cx: &OpCx<'_>) -> Result<(), Error> {
+        self.check().await.map(drop)
+    }
+
+    /// Writes the fields that differ from the stored ones and moves the variant to its next
+    /// version. Nothing changes when every field is as stored.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Self::validate`], checked again; `StaleVersion` when another write changed
+    /// the variant meanwhile; `Internal` when the database fails.
+    pub(crate) async fn execute(self, cx: &OpCx<'_>) -> Result<Outcome<VariantView>, Error> {
+        let VariantPlan { stored, values } = self.check().await?;
+        let id = stored.id;
+        let mut changes: Vec<&str> = Vec::new();
+        let sku = self.sku.as_ref().filter(|sku| ***sku != stored.sku);
+        if sku.is_some() {
+            changes.push("sku");
+        }
+        let status = self
+            .status
+            .map(VariantStatus::from)
+            .filter(|status| *status != stored.status);
+        if status.is_some() {
+            changes.push("status");
+        }
+        let measures = [
+            ("weight_g", self.weight_g, stored.weight_g),
+            ("length_mm", self.length_mm, stored.length_mm),
+            ("width_mm", self.width_mm, stored.width_mm),
+            ("height_mm", self.height_mm, stored.height_mm),
+        ];
+        let measures: Vec<(&str, Option<i32>)> = measures
+            .into_iter()
+            .filter_map(|(name, input, now)| match input {
+                Change::Set(value) if value != now => Some((name, value)),
+                _ => None,
+            })
+            .collect();
+        changes.extend(measures.iter().map(|(name, _)| *name));
+        let values = match values {
+            Some(values) if values != *combinations_of(&[id]).await?.entry(id).or_default() => {
+                changes.push("option_values");
+                Some(values)
+            }
+            _ => None,
+        };
+        if changes.is_empty() {
+            return Ok(Outcome::unchanged(view_of(stored).await?));
+        }
+
+        next_version_of(cx, &stored, self.base_version).await?;
+        let row = || db::table(VARIANTS).filter(col("id").eq(id));
+        if let Some(sku) = sku {
+            row()
+                .update(values! { sku: sku.to_string() })
+                .await
+                .map_err(taken_or_failed(SKU_INDEX, "sku", messages::SKU_TAKEN))?;
+        }
+        if let Some(status) = status {
+            row()
+                .update(values! { status: status })
+                .await
+                .map_err(db_failed)?;
+        }
+        for (name, value) in measures {
+            let measure = match name {
+                "weight_g" => values! { weight_g: value },
+                "length_mm" => values! { length_mm: value },
+                "width_mm" => values! { width_mm: value },
+                _ => values! { height_mm: value },
+            };
+            row().update(measure).await.map_err(db_failed)?;
+        }
+        if let Some(values) = values {
+            db::table("commerce_variant_option_values")
+                .filter(col("variant_id").eq(id))
+                .delete()
+                .await
+                .map_err(db_failed)?;
+            link_values(id, &values).await?;
+        }
+
+        let view = view_of(find_variant(id).await?).await?;
+        let label = view.sku.clone();
+        Ok(changed(
+            view,
+            Target::Variant,
+            Some(id),
+            label,
+            json!({ "changed": changes }),
+        ))
+    }
+
+    async fn check(&self) -> Result<VariantPlan, Error> {
+        let stored = find_variant(self.variant.0).await?;
+        checked_variant(&stored, self.base_version)?;
+        let mut problems = Problems::default();
+        if let Some(sku) = &self.sku
+            && sku_taken(sku, Some(stored.id)).await?
+        {
+            problems.add("sku", messages::SKU_TAKEN);
+        }
+        if self.status.is_some() && stored.status == VariantStatus::Archived {
+            problems.add("status", messages::VARIANT_ARCHIVED);
+        }
+        let values = match &self.option_values {
+            Some(input) => {
+                let options = options_of(stored.leaf_id).await?;
+                resolve_values(&options, input, &mut problems)
+            }
+            None => None,
+        };
+        check_measures(
+            &mut problems,
+            [
+                ("weight_g", self.weight_g.value()),
+                ("length_mm", self.length_mm.value()),
+                ("width_mm", self.width_mm.value()),
+                ("height_mm", self.height_mm.value()),
+            ],
+        );
+        problems.finish()?;
+
+        if let Some(values) = &values
+            && stored.status != VariantStatus::Archived
+            && combination_taken(stored.leaf_id, values, Some(stored.id)).await?
+        {
+            return Err(duplicate_combination("option_values"));
+        }
+        Ok(VariantPlan { stored, values })
+    }
+}
+
+/// The input of `commerce_variants_reorder`: every variant of `leaf`, archived ones included, in
+/// their new order.
+#[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ReorderVariants {
+    pub(crate) leaf: LeafId,
+    pub(crate) variants: Vec<VariantId>,
+}
+
+/// What `commerce_variants_reorder` returns: the leaf's variants in their new order.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+pub(crate) struct ReorderedVariants {
+    pub(crate) items: Vec<VariantView>,
+}
+
+impl ReorderVariants {
+    /// Checks that `variants` names every variant of the leaf exactly once.
+    ///
+    /// # Errors
+    ///
+    /// `ValidationFailed` with `variants` / `commerce.variant.order_incomplete`.
+    pub(crate) async fn validate(&self, _cx: &OpCx<'_>) -> Result<(), Error> {
+        self.check().await.map(drop)
+    }
+
+    /// Gives each variant its place in `variants` as its position; each variant that moves goes
+    /// to its next version. Nothing changes when the order is as stored.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Self::validate`], checked again; `NotFound` or `StaleVersion` when another
+    /// write deleted or changed a variant that moves after it was read; `Internal` when the
+    /// database fails.
+    pub(crate) async fn execute(self, cx: &OpCx<'_>) -> Result<Outcome<ReorderedVariants>, Error> {
+        let stored = self.check().await?;
+        let mut moved = Vec::new();
+        for (position, id) in (0..).zip(&self.variants) {
+            let Some(variant) = stored.iter().find(|variant| variant.id == id.0) else {
+                continue;
+            };
+            if variant.position != position {
+                let written = db::table(VARIANTS)
+                    .filter(col("id").eq(variant.id) & col("version").eq(variant.version))
+                    .update(values! {
+                        position: position,
+                        version: next_version(variant.version)?,
+                        updated_at: cx.now,
+                    })
+                    .await
+                    .map_err(db_failed)?;
+                if written == 0 {
+                    let read = stored_version(variant.version)?;
+                    return Err(lost_race(VARIANTS, "variant", variant.id, read).await);
+                }
+                moved.push(variant.sku.clone());
+            }
+        }
+        let items = views(variants_of(self.leaf.as_uuid()).await?).await?;
+        if moved.is_empty() {
+            return Ok(Outcome::unchanged(ReorderedVariants { items }));
+        }
+        let label = items
+            .iter()
+            .map(|variant| variant.sku.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        Ok(changed(
+            ReorderedVariants { items },
+            Target::Variant,
+            None,
+            label,
+            json!({ "moved": moved }),
+        ))
+    }
+
+    async fn check(&self) -> Result<Vec<Variant>, Error> {
+        let stored = variants_of(self.leaf.as_uuid()).await?;
+        let listed: BTreeSet<Uuid> = self.variants.iter().map(|variant| variant.0).collect();
+        let complete = listed.len() == self.variants.len()
+            && listed.len() == stored.len()
+            && stored.iter().all(|variant| listed.contains(&variant.id));
+        if !complete {
+            return Err(validation_failed(vec![problem(
+                "variants",
+                messages::VARIANT_ORDER_INCOMPLETE,
+            )]));
+        }
+        Ok(stored)
+    }
+}
+
+/// The input of `commerce_variant_archive`: the variant stops being sold and is kept for the
+/// orders that refer to it (spec 5.2, rule 5). No-op when it is archived.
+#[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ArchiveVariant {
+    pub(crate) variant: VariantId,
+    pub(crate) base_version: Version,
+}
+
+/// The input of `commerce_variant_unarchive`: the archived variant returns as `inactive` (spec
+/// 5.2, rule 5). No-op when it is not archived.
+#[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct UnarchiveVariant {
+    pub(crate) variant: VariantId,
+    pub(crate) base_version: Version,
+}
+
+impl ArchiveVariant {
+    /// Checks the variant and its version.
+    ///
+    /// # Errors
+    ///
+    /// `NotFound`, `StaleVersion`.
+    pub(crate) async fn validate(&self, _cx: &OpCx<'_>) -> Result<(), Error> {
+        let stored = find_variant(self.variant.0).await?;
+        checked_variant(&stored, self.base_version).map(drop)
+    }
+
+    /// Sets the status `archived`.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Self::validate`], checked again; `Internal` when the database fails.
+    pub(crate) async fn execute(self, cx: &OpCx<'_>) -> Result<Outcome<VariantView>, Error> {
+        let stored = find_variant(self.variant.0).await?;
+        checked_variant(&stored, self.base_version)?;
+        set_status(cx, stored, self.base_version, VariantStatus::Archived).await
+    }
+}
+
+impl UnarchiveVariant {
+    /// Checks the variant, its version, and that no other variant of the leaf that is not
+    /// archived has its option values (spec 5.2, rule 3).
+    ///
+    /// # Errors
+    ///
+    /// `NotFound`, `StaleVersion`, then `variant` / `commerce.variant.duplicate_combination`.
+    pub(crate) async fn validate(&self, _cx: &OpCx<'_>) -> Result<(), Error> {
+        self.check().await.map(drop)
+    }
+
+    /// Sets the status `inactive`.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Self::validate`], checked again; `Internal` when the database fails.
+    pub(crate) async fn execute(self, cx: &OpCx<'_>) -> Result<Outcome<VariantView>, Error> {
+        let stored = self.check().await?;
+        if stored.status != VariantStatus::Archived {
+            return Ok(Outcome::unchanged(view_of(stored).await?));
+        }
+        set_status(cx, stored, self.base_version, VariantStatus::Inactive).await
+    }
+
+    async fn check(&self) -> Result<Variant, Error> {
+        let stored = find_variant(self.variant.0).await?;
+        checked_variant(&stored, self.base_version)?;
+        if stored.status == VariantStatus::Archived {
+            let values = combinations_of(&[stored.id])
+                .await?
+                .remove(&stored.id)
+                .unwrap_or_default();
+            if combination_taken(stored.leaf_id, &values, Some(stored.id)).await? {
+                return Err(duplicate_combination("variant"));
+            }
+        }
+        Ok(stored)
+    }
+}
+
+/// Gives `stored` the status `status` at its next version; no-op when it has it.
+async fn set_status(
+    cx: &OpCx<'_>,
+    stored: Variant,
+    base: Version,
+    status: VariantStatus,
+) -> Result<Outcome<VariantView>, Error> {
+    if stored.status == status {
+        return Ok(Outcome::unchanged(view_of(stored).await?));
+    }
+    let id = stored.id;
+    next_version_of(cx, &stored, base).await?;
+    db::table("commerce_variants")
+        .filter(col("id").eq(id))
+        .update(values! { status: status })
+        .await
+        .map_err(db_failed)?;
+    let view = view_of(find_variant(id).await?).await?;
+    let label = view.sku.clone();
+    Ok(changed(view, Target::Variant, Some(id), label, json!({})))
+}
+
+/// Moves `stored` to its next version at the operation's now, when its stored version still is
+/// `base`.
+///
+/// # Errors
+///
+/// `NotFound` when another write deleted it meanwhile; `StaleVersion` with the version another
+/// write gave it.
+async fn next_version_of(cx: &OpCx<'_>, stored: &Variant, base: Version) -> Result<(), Error> {
+    let written = db::table(VARIANTS)
+        .filter(col("id").eq(stored.id) & col("version").eq(stored.version))
+        .update(values! { version: next_version(stored.version)?, updated_at: cx.now })
+        .await
+        .map_err(db_failed)?;
+    if written == 0 {
+        return Err(lost_race(VARIANTS, "variant", stored.id, base).await);
+    }
+    Ok(())
+}
