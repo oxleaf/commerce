@@ -138,22 +138,29 @@ pub(crate) async fn currencies_of(id: Uuid) -> Result<BTreeMap<Currency, Offered
         .get()
         .await
         .map_err(db_failed)?;
-    rows.into_iter()
-        .map(|row| {
-            let margin = row
-                .margin
-                .as_deref()
-                .map(str::parse::<Rate>)
-                .transpose()
-                .map_err(errors::internal)?;
-            let offered = OfferedCurrency {
-                mode: row.mode,
-                margin,
-                rounding: row.rounding,
-            };
-            Ok((stored_currency(&row.currency)?, offered))
-        })
-        .collect()
+    rows.iter().map(offered_currency).collect()
+}
+
+/// The offered currency a stored row describes.
+///
+/// # Errors
+///
+/// `Internal` when the stored code or margin cannot be read.
+pub(crate) fn offered_currency(
+    row: &PriceListCurrency,
+) -> Result<(Currency, OfferedCurrency), Error> {
+    let margin = row
+        .margin
+        .as_deref()
+        .map(str::parse::<Rate>)
+        .transpose()
+        .map_err(errors::internal)?;
+    let offered = OfferedCurrency {
+        mode: row.mode,
+        margin,
+        rounding: row.rounding,
+    };
+    Ok((stored_currency(&row.currency)?, offered))
 }
 
 /// The currency of a stored code.
