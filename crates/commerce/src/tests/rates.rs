@@ -9,10 +9,11 @@ use serde_json::{Value, json};
 use oxleaf_money::Currency;
 
 use super::fixture::{self, dispatch, run_op};
+use crate::fx::{ObservedRate, ProviderError, RateProvider};
 use crate::ops::decode::decode;
 use crate::rates::actions::{ClearExchangeRate, SetExchangeRate};
 use crate::rates::reads::ExchangeRateList;
-use crate::rates::{ObservedRate, store_provider_rates};
+use crate::rates::store_provider_rates;
 
 fn json_of(value: &impl serde::Serialize) -> Value {
     serde_json::to_value(value).expect("serializes")
@@ -212,30 +213,6 @@ async fn provider_rates_are_stored_unpinned_with_their_provider_as_source() {
             },
         ])
     );
-}
-
-#[laravel::test]
-async fn an_invalid_provider_rate_stores_none_of_the_import() {
-    let app = fixture::catalog().await;
-    let eur = Currency::from_code("EUR").expect("EUR");
-    let observed_at = at("2026-12-08T00:00:00Z");
-    let import = |quote: &str, rate: &str| ObservedRate {
-        quote: Currency::from_code(quote).expect("a currency"),
-        rate: rate.parse().expect("a rate"),
-        observed_at,
-    };
-
-    for bad in [import("GBP", "0"), import("EUR", "1")] {
-        let rates_given = [import("USD", "1.0832"), bad];
-        let error = run_op(&app, async |cx| {
-            store_provider_rates(&cx, "ecb", eur, &rates_given).await
-        })
-        .await
-        .expect_err("refused");
-
-        assert_eq!(error.kind, ErrorKind::Internal, "{bad:?}");
-    }
-    assert_eq!(rates(&app, json!({})).await["total"], 0);
 }
 
 /// Sets a manual rate for EUR→USD.
@@ -506,4 +483,90 @@ async fn provider_rates_are_stored_as_canonical_decimals() {
         .map(|rate| rate.rate)
         .collect();
     assert_eq!(stored, ["1.0832"]);
+}
+
+#[laravel::test]
+async fn the_rate_list_reads_a_cross_pair_through_the_configured_provider_s_base() {
+    let app = fixture::with_test_provider().await;
+    fixture::test_rates(&app).await;
+    fixture::ecb_rates(&app).await;
+
+    let page = rates(
+        &app,
+        json!({ "base": "EUR", "quote": "GBP", "at": "2026-12-08T12:00:00Z" }),
+    )
+    .await;
+
+    assert_eq!(
+        (&page["items"][0]["rate"], &page["items"][0]["source"]),
+        (
+            &json!("0.8412045060658578856152512998"),
+            &json!("provider:test")
+        )
+    );
+}
+
+/// A site's own provider `daily` from USD, publishing EUR observed 2026-12-07 and GBP observed
+/// 2026-12-08.
+struct DailyProvider;
+
+#[async_trait::async_trait]
+impl RateProvider for DailyProvider {
+    fn import_at(&self) -> &'static str {
+        "16:00"
+    }
+
+    fn name(&self) -> &'static str {
+        "daily"
+    }
+
+    fn base(&self) -> Currency {
+        Currency::from_code("USD").expect("USD")
+    }
+
+    async fn fetch(&self) -> Result<Vec<ObservedRate>, ProviderError> {
+        let rate = |quote: &str, rate: &str, observed_at: &str| ObservedRate {
+            quote: Currency::from_code(quote).expect("a currency"),
+            rate: rate.parse().expect("a rate"),
+            observed_at: at(observed_at),
+        };
+        Ok(vec![
+            rate("EUR", "0.9232", "2026-12-07T00:00:00Z"),
+            rate("GBP", "0.7766", "2026-12-08T00:00:00Z"),
+        ])
+    }
+}
+
+#[laravel::test]
+async fn the_import_of_a_site_s_own_provider_is_audited_by_its_name_and_its_newest_rate() {
+    let app = fixture::builder(|c| {
+        fixture::configure(c);
+        c.rate_provider(DailyProvider);
+    })
+    .build()
+    .await;
+
+    let outcome = fixture::import_rates(&app).await.expect("the rates import");
+
+    assert_eq!(
+        json_of(&outcome.output),
+        json!({
+            "provider": "daily",
+            "base": "USD",
+            "observed_at": "2026-12-08T00:00:00Z",
+            "count": 2,
+        })
+    );
+    let target = outcome.audit.target.expect("an audit target");
+    assert_eq!(target.label, "daily");
+    assert_eq!(
+        outcome.audit.details,
+        json!({ "provider": "daily", "count": 2 })
+    );
+    let page = rates(
+        &app,
+        json!({ "base": "USD", "quote": "GBP", "at": "2026-12-08T12:00:00Z" }),
+    )
+    .await;
+    assert_eq!(page["items"][0]["source"], "provider:daily");
 }

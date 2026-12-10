@@ -218,6 +218,11 @@ impl JsonSchema for WireTime {
 pub(crate) struct BoundedVec<T, const MAX: usize>(Vec<T>);
 
 impl<T, const MAX: usize> BoundedVec<T, MAX> {
+    /// `rows`, or `None` when there are more than `MAX`.
+    pub(crate) fn new(rows: Vec<T>) -> Option<Self> {
+        (rows.len() <= MAX).then_some(BoundedVec(rows))
+    }
+
     /// The rows.
     pub(crate) fn into_inner(self) -> Vec<T> {
         self.0

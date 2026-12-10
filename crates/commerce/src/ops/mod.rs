@@ -13,6 +13,8 @@ pub(crate) mod decode;
 pub(crate) mod errors;
 pub(crate) mod input;
 pub(crate) mod leaves;
+#[cfg(test)]
+mod run;
 pub(crate) mod time;
 
 use laravel::str::Uuid;
@@ -23,6 +25,9 @@ use oxleaf::storage::StorageRead;
 use serde_json::Value;
 
 use crate::markets::CommerceSettings;
+
+#[cfg(test)]
+pub(crate) use run::run_in_transaction;
 
 /// What every operation runs with: the moment it runs at, who runs it, core's storage for reading
 /// leaves, and the checked configuration. C-05 builds it from the `ActionCx` or `ReadCx`; the

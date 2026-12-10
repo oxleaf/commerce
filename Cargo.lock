@@ -2595,15 +2595,18 @@ dependencies = [
 name = "oxleaf-commerce"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "laravel-rust",
  "oxleaf",
  "oxleaf-commerce-pricing",
  "oxleaf-money",
+ "quick-xml",
  "rust_decimal",
  "schemars",
  "serde",
  "serde_json",
  "serde_path_to_error",
+ "thiserror",
 ]
 
 [[package]]

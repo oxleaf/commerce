@@ -58,6 +58,18 @@ pub(crate) fn serialize_option<S: Serializer>(
     }
 }
 
+/// `#[serde(deserialize_with = "crate::ops::time::deserialize")]`: a time in its JSON form.
+///
+/// # Errors
+///
+/// A value that is no RFC 3339 time, which core's decoder reports with the code `format`.
+pub(crate) fn deserialize<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Timestamp, D::Error> {
+    let text = String::deserialize(deserializer)?;
+    parse(&text).map_err(serde::de::Error::custom)
+}
+
 /// `#[serde(default, deserialize_with = "crate::ops::time::deserialize_option")]`: an optional time
 /// in its JSON form.
 ///
