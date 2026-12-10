@@ -64,7 +64,7 @@ impl PriceResolve {
         let customer = self.customer().await?;
         let variant = find_variant(self.variant.0).await?;
         let provider = configured_provider();
-        let lists = load_price_lists(variant.id).await?;
+        let lists = load_price_lists(variant.id, customer).await?;
         let rates = load_rates(provider.name, provider.base).await?;
         let query = PriceQuery {
             variant: VariantId(variant.id),

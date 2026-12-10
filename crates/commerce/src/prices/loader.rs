@@ -9,9 +9,9 @@ use laravel::db::{self, col};
 use laravel::str::Uuid;
 use oxleaf::Error;
 use oxleaf_commerce_pricing::{
-    CompanyId, CurrencyMode as PricingMode, CurrencyOffer, CustomerGroupId, ExchangeRate as Stored,
-    MarketHandle, PriceListAudience, PriceListId, PriceListSnapshot, PriceListStatus as Status,
-    PriceRow, Quantity, RateSet, VariantId,
+    CompanyId, CurrencyMode as PricingMode, CurrencyOffer, CustomerContext, CustomerGroupId,
+    ExchangeRate as Stored, MarketHandle, PriceListAudience, PriceListId, PriceListSnapshot,
+    PriceListStatus as Status, PriceRow, Quantity, RateSet, VariantId,
 };
 use oxleaf_money::{Currency, Money};
 
@@ -23,26 +23,48 @@ use crate::models::{
 };
 use crate::ops::errors;
 
-/// Every price list as a snapshot with only the prices of `variant`, by handle. The lists are not
-/// filtered: `resolve_price` decides which are candidates, and names every other one in its
-/// explanation.
+/// Every price list for `customer` as a snapshot with only the prices of `variant`, by handle:
+/// the `default` lists, and the lists of the customer's group and company (spec 9.2). A list for
+/// another customer is never read, so no explanation can name it. Of the lists read,
+/// `resolve_price` decides which are candidates, and names every other one in its explanation.
 ///
-/// Because every list is read, their markets and currencies are read whole, and the prices of
-/// `variant` across all lists at once: four queries, however many lists there are.
+/// Their markets, currencies and prices of `variant` are read for all of them at once: four
+/// queries, however many lists there are.
 ///
 /// # Errors
 ///
 /// `Internal` when the database fails or holds a list that breaks spec 7.1: an audience id that
 /// does not match its kind, a `derived_margin` currency without a margin, a code or a quantity no
 /// snapshot can hold.
-pub(crate) async fn load_price_lists(variant: Uuid) -> Result<Vec<PriceListSnapshot>, Error> {
+pub(crate) async fn load_price_lists(
+    variant: Uuid,
+    customer: CustomerContext,
+) -> Result<Vec<PriceListSnapshot>, Error> {
+    let default = PriceList::kind.eq(PriceListKind::Default);
+    let group_list = |group: CustomerGroupId| {
+        PriceList::kind.eq(PriceListKind::Group) & PriceList::customer_group_id.eq(group.0)
+    };
+    let audience = match customer {
+        CustomerContext::Anonymous => default,
+        CustomerContext::Group(group) => default | group_list(group),
+        CustomerContext::Company { id, group } => {
+            let own = default
+                | (PriceList::kind.eq(PriceListKind::Company) & PriceList::company_id.eq(id.0));
+            match group {
+                Some(group) => own | group_list(group),
+                None => own,
+            }
+        }
+    };
     let lists = PriceList::query()
         .use_write_connection()
+        .filter(audience)
         .order_by(PriceList::handle.asc())
         .get()
         .await
         .map_err(db_failed)?;
-    let mut children = Children::load(variant).await?;
+    let ids: Vec<Uuid> = lists.iter().map(|list| list.id).collect();
+    let mut children = Children::load(variant, &ids).await?;
     lists
         .into_iter()
         .map(|list| {
@@ -57,7 +79,7 @@ pub(crate) async fn load_price_lists(variant: Uuid) -> Result<Vec<PriceListSnaps
         .collect()
 }
 
-/// The markets, offered currencies and prices of one variant of every price list, by list id.
+/// The markets, offered currencies and prices of one variant of some price lists, by list id.
 struct Children {
     markets: HashMap<Uuid, Vec<String>>,
     currencies: HashMap<Uuid, Vec<PriceListCurrency>>,
@@ -65,23 +87,32 @@ struct Children {
 }
 
 impl Children {
-    /// Every list's markets in market order and offered currencies, and every list's prices of
-    /// `variant` by currency and quantity.
-    async fn load(variant: Uuid) -> Result<Children, Error> {
+    /// The markets in market order and the offered currencies of the lists `ids`, and their
+    /// prices of `variant` by currency and quantity.
+    async fn load(variant: Uuid, ids: &[Uuid]) -> Result<Children, Error> {
+        if ids.is_empty() {
+            return Ok(Children {
+                markets: HashMap::new(),
+                currencies: HashMap::new(),
+                prices: HashMap::new(),
+            });
+        }
         let markets: Vec<PriceListMarket> = db::table("commerce_price_list_markets")
             .use_write_connection()
+            .filter(col("price_list_id").is_in(ids))
             .order_by(col("market"))
             .get()
             .await
             .map_err(db_failed)?;
         let currencies: Vec<PriceListCurrency> = db::table("commerce_price_list_currencies")
             .use_write_connection()
+            .filter(col("price_list_id").is_in(ids))
             .get()
             .await
             .map_err(db_failed)?;
         let prices: Vec<Price> = db::table("commerce_prices")
             .use_write_connection()
-            .filter(col("variant_id").eq(variant))
+            .filter(col("variant_id").eq(variant) & col("price_list_id").is_in(ids))
             .order_by(col("currency"))
             .order_by(col("min_quantity"))
             .get()

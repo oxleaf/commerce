@@ -9,7 +9,7 @@ use serde_json::json;
 #[test]
 fn a_derived_price_serializes_with_the_members_of_the_explanation() {
     let price = resolve_price(
-        &query(HO_RED, 1, "USD", ANONYMOUS),
+        &query(HO_RED, 1, "USD", ACME_CUSTOMER),
         &catalog(),
         &catalog_rates(),
     )

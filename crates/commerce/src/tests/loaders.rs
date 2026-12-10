@@ -6,8 +6,8 @@ use laravel::time::Timestamp;
 use oxleaf::action::ErrorKind;
 use oxleaf::testing::TestApp;
 use oxleaf_commerce_pricing::{
-    CurrencyMode, CurrencyOffer, ExchangeRate, MarketHandle, PriceListAudience, PriceListSnapshot,
-    PriceListStatus, PriceRow, Quantity, RateSet, RateSource, VariantId,
+    CurrencyMode, CurrencyOffer, CustomerContext, ExchangeRate, MarketHandle, PriceListAudience,
+    PriceListSnapshot, PriceListStatus, PriceRow, Quantity, RateSet, RateSource, VariantId,
 };
 use oxleaf_money::{Currency, Money, RoundingRule};
 use serde_json::{Value, json};
@@ -32,6 +32,15 @@ fn eur(minor: i64) -> Money {
     Money {
         minor,
         currency: currency("EUR"),
+    }
+}
+
+/// Acme of the fixture: the company of the list `acme`, in the group of the list `dealers`, so
+/// every list of the fixture is for it.
+fn acme_customer(dealers: &PriceListView, acme: &PriceListView) -> CustomerContext {
+    CustomerContext::Company {
+        id: acme.company.expect("a company list"),
+        group: dealers.customer_group,
     }
 }
 
@@ -80,7 +89,7 @@ async fn the_price_lists_load_as_snapshots_with_only_the_variant_s_prices() {
     };
 
     let lists = app
-        .scope(async || load_price_lists(red).await)
+        .scope(async || load_price_lists(red, acme_customer(&dealers, &acme)).await)
         .await
         .expect("loaded");
 
@@ -155,7 +164,7 @@ async fn a_list_s_status_priority_and_fixed_currencies_load_as_stored() {
     .expect("a USD price");
 
     let lists = app
-        .scope(async || load_price_lists(red).await)
+        .scope(async || load_price_lists(red, CustomerContext::Anonymous).await)
         .await
         .expect("loaded");
 
@@ -286,11 +295,30 @@ async fn the_resolve_read_gives_ac_price_01_s_price_on_the_fixture() {
             "tier": { "min_quantity": 1 },
             "source": "stored",
             "derivation": null,
-            "skipped": [
-                { "handle": "acme", "kind": "company", "reason": "other_customer" },
-                { "handle": "dealers", "kind": "group", "reason": "other_customer" },
-            ],
+            "skipped": [],
         })
+    );
+}
+
+#[laravel::test]
+async fn only_the_lists_for_the_customer_load() {
+    let app = fixture::catalog().await;
+    let [_, dealers, _] = fixture::complete(&app).await;
+    let red = fixture::variant_id(&app, "HO-RED").await;
+    let handles = async |customer| {
+        app.scope(async || load_price_lists(red, customer).await)
+            .await
+            .expect("loaded")
+            .into_iter()
+            .map(|list| list.handle)
+            .collect::<Vec<_>>()
+    };
+    let group = dealers.customer_group.expect("a group list");
+
+    assert_eq!(handles(CustomerContext::Anonymous).await, ["retail"]);
+    assert_eq!(
+        handles(CustomerContext::Group(group)).await,
+        ["dealers", "retail"]
     );
 }
 
@@ -425,8 +453,7 @@ async fn no_price_is_not_found_with_the_lists_passed_over_in_its_message() {
         error.to_json(),
         json!({ "error": {
             "kind": "not_found",
-            "message": "There is no price. The lists passed over: acme (company): other_customer, \
-                        dealers (group): other_customer, retail (default): no_price.",
+            "message": "There is no price. The lists passed over: retail (default): no_price.",
             "resource": "price",
         }})
     );
@@ -534,9 +561,13 @@ async fn the_resolve_read_does_not_find_what_does_not_exist() {
 #[laravel::test]
 async fn a_stored_list_that_breaks_its_rules_does_not_load() {
     let app = fixture::catalog().await;
-    let [retail, dealers, _] = fixture::complete(&app).await;
+    let [retail, dealers, acme] = fixture::complete(&app).await;
     let red = fixture::variant_id(&app, "HO-RED").await;
-    let load = async || app.scope(async || load_price_lists(red).await).await;
+    let customer = acme_customer(&dealers, &acme);
+    let load = async || {
+        app.scope(async || load_price_lists(red, customer).await)
+            .await
+    };
     let corrupt = async |table: &str, filter: db::Condition, values: db::Values| {
         app.scope(async || db::table(table).filter(filter).update(values).await)
             .await

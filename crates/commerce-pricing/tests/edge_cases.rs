@@ -252,13 +252,7 @@ fn an_anonymous_customer_never_gets_a_group_or_company_list() {
     .unwrap();
 
     assert_eq!(price.price_list.handle, "retail");
-    assert_eq!(
-        price.skipped,
-        vec![
-            skipped("acme", PriceListKind::Company, SkipReason::OtherCustomer),
-            skipped("dealers", PriceListKind::Group, SkipReason::OtherCustomer),
-        ]
-    );
+    assert_eq!(price.skipped, vec![]);
 }
 
 #[test]
@@ -271,14 +265,7 @@ fn a_group_customer_never_gets_a_company_list() {
     .unwrap();
 
     assert_eq!(price.unit_price, money(1200, "EUR"));
-    assert_eq!(
-        price.skipped,
-        vec![skipped(
-            "acme",
-            PriceListKind::Company,
-            SkipReason::OtherCustomer
-        )]
-    );
+    assert_eq!(price.skipped, vec![]);
 }
 
 #[test]
@@ -293,14 +280,7 @@ fn a_company_without_a_group_gets_its_company_list_but_no_group_list() {
         resolve_price(&query(HO_RED, 1, "EUR", customer), &lists, &catalog_rates()).unwrap();
 
     assert_eq!(price.price_list.handle, "retail");
-    assert_eq!(
-        price.skipped,
-        vec![skipped(
-            "dealers",
-            PriceListKind::Group,
-            SkipReason::OtherCustomer
-        )]
-    );
+    assert_eq!(price.skipped, vec![]);
 }
 
 #[test]
@@ -360,8 +340,6 @@ fn skipped_lists_follow_precedence_and_leave_out_candidates_after_the_winner() {
     assert_eq!(
         price.skipped,
         vec![
-            skipped("acme", PriceListKind::Company, SkipReason::OtherCustomer),
-            skipped("dealers", PriceListKind::Group, SkipReason::OtherCustomer),
             skipped("a-empty", PriceListKind::Default, SkipReason::NoPrice),
             skipped(
                 "c-inactive",
@@ -383,21 +361,17 @@ fn a_list_failing_several_conditions_is_skipped_with_the_first_reason_of_the_spe
         markets: vec![MarketHandle::new("us")],
         ..default_list(0x81, "y-elsewhere", 0, 100)
     };
-    let no_usd_other_group = PriceListSnapshot {
+    let no_usd_group = PriceListSnapshot {
         prices: vec![row(HO_RED, 1, 100, "EUR")],
         ..list(
             PriceListId(Uuid::from_u128(0x82)),
             "z-group",
-            PriceListAudience::Group(CustomerGroupId(Uuid::from_u128(0x99))),
+            PriceListAudience::Group(DEALERS),
         )
     };
-    let lists = vec![inactive_elsewhere, elsewhere_no_usd, no_usd_other_group];
+    let lists = vec![inactive_elsewhere, elsewhere_no_usd, no_usd_group];
 
-    let result = resolve_price(
-        &query(HO_RED, 1, "USD", ANONYMOUS),
-        &lists,
-        &catalog_rates(),
-    );
+    let result = resolve_price(&query(HO_RED, 1, "USD", DEALER), &lists, &catalog_rates());
 
     assert_eq!(
         result,
@@ -424,7 +398,7 @@ fn a_list_failing_several_conditions_is_skipped_with_the_first_reason_of_the_spe
 }
 
 #[test]
-fn a_company_list_of_another_company_in_the_same_group_is_other_customer() {
+fn a_company_list_of_another_company_in_the_same_group_is_left_out() {
     let customer = CustomerContext::Company {
         id: CompanyId(Uuid::from_u128(0x21)),
         group: Some(DEALERS),
@@ -438,14 +412,7 @@ fn a_company_list_of_another_company_in_the_same_group_is_other_customer() {
     .unwrap();
 
     assert_eq!(price.unit_price, money(1200, "EUR"));
-    assert_eq!(
-        price.skipped,
-        vec![skipped(
-            "acme",
-            PriceListKind::Company,
-            SkipReason::OtherCustomer
-        )]
-    );
+    assert_eq!(price.skipped, vec![]);
 }
 
 // ---------------------------------------------------------------------------------
@@ -505,19 +472,11 @@ fn every_list_that_is_no_candidate_is_skipped_with_its_reason() {
     assert_eq!(price.price_list.handle, "dealers");
     assert_eq!(
         price.skipped,
-        vec![
-            skipped(
-                "other-company",
-                PriceListKind::Company,
-                SkipReason::OtherCustomer
-            ),
-            skipped(
-                "other-group",
-                PriceListKind::Group,
-                SkipReason::OtherCustomer
-            ),
-            skipped("a-us", PriceListKind::Default, SkipReason::NotInMarket),
-        ]
+        vec![skipped(
+            "a-us",
+            PriceListKind::Default,
+            SkipReason::NotInMarket
+        ),]
     );
 }
 
