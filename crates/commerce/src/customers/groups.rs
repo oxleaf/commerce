@@ -64,6 +64,8 @@ impl CreateCustomerGroup {
             version: 1,
             created_at: cx.now,
             updated_at: cx.now,
+            updated_by_kind: cx.updated_by_kind().to_owned(),
+            updated_by_id: cx.updated_by_id(),
         })
         .await
         .map_err(taken_or_failed(
@@ -133,12 +135,7 @@ impl DeleteCustomerGroup {
 
     async fn check(&self) -> Result<CustomerGroup, Error> {
         let group = find_group(self.customer_group.0).await?;
-        check_base(
-            "customer_group",
-            self.base_version,
-            group.version,
-            group.updated_at,
-        )?;
+        check_base("customer_group", self.base_version, &group)?;
         let mut usages = companies_in(group.id).await?;
         usages.extend(price_lists_of("customer_group_id", group.id).await?);
         refuse_when_used("customer_group", &group.handle, usages)?;
@@ -208,7 +205,7 @@ impl UpdateCustomerGroup {
             return Ok(Outcome::unchanged(group_view(group)?));
         }
         let written = row()
-            .update(values! { version: next_version(group.version)?, updated_at: cx.now })
+            .update(values! { version: next_version(group.version)?, updated_at: cx.now, updated_by_kind: cx.updated_by_kind(), updated_by_id: cx.updated_by_id() })
             .await
             .map_err(db_failed)?;
         if written == 0 {
@@ -227,12 +224,7 @@ impl UpdateCustomerGroup {
 
     async fn check(&self) -> Result<CustomerGroup, Error> {
         let group = find_group(self.customer_group.0).await?;
-        check_base(
-            "customer_group",
-            self.base_version,
-            group.version,
-            group.updated_at,
-        )?;
+        check_base("customer_group", self.base_version, &group)?;
         let mut problems = Problems::default();
         if let Some(handle) = &self.handle
             && handle_taken(handle, Some(group.id)).await?

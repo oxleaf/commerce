@@ -42,6 +42,8 @@ async fn the_catalog_models_read_back_what_was_written() {
                 label: "Size",
                 position: 0,
                 version: 1,
+                updated_by_kind: "system",
+                updated_by_id: None,
             })
             .await?;
             let value = create!(OptionValue {
@@ -62,6 +64,8 @@ async fn the_catalog_models_read_back_what_was_written() {
                 height_mm: None,
                 position: 0,
                 version: 1,
+                updated_by_kind: "system",
+                updated_by_id: None,
             })
             .await?;
             db::table("commerce_variant_option_values")
@@ -94,7 +98,10 @@ async fn the_catalog_models_read_back_what_was_written() {
 
     assert_eq!(
         written(&option),
-        json!({ "leaf_id": leaf_id, "handle": "size", "label": "Size", "position": 0, "version": 1 })
+        json!({
+            "leaf_id": leaf_id, "handle": "size", "label": "Size", "position": 0, "version": 1,
+            "updated_by_kind": "system", "updated_by_id": null,
+        })
     );
     assert_eq!(
         written(&value),
@@ -113,6 +120,8 @@ async fn the_catalog_models_read_back_what_was_written() {
             "height_mm": null,
             "position": 0,
             "version": 1,
+            "updated_by_kind": "system",
+            "updated_by_id": null,
         })
     );
     assert_eq!(
@@ -157,6 +166,8 @@ async fn the_customer_models_read_back_what_was_written() {
                 handle: "dealers",
                 name: "Dealers",
                 version: 1,
+                updated_by_kind: "system",
+                updated_by_id: None,
             })
             .await?;
             create!(Company {
@@ -164,6 +175,8 @@ async fn the_customer_models_read_back_what_was_written() {
                 vat_number: "NL123456789B01",
                 customer_group_id: group.id,
                 version: 2,
+                updated_by_kind: "system",
+                updated_by_id: None,
             })
             .await?;
 
@@ -184,7 +197,13 @@ async fn the_customer_models_read_back_what_was_written() {
 
     assert_eq!(
         written(&group),
-        json!({ "handle": "dealers", "name": "Dealers", "version": 1 })
+        json!({
+            "handle": "dealers",
+            "name": "Dealers",
+            "version": 1,
+            "updated_by_kind": "system",
+            "updated_by_id": null,
+        })
     );
     assert_eq!(
         written(&company),
@@ -193,6 +212,8 @@ async fn the_customer_models_read_back_what_was_written() {
             "vat_number": "NL123456789B01",
             "customer_group_id": group.id,
             "version": 2,
+            "updated_by_kind": "system",
+            "updated_by_id": null,
         })
     );
 }
@@ -210,6 +231,8 @@ async fn variant(leaf_id: Uuid, sku: &str, position: i32) -> laravel::Result<Var
         height_mm: None,
         position,
         version: 1,
+        updated_by_kind: "system",
+        updated_by_id: None,
     })
     .await
 }
@@ -228,6 +251,8 @@ async fn retail() -> laravel::Result<PriceList> {
         starts_at: at("2026-12-01T00:00:00Z"),
         ends_at: at("2027-01-01T00:00:00Z"),
         version: 1,
+        updated_by_kind: "system",
+        updated_by_id: None,
     })
     .await
 }
@@ -263,6 +288,8 @@ async fn the_price_list_model_reads_back_what_was_written() {
             "starts_at": "2026-12-01T00:00:00Z",
             "ends_at": "2027-01-01T00:00:00Z",
             "version": 1,
+            "updated_by_kind": "system",
+            "updated_by_id": null,
         })
     );
 }
@@ -410,6 +437,8 @@ async fn a_second_row_with_a_unique_key_is_refused() {
                 label: "Size",
                 position: 0,
                 version: 1,
+                updated_by_kind: "system",
+                updated_by_id: None,
             })
             .await?;
             let again = create!(ProductOption {
@@ -418,6 +447,8 @@ async fn a_second_row_with_a_unique_key_is_refused() {
                 label: "Size",
                 position: 1,
                 version: 1,
+                updated_by_kind: "system",
+                updated_by_id: None,
             })
             .await;
             if again.is_err() {
@@ -442,6 +473,8 @@ async fn a_second_row_with_a_unique_key_is_refused() {
                     handle: "dealers",
                     name: "Dealers",
                     version: 1,
+                    updated_by_kind: "system",
+                    updated_by_id: None,
                 })
                 .await;
                 if group.is_err() {
@@ -480,6 +513,8 @@ async fn a_price_list_has_a_group_or_company_exactly_for_its_kind() {
                 handle: "dealers",
                 name: "Dealers",
                 version: 1,
+                updated_by_kind: "system",
+                updated_by_id: None,
             })
             .await?;
             let list = async |handle: &str, kind, group: Option<Uuid>| {
@@ -493,6 +528,8 @@ async fn a_price_list_has_a_group_or_company_exactly_for_its_kind() {
                     prices_include_tax: false,
                     status: PriceListStatus::Active,
                     version: 1,
+                    updated_by_kind: "system",
+                    updated_by_id: None,
                 })
                 .await
             };

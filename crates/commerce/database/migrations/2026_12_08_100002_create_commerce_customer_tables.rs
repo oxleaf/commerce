@@ -14,6 +14,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             columns.text(table, "handle").unique();
             columns.text(table, "name");
             table.big_integer("version");
+            columns.updated_by(table);
             columns.timestamps(table);
         })
         .await?;
@@ -30,6 +31,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
                 .nullable()
                 .references("commerce_customer_groups");
             table.big_integer("version");
+            columns.updated_by(table);
             columns.timestamps(table);
         })
         .await?;

@@ -163,11 +163,25 @@ pub(crate) async fn run_op<T>(
     app: &TestApp,
     op: impl AsyncFnOnce(OpCx<'_>) -> Result<T, oxleaf::Error>,
 ) -> Result<T, oxleaf::Error> {
+    run_op_as(app, oxleaf::action::Actor::System, op).await
+}
+
+/// [`run_op`] with `actor` as the operation's actor.
+///
+/// # Panics
+///
+/// Panics when the transaction itself fails.
+pub(crate) async fn run_op_as<T>(
+    app: &TestApp,
+    actor: oxleaf::action::Actor,
+    op: impl AsyncFnOnce(OpCx<'_>) -> Result<T, oxleaf::Error>,
+) -> Result<T, oxleaf::Error> {
     let storage = app.storage();
     let settings = app.resolve::<CommerceSettings>();
     app.scope(async || {
         let cx = OpCx {
             now: oxleaf::clock::now(),
+            actor,
             storage: &*storage,
             settings: &settings,
         };

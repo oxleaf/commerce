@@ -11,7 +11,7 @@ use oxleaf_money::Currency;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::json;
 
-use super::{currencies_of, find_list, stored_currency};
+use super::{currencies_of, lock_list, stored_currency};
 use crate::catalog::db_failed;
 use crate::messages;
 use crate::models::{CurrencyMode, Price, PriceList, Variant};
@@ -145,7 +145,7 @@ impl SetPrices {
     /// - every variant left with prices in a currency has a tier from 1, at the first row of that
     ///   variant and currency (`prices.<i>.min_quantity` / `commerce.price.tier_one_missing`).
     async fn check(&self) -> Result<PriceList, Error> {
-        let list = find_list(self.price_list.0).await?;
+        let list = lock_list(self.price_list.0).await?;
         let base = stored_currency(&list.base_currency)?;
         let offered = currencies_of(list.id).await?;
         let variant_ids: Vec<Uuid> = self.prices.iter().map(|row| row.variant.0).collect();

@@ -26,6 +26,10 @@ pub(crate) struct PriceList {
     pub(crate) starts_at: Option<Timestamp>,
     pub(crate) ends_at: Option<Timestamp>,
     pub(crate) version: i64,
+    /// The kind of actor that last changed the row: `user`, `token`, `system` or `extension`.
+    pub(crate) updated_by_kind: String,
+    /// The user or token that last changed the row; `None` for the system and an extension.
+    pub(crate) updated_by_id: Option<Uuid>,
     pub(crate) created_at: Timestamp,
     pub(crate) updated_at: Timestamp,
 }

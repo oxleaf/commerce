@@ -16,6 +16,10 @@ pub(crate) struct ProductOption {
     pub(crate) label: String,
     pub(crate) position: i32,
     pub(crate) version: i64,
+    /// The kind of actor that last changed the row: `user`, `token`, `system` or `extension`.
+    pub(crate) updated_by_kind: String,
+    /// The user or token that last changed the row; `None` for the system and an extension.
+    pub(crate) updated_by_id: Option<Uuid>,
     pub(crate) created_at: Timestamp,
     pub(crate) updated_at: Timestamp,
 }
@@ -44,6 +48,10 @@ pub(crate) struct Variant {
     pub(crate) height_mm: Option<i32>,
     pub(crate) position: i32,
     pub(crate) version: i64,
+    /// The kind of actor that last changed the row: `user`, `token`, `system` or `extension`.
+    pub(crate) updated_by_kind: String,
+    /// The user or token that last changed the row; `None` for the system and an extension.
+    pub(crate) updated_by_id: Option<Uuid>,
     pub(crate) created_at: Timestamp,
     pub(crate) updated_at: Timestamp,
 }

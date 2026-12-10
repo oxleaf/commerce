@@ -3,8 +3,8 @@
 //! concurrent one, and the input schemas of the fields `null` clears.
 
 use laravel::db::{self, col, values};
-use oxleaf::action::ErrorKind;
-use oxleaf::id::LeafId;
+use oxleaf::action::{Actor, ErrorKind};
+use oxleaf::id::{LeafId, UserId};
 use oxleaf::storage::Version;
 use oxleaf::testing::TestApp;
 use oxleaf::testing::seed::By;
@@ -14,10 +14,11 @@ use schemars::JsonSchema;
 use schemars::generate::SchemaSettings;
 use serde_json::Value;
 
-use super::fixture::{self, run_op};
+use super::fixture::{self, run_op, run_op_as};
 use crate::catalog::variants::UpdateVariant;
 use crate::catalog::{SKU_INDEX, taken_or_failed};
 use crate::customers::companies::UpdateCompany;
+use crate::customers::groups::UpdateCustomerGroup;
 use crate::messages;
 use crate::ops::decode::non_nullable;
 use crate::ops::errors::{internal, problem, validation_failed};
@@ -129,6 +130,38 @@ async fn a_guarded_write_that_lost_a_race_is_stale_when_the_row_moved() {
 
     assert_eq!(error.kind, ErrorKind::StaleVersion);
     assert_eq!(error.to_json()["error"]["current_version"], 2);
+}
+
+#[laravel::test]
+async fn a_stale_version_names_the_actor_that_last_changed_the_record() {
+    let app = fixture::catalog().await;
+    let id = fixture::dealers(&app).await.id.0;
+    let user = UserId::new();
+    let update = |base: u64, name: &str| {
+        crate::ops::decode::decode::<UpdateCustomerGroup>(json!({
+            "customer_group": id,
+            "base_version": base,
+            "name": name,
+        }))
+        .expect("the input decodes")
+    };
+    let renamed = update(1, "Resellers");
+    run_op_as(&app, Actor::User { user }, async |cx| {
+        renamed.validate(&cx).await?;
+        renamed.execute(&cx).await
+    })
+    .await
+    .expect("renamed by the user");
+
+    let stale = update(1, "Wholesale");
+    let error = run_op(&app, async |cx| stale.validate(&cx).await)
+        .await
+        .expect_err("stale");
+
+    assert_eq!(
+        error.to_json()["error"]["actor"],
+        json!({ "kind": "user", "user": user.to_string() })
+    );
 }
 
 #[laravel::test]

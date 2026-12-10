@@ -119,6 +119,8 @@ impl CreateOption {
             version: 1,
             created_at: cx.now,
             updated_at: cx.now,
+            updated_by_kind: cx.updated_by_kind().to_owned(),
+            updated_by_id: cx.updated_by_id(),
         })
         .await
         .map_err(taken_or_failed(
@@ -221,6 +223,8 @@ impl UpdateOption {
             .update(values! {
                 version: super::next_version(stored.option.version)?,
                 updated_at: cx.now,
+                updated_by_kind: cx.updated_by_kind(),
+                updated_by_id: cx.updated_by_id(),
             })
             .await
             .map_err(db_failed)?;
@@ -241,12 +245,7 @@ impl UpdateOption {
 
     async fn check(&self) -> Result<LoadedOption, Error> {
         let stored = find_option(self.option).await?;
-        check_base(
-            "option",
-            self.base_version,
-            stored.option.version,
-            stored.option.updated_at,
-        )?;
+        check_base("option", self.base_version, &stored.option)?;
         let mut problems = Problems::default();
         if let Some(label) = &self.label {
             check_label(&mut problems, "label", label);
@@ -327,12 +326,7 @@ impl DeleteOption {
 
     async fn check(&self) -> Result<LoadedOption, Error> {
         let stored = find_option(self.option).await?;
-        check_base(
-            "option",
-            self.base_version,
-            stored.option.version,
-            stored.option.updated_at,
-        )?;
+        check_base("option", self.base_version, &stored.option)?;
         let live: Vec<_> = variants_of(stored.option.leaf_id)
             .await?
             .into_iter()
@@ -447,7 +441,7 @@ pub(crate) async fn touch_variants(cx: &OpCx<'_>, ids: &[Uuid]) -> Result<(), Er
     }
     db::table("commerce_variants")
         .filter(col("id").is_in(ids))
-        .update(values! { version: col("version") + 1, updated_at: cx.now })
+        .update(values! { version: col("version") + 1, updated_at: cx.now, updated_by_kind: cx.updated_by_kind(), updated_by_id: cx.updated_by_id() })
         .await
         .map_err(db_failed)?;
     Ok(())

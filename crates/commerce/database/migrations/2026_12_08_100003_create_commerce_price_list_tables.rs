@@ -34,6 +34,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             columns.time(table, "starts_at").nullable();
             columns.time(table, "ends_at").nullable();
             table.big_integer("version");
+            columns.updated_by(table);
             columns.timestamps(table);
             let set = |column: &str, set: bool| {
                 if set {

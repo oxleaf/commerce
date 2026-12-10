@@ -16,7 +16,7 @@ use serde_json::json;
 
 use super::{
     Offer, OfferedCurrency, PriceListView, canonical, check_offer, company_exists, currencies_of,
-    find_list, handle_taken, list_view, markets_of, stored_currency,
+    find_list, handle_taken, list_view, lock_list, markets_of, stored_currency,
 };
 use crate::catalog::{UniqueIndex, db_failed, next_version, taken_or_failed};
 use crate::customers::{check_name, group_exists};
@@ -140,6 +140,8 @@ impl CreatePriceList {
             version: 1,
             created_at: cx.now,
             updated_at: cx.now,
+            updated_by_kind: cx.updated_by_kind().to_owned(),
+            updated_by_id: cx.updated_by_id(),
         })
         .await
         .map_err(taken_or_failed(
@@ -336,7 +338,7 @@ impl UpdatePriceList {
             return Ok(Outcome::unchanged(list_view(updated.list).await?));
         }
         let written = row()
-            .update(values! { version: next_version(list.version)?, updated_at: cx.now })
+            .update(values! { version: next_version(list.version)?, updated_at: cx.now, updated_by_kind: cx.updated_by_kind(), updated_by_id: cx.updated_by_id() })
             .await
             .map_err(db_failed)?;
         if written == 0 {
@@ -354,13 +356,8 @@ impl UpdatePriceList {
     }
 
     async fn check(&self, cx: &OpCx<'_>) -> Result<Updated, Error> {
-        let list = find_list(self.price_list.0).await?;
-        check_base(
-            "price_list",
-            self.base_version,
-            list.version,
-            list.updated_at,
-        )?;
+        let list = lock_list(self.price_list.0).await?;
+        check_base("price_list", self.base_version, &list)?;
         let mut problems = Problems::default();
         if let Some(name) = &self.name {
             check_name(&mut problems, "name", name);
@@ -488,13 +485,8 @@ impl DeletePriceList {
     }
 
     async fn check(&self) -> Result<PriceList, Error> {
-        let list = find_list(self.price_list.0).await?;
-        check_base(
-            "price_list",
-            self.base_version,
-            list.version,
-            list.updated_at,
-        )?;
+        let list = lock_list(self.price_list.0).await?;
+        check_base("price_list", self.base_version, &list)?;
         Ok(list)
     }
 }

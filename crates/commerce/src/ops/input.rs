@@ -335,31 +335,79 @@ pub(crate) fn version_column(version: Version) -> i64 {
     i64::try_from(version.get()).unwrap_or(i64::MAX)
 }
 
+/// A versioned row's version and its last change: when, and by whom (the `updated_by_kind` and
+/// `updated_by_id` columns).
+pub(crate) struct LastChange<'a> {
+    pub(crate) version: i64,
+    pub(crate) at: Timestamp,
+    pub(crate) by_kind: &'a str,
+    pub(crate) by_id: Option<Uuid>,
+}
+
+/// A row with a `version`, `updated_at` and `updated_by`.
+pub(crate) trait Versioned {
+    fn last_change(&self) -> LastChange<'_>;
+}
+
+/// Implements [`Versioned`] for rows with the columns `version`, `updated_at`, `updated_by_kind`
+/// and `updated_by_id`.
+macro_rules! versioned {
+    ($($row:ty),* $(,)?) => {$(
+        impl Versioned for $row {
+            fn last_change(&self) -> LastChange<'_> {
+                LastChange {
+                    version: self.version,
+                    at: self.updated_at,
+                    by_kind: &self.updated_by_kind,
+                    by_id: self.updated_by_id,
+                }
+            }
+        }
+    )*};
+}
+
+versioned!(
+    Stamp,
+    crate::models::Variant,
+    crate::models::ProductOption,
+    crate::models::CustomerGroup,
+    crate::models::Company,
+    crate::models::PriceList,
+);
+
 /// The record's version when the input's `base_version` is it (spec 5.2, rule 7).
 ///
 /// # Errors
 ///
-/// `StaleVersion` for `resource` with the current version and `updated_at`, the moment it last
-/// changed; `Internal` when `current` holds no version.
+/// `StaleVersion` for `resource` with the current version, the moment it last changed and the
+/// actor that changed it; `Internal` when the row holds no version.
 pub(crate) fn check_base(
     resource: &str,
     base: Version,
-    current: i64,
-    updated_at: Timestamp,
+    row: &impl Versioned,
 ) -> Result<Version, Error> {
-    let current = stored_version(current)?;
+    let last = row.last_change();
+    let current = stored_version(last.version)?;
     if current == base {
         Ok(current)
     } else {
-        Err(errors::stale_version(resource, current, base, updated_at))
+        Err(errors::stale_version(
+            resource,
+            current,
+            base,
+            last.at,
+            errors::actor_ref(last.by_kind, last.by_id),
+        ))
     }
 }
 
-/// The version of a row and when it last changed, as [`lost_race`] reads them again.
+/// The version of a row and its last change, as [`lost_race`] reads them again.
 #[derive(db::FromRow)]
 struct Stamp {
     version: i64,
     updated_at: Timestamp,
+    updated_by_kind: String,
+    updated_by_id: Option<Uuid>,
 }
 
 /// The error of a write guarded by `version = read` that changed no row of `table`: another
@@ -376,18 +424,16 @@ pub(crate) async fn lost_race(
 ) -> Error {
     let stamp = db::table(table)
         .use_write_connection()
-        .select(["version", "updated_at"])
+        .select(["version", "updated_at", "updated_by_kind", "updated_by_id"])
         .filter(col("id").eq(id))
         .first::<Stamp>()
         .await;
     match stamp {
         Err(error) => errors::internal(error),
         Ok(None) => errors::not_found(resource, id),
-        Ok(Some(now)) => check_base(resource, read, now.version, now.updated_at)
-            .err()
-            .unwrap_or_else(|| {
-                errors::internal(format!("the {resource} {id} changed while it was written"))
-            }),
+        Ok(Some(now)) => check_base(resource, read, &now).err().unwrap_or_else(|| {
+            errors::internal(format!("the {resource} {id} changed while it was written"))
+        }),
     }
 }
 
@@ -590,17 +636,28 @@ mod tests {
 
     #[test]
     fn the_current_base_version_passes_and_an_older_one_is_stale() {
-        let at: Timestamp = "2026-12-08T12:00:00Z".parse().expect("a time");
+        let user = Uuid::new_v4();
+        let row = Stamp {
+            version: 3,
+            updated_at: "2026-12-08T12:00:00Z".parse().expect("a time"),
+            updated_by_kind: "user".to_owned(),
+            updated_by_id: Some(user),
+        };
         let version = |n| Version::new(n).expect("a version");
 
         assert_eq!(
-            check_base("variant", version(3), 3, at).ok(),
+            check_base("variant", version(3), &row).ok(),
             Some(version(3))
         );
 
-        let stale = check_base("variant", version(2), 3, at).expect_err("stale");
+        let stale = check_base("variant", version(2), &row).expect_err("stale");
         assert_eq!(stale.kind, ErrorKind::StaleVersion);
-        assert_eq!(stale.to_json()["error"]["current_version"], 3);
-        assert_eq!(stale.to_json()["error"]["at"], "2026-12-08T12:00:00Z");
+        let json = stale.to_json();
+        assert_eq!(json["error"]["current_version"], 3);
+        assert_eq!(json["error"]["at"], "2026-12-08T12:00:00Z");
+        assert_eq!(
+            json["error"]["actor"],
+            json!({ "kind": "user", "user": user.to_string() })
+        );
     }
 }

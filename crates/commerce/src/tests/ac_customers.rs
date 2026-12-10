@@ -41,6 +41,8 @@ async fn price_list(
             starts_at: None,
             ends_at: None,
             version: 1,
+            updated_by_kind: "system",
+            updated_by_id: None,
         })
         .await
     })

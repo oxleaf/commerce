@@ -103,6 +103,26 @@ pub(crate) async fn find_list(id: Uuid) -> Result<PriceList, Error> {
         .ok_or_else(|| errors::not_found("price_list", id))
 }
 
+/// The stored list `id`, locked for update until the transaction ends (on Postgres; SQLite's
+/// single writer already serializes writes).
+///
+/// Every write to a list or its prices takes this lock first, so the checks that span several of
+/// its rows (spec 7.2, rule 4: a tier from 1, no stored price in a derived currency) still hold
+/// when the write commits, also against a concurrent `SetPrices` or `UpdatePriceList`.
+///
+/// # Errors
+///
+/// `NotFound` when there is no such list; `Internal` when the database fails.
+pub(crate) async fn lock_list(id: Uuid) -> Result<PriceList, Error> {
+    PriceList::query()
+        .lock_for_update()
+        .filter(PriceList::id.eq(id))
+        .first()
+        .await
+        .map_err(db_failed)?
+        .ok_or_else(|| errors::not_found("price_list", id))
+}
+
 /// Whether a list other than `except` has the handle `handle`.
 pub(crate) async fn handle_taken(handle: &str, except: Option<Uuid>) -> Result<bool, Error> {
     let holder: Option<PriceList> = PriceList::query()

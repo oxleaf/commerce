@@ -58,6 +58,8 @@ impl CreateCompany {
             version: 1,
             created_at: cx.now,
             updated_at: cx.now,
+            updated_by_kind: cx.updated_by_kind().to_owned(),
+            updated_by_id: cx.updated_by_id(),
         })
         .await
         .map_err(db_failed)?;
@@ -119,12 +121,7 @@ impl DeleteCompany {
 
     async fn check(&self) -> Result<Company, Error> {
         let company = find_company(self.company.0).await?;
-        check_base(
-            "company",
-            self.base_version,
-            company.version,
-            company.updated_at,
-        )?;
+        check_base("company", self.base_version, &company)?;
         let usages = price_lists_of("company_id", company.id).await?;
         refuse_when_used("company", &company.name, usages)?;
         Ok(company)
@@ -207,7 +204,7 @@ impl UpdateCompany {
             return Ok(Outcome::unchanged(company_view(company)?));
         }
         let written = row()
-            .update(values! { version: next_version(company.version)?, updated_at: cx.now })
+            .update(values! { version: next_version(company.version)?, updated_at: cx.now, updated_by_kind: cx.updated_by_kind(), updated_by_id: cx.updated_by_id() })
             .await
             .map_err(db_failed)?;
         if written == 0 {
@@ -226,12 +223,7 @@ impl UpdateCompany {
 
     async fn check(&self) -> Result<Company, Error> {
         let company = find_company(self.company.0).await?;
-        check_base(
-            "company",
-            self.base_version,
-            company.version,
-            company.updated_at,
-        )?;
+        check_base("company", self.base_version, &company)?;
         let mut problems = Problems::default();
         if let Some(name) = &self.name {
             check_name(&mut problems, "name", name);

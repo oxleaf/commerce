@@ -20,6 +20,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             columns.text(table, "label");
             table.integer("position");
             table.big_integer("version");
+            columns.updated_by(table);
             columns.timestamps(table);
             table.unique(["leaf_id", "handle"]);
         })
@@ -55,6 +56,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             table.integer("height_mm").nullable();
             table.integer("position");
             table.big_integer("version");
+            columns.updated_by(table);
             columns.timestamps(table);
             table.index(["leaf_id", "position"]);
         })

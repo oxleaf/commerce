@@ -223,7 +223,7 @@ pub(crate) async fn sku_taken(sku: &str, except: Option<Uuid>) -> Result<bool, E
 ///
 /// `StaleVersion` with the current version.
 pub(crate) fn checked_variant(variant: &Variant, base: Version) -> Result<Version, Error> {
-    check_base("variant", base, variant.version, variant.updated_at)
+    check_base("variant", base, variant)
 }
 
 /// The version after `current`.

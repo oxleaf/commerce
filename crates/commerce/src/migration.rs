@@ -61,6 +61,14 @@ impl Columns {
         table.timestamp(name)
     }
 
+    /// The `updated_by_kind` and `updated_by_id` columns of the actor that last changed a row, as
+    /// core stores them: the kind (`user`, `token`, `system`, `extension`) and the user's or
+    /// token's id.
+    pub(crate) fn updated_by(&self, table: &mut Blueprint) {
+        self.text(table, "updated_by_kind");
+        table.uuid("updated_by_id").nullable();
+    }
+
     /// The `created_at` and `updated_at` time columns.
     pub(crate) fn timestamps(&mut self, table: &mut Blueprint) {
         self.time(table, "created_at");

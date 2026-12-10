@@ -5,10 +5,12 @@
 
 use std::fmt::Display;
 
+use laravel::str::Uuid;
 use laravel::time::Timestamp;
 use oxleaf::Error;
 use oxleaf::action::{ErrorData, ErrorKind, InputIssue};
 use oxleaf::audit::{ActorKind, ActorRef};
+use oxleaf::id::{TokenId, UserId};
 use oxleaf::schema::{FieldPath, Problem, Tier};
 use oxleaf::storage::Version;
 use serde_json::Value;
@@ -78,15 +80,13 @@ pub(crate) fn in_use(
 }
 
 /// `StaleVersion` for a record of `resource` whose version is `current`, not the `base` the input
-/// carried; `at` is when the record last changed.
-///
-/// Commerce's tables keep no last writer, so the error names the system actor until the commerce
-/// owner decides whether they get one.
+/// carried; `at` is when the record last changed and `actor` who changed it.
 pub(crate) fn stale_version(
     resource: &str,
     current: Version,
     base: Version,
     at: Timestamp,
+    actor: ActorRef,
 ) -> Error {
     Error::new(
         ErrorKind::StaleVersion,
@@ -96,17 +96,41 @@ pub(crate) fn stale_version(
         ),
         ErrorData::StaleVersion {
             current_version: current,
-            actor: ActorRef {
-                kind: ActorKind::System,
-                user: None,
-                name: None,
-                token: None,
-                token_name: None,
-                namespace: None,
-            },
+            actor,
             at,
         },
     )
+}
+
+/// The actor reference of the stored `updated_by_kind` and `updated_by_id` columns: the user or
+/// the token by id, as core's own rows read them. Core resolves user and token names with
+/// crate-private lookups, so the names stay empty (`../oxleaf/docs/commerce/core-needs.md`
+/// N-10); an extension, the system or a value no actor has reads as the system.
+pub(crate) fn actor_ref(kind: &str, id: Option<Uuid>) -> ActorRef {
+    let mut actor = ActorRef {
+        kind: ActorKind::System,
+        user: None,
+        name: None,
+        token: None,
+        token_name: None,
+        namespace: None,
+    };
+    match (kind, id) {
+        ("user", Some(id)) => {
+            if let Ok(user) = UserId::from_uuid(id) {
+                actor.kind = ActorKind::User;
+                actor.user = Some(user);
+            }
+        }
+        ("token", Some(id)) => {
+            if let Ok(token) = TokenId::from_uuid(id) {
+                actor.kind = ActorKind::Token;
+                actor.token = Some(token);
+            }
+        }
+        _ => {}
+    }
+    actor
 }
 
 /// `Conflict` with its reason (a snake-case word), details and message.
@@ -229,7 +253,7 @@ mod tests {
         let current = Version::new(3).expect("a version");
         let base = Version::new(2).expect("a version");
 
-        let error = stale_version("variant", current, base, at);
+        let error = stale_version("variant", current, base, at, actor_ref("system", None));
 
         assert_eq!(
             error.to_json(),

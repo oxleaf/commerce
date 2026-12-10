@@ -17,23 +17,46 @@ pub(crate) mod time;
 
 use laravel::str::Uuid;
 use laravel::time::Timestamp;
-use oxleaf::action::{AuditDraft, AuditTargetDraft, Outcome};
+use oxleaf::action::{Actor, AuditDraft, AuditTargetDraft, Outcome};
 use oxleaf::audit::TargetKind;
 use oxleaf::storage::StorageRead;
 use serde_json::Value;
 
 use crate::markets::CommerceSettings;
 
-/// What every operation runs with: the moment it runs at, core's storage for reading leaves, and
-/// the checked configuration. C-05 builds it from the `ActionCx` or `ReadCx`; the tests from their
-/// app.
+/// What every operation runs with: the moment it runs at, who runs it, core's storage for reading
+/// leaves, and the checked configuration. C-05 builds it from the `ActionCx` or `ReadCx`; the
+/// tests from their app.
 #[derive(Clone, Copy)]
 pub(crate) struct OpCx<'a> {
     /// The operation's now: every time it writes is this value.
     pub(crate) now: Timestamp,
+    /// Who runs the operation: every row it changes names this actor as its last writer.
+    pub(crate) actor: Actor,
     /// Reads the state of the framework transaction the operation runs in.
     pub(crate) storage: &'a dyn StorageRead,
     pub(crate) settings: &'a CommerceSettings,
+}
+
+impl OpCx<'_> {
+    /// The `updated_by_kind` column of the actor, as core stores it.
+    pub(crate) const fn updated_by_kind(&self) -> &'static str {
+        match self.actor {
+            Actor::User { .. } => "user",
+            Actor::Token { .. } => "token",
+            Actor::System => "system",
+            Actor::Extension { .. } => "extension",
+        }
+    }
+
+    /// The `updated_by_id` column of the actor: the user's or token's id.
+    pub(crate) fn updated_by_id(&self) -> Option<Uuid> {
+        match self.actor {
+            Actor::User { user } => Some(user.as_uuid()),
+            Actor::Token { token, .. } => Some(token.as_uuid()),
+            Actor::System | Actor::Extension { .. } => None,
+        }
+    }
 }
 
 /// What an audit entry of commerce is about (spec 11): one target kind per table an action

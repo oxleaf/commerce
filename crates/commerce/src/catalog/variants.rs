@@ -106,6 +106,8 @@ impl CreateVariant {
             version: 1,
             created_at: cx.now,
             updated_at: cx.now,
+            updated_by_kind: cx.updated_by_kind().to_owned(),
+            updated_by_id: cx.updated_by_id(),
         })
         .await
         .map_err(taken_or_failed(SKU_INDEX, "sku", messages::SKU_TAKEN))?;
@@ -441,6 +443,8 @@ impl ReorderVariants {
                         position: position,
                         version: next_version(variant.version)?,
                         updated_at: cx.now,
+                        updated_by_kind: cx.updated_by_kind(),
+                        updated_by_id: cx.updated_by_id(),
                     })
                     .await
                     .map_err(db_failed)?;
@@ -598,7 +602,7 @@ async fn set_status(
 async fn next_version_of(cx: &OpCx<'_>, stored: &Variant, base: Version) -> Result<(), Error> {
     let written = db::table(VARIANTS)
         .filter(col("id").eq(stored.id) & col("version").eq(stored.version))
-        .update(values! { version: next_version(stored.version)?, updated_at: cx.now })
+        .update(values! { version: next_version(stored.version)?, updated_at: cx.now, updated_by_kind: cx.updated_by_kind(), updated_by_id: cx.updated_by_id() })
         .await
         .map_err(db_failed)?;
     if written == 0 {
