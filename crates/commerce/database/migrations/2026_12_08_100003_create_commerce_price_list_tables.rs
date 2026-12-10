@@ -7,11 +7,11 @@
 //! string and `amount` minor units (spec catalog.md 3, rule 8); `rounding` is a rounding rule's
 //! wire form.
 
-use laravel::db::{AnyTransaction, col};
+use laravel::db::{Transaction, col};
 
 use crate::migration::Columns;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     let mut columns = Columns::new(tx)?;
     tx.schema()
         .create("commerce_price_lists", |table| {

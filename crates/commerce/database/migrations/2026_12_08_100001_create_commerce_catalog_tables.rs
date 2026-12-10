@@ -6,11 +6,11 @@
 //! (rule 5), so its option values reference it without cascading. `leaf_id` has no foreign key:
 //! core's tables are core's, and commerce reads leaves through core's API.
 
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 use crate::migration::Columns;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     let mut columns = Columns::new(tx)?;
     tx.schema()
         .create("commerce_options", |table| {

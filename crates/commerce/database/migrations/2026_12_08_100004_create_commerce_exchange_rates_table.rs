@@ -6,11 +6,11 @@
 //! stored at the same millisecond and a test clock stands still. The database assigns `seq`, as
 //! core's `oxleaf_tokens.seq`, so it is the primary key and a rate's `id` is unique.
 
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 use crate::migration::Columns;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     let mut columns = Columns::new(tx)?;
     tx.schema()
         .create("commerce_exchange_rates", |table| {

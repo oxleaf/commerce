@@ -14,8 +14,7 @@
 //! [`Columns`] adds both kinds of column to a table and issues that statement.
 
 use laravel::db::schema::{Blueprint, ColumnDefinition};
-use laravel::db::sqlx::AssertSqlSafe;
-use laravel::db::{AnyTransaction, Driver};
+use laravel::db::{AssertSqlSafe, Driver, Transaction};
 
 /// The `text` and `time` columns of one table that a migration creates.
 pub(crate) struct Columns {
@@ -26,7 +25,7 @@ pub(crate) struct Columns {
 impl Columns {
     /// For a table created in `tx`. Commerce's tables need Postgres or SQLite, as core's do: any
     /// other database is refused before a statement runs.
-    pub(crate) fn new(tx: &AnyTransaction<'_>) -> laravel::Result<Self> {
+    pub(crate) fn new(tx: &Transaction<'_>) -> laravel::Result<Self> {
         match tx.driver() {
             driver @ (Driver::Postgres | Driver::Sqlite) => Ok(Self {
                 driver,
@@ -79,7 +78,7 @@ impl Columns {
     /// right after the table's `create`, while the table is empty; does nothing on SQLite.
     pub(crate) async fn timestamptz(
         self,
-        tx: &mut AnyTransaction<'_>,
+        tx: &mut Transaction<'_>,
         table: &str,
     ) -> laravel::Result<()> {
         if let Some(statement) = self.statement(table) {

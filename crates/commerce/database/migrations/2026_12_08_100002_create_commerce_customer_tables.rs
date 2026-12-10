@@ -2,11 +2,11 @@
 //!
 //! A group that a company uses cannot be deleted (`InUse`); the foreign key refuses it as well.
 
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 use crate::migration::Columns;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     let mut columns = Columns::new(tx)?;
     tx.schema()
         .create("commerce_customer_groups", |table| {
