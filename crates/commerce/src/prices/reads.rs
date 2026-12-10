@@ -146,14 +146,32 @@ pub(crate) struct PriceView {
     pub(crate) amount: i64,
 }
 
-/// The input of `commerce_price_list_prices`: a page of a list's stored prices, by SKU, currency
-/// and quantity.
+/// The order of `commerce_price_list_prices`: by SKU (the default), by currency, or by amount,
+/// lowest first. SKU, currency and quantity break every tie, so the order is the same on both
+/// databases.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
+pub(crate) enum PriceSort {
+    #[default]
+    #[serde(rename = "sku")]
+    Sku,
+    #[serde(rename = "currency")]
+    Currency,
+    #[serde(rename = "amount")]
+    Amount,
+}
+
+/// The input of `commerce_price_list_prices`: a page of a list's stored prices, filtered by
+/// `variant`, `currency` and `q`, a prefix of the SKU compared case sensitively.
 #[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PriceListPrices {
     pub(crate) price_list: PriceListId,
     pub(crate) variant: Option<VariantId>,
     pub(crate) currency: Option<Currency>,
+    /// The start of the SKU, case sensitive.
+    pub(crate) q: Option<String>,
+    #[serde(default)]
+    pub(crate) sort: PriceSort,
     pub(crate) page: Option<u32>,
     pub(crate) per_page: Option<u32>,
 }
@@ -169,19 +187,19 @@ impl PriceListPrices {
         let paging = Paging::checked(self.page, self.per_page)?;
         let list = find_list(self.price_list.0).await?;
         let total = self.matching(list.id).count().await.map_err(db_failed)?;
-        let rows: Vec<Price> = self
-            .matching(list.id)
-            .join(
-                "commerce_variants as v",
-                col("v.id").eq(col("p.variant_id")),
-            )
-            .select([
-                "p.price_list_id",
-                "p.variant_id",
-                "p.currency",
-                "p.min_quantity",
-                "p.amount",
-            ])
+        let query = self.matching(list.id).select([
+            "p.price_list_id",
+            "p.variant_id",
+            "p.currency",
+            "p.min_quantity",
+            "p.amount",
+        ]);
+        let query = match self.sort {
+            PriceSort::Sku => query,
+            PriceSort::Currency => query.order_by(col("p.currency")),
+            PriceSort::Amount => query.order_by(col("p.amount")),
+        };
+        let rows: Vec<Price> = query
             .order_by(col("v.sku"))
             .order_by(col("p.currency"))
             .order_by(col("p.min_quantity"))
@@ -194,16 +212,28 @@ impl PriceListPrices {
         Ok(paging.page(items, total))
     }
 
-    /// The list's prices that match the filters.
+    /// The list's prices that match the filters, with their variants as `v`.
     fn matching(&self, list: Uuid) -> db::Builder {
         let mut query = db::table("commerce_prices as p")
             .use_write_connection()
+            .join(
+                "commerce_variants as v",
+                col("v.id").eq(col("p.variant_id")),
+            )
             .filter(col("p.price_list_id").eq(list));
         if let Some(variant) = self.variant {
             query = query.filter(col("p.variant_id").eq(variant.0));
         }
         if let Some(currency) = self.currency {
             query = query.filter(col("p.currency").eq(currency.code()));
+        }
+        if let Some(prefix) = self.q.as_deref().filter(|prefix| !prefix.is_empty()) {
+            // As the SKU prefix of `commerce_variant_list`: `substr` and `=` compare code points
+            // on both databases, and Postgres has no `substr(text, integer, bigint)`.
+            let length = i64::try_from(prefix.chars().count()).unwrap_or(i64::MAX);
+            query = query.filter(db::raw!(
+                "substr(v.sku, 1, cast({length} as integer)) = {prefix}"
+            ));
         }
         query
     }

@@ -1063,6 +1063,54 @@ async fn the_prices_of_a_list_are_keyed_by_variant_currency_and_quantity() {
 }
 
 #[laravel::test]
+async fn the_prices_of_a_list_filter_by_sku_prefix_and_sort_by_amount() {
+    let app = fixture::catalog().await;
+    let [retail, ..] = fixture::price_lists(&app).await;
+    let red = fixture::variant_id(&app, "HO-RED").await;
+    let blue = fixture::variant_id(&app, "HO-BLUE").await;
+    dispatch!(
+        &app,
+        SetPrices,
+        json!({ "price_list": retail.id, "prices": [{ "variant": blue, "currency": "EUR", "min_quantity": 1, "amount": 2095 }] })
+    )
+    .expect("blue");
+    let ids = async |input: Value| {
+        let request: PriceListPrices = decode(input).expect("decodes");
+        let page = app
+            .scope(async || request.run().await)
+            .await
+            .expect("listed");
+        (
+            page.total,
+            page.items
+                .into_iter()
+                .map(|price| price.id)
+                .collect::<Vec<_>>(),
+        )
+    };
+
+    assert_eq!(
+        ids(json!({ "price_list": retail.id, "q": "HO-R" })).await,
+        (2, vec![format!("{red}:EUR:1"), format!("{red}:EUR:10")])
+    );
+    assert_eq!(
+        ids(json!({ "price_list": retail.id, "q": "ho-r" })).await,
+        (0, vec![])
+    );
+    assert_eq!(
+        ids(json!({ "price_list": retail.id, "sort": "amount" })).await,
+        (
+            3,
+            vec![
+                format!("{red}:EUR:10"),
+                format!("{red}:EUR:1"),
+                format!("{blue}:EUR:1"),
+            ]
+        )
+    );
+}
+
+#[laravel::test]
 async fn tier_problems_come_in_the_order_of_the_rows() {
     let app = fixture::catalog().await;
     fixture::hoodie_with_variants(&app).await;
