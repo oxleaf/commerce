@@ -5,7 +5,7 @@
 //! kinds ([`errors`]); [`input`] holds the input types they share and [`leaves`] the
 //! purchasable-leaf check, so slice C-05's `Action` and `Read` implementations only delegate. `execute`
 //! writes with the framework's query builder on the default connection, inside the framework
-//! transaction its caller runs it in ([`run_in_transaction`]), and returns an [`Outcome`] built by [`changed`] or
+//! transaction its caller runs it in, and returns an [`Outcome`] built by [`changed`] or
 //! [`Outcome::unchanged`]. Operations emit no events yet.
 
 #[cfg(test)]
@@ -13,6 +13,7 @@ pub(crate) mod decode;
 pub(crate) mod errors;
 pub(crate) mod input;
 pub(crate) mod leaves;
+#[cfg(test)]
 mod run;
 pub(crate) mod time;
 
@@ -25,6 +26,7 @@ use serde_json::Value;
 
 use crate::markets::CommerceSettings;
 
+#[cfg(test)]
 pub(crate) use run::run_in_transaction;
 
 /// What every operation runs with: the moment it runs at, who runs it, core's storage for reading

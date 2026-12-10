@@ -5,7 +5,7 @@ use std::fmt;
 
 use oxleaf_money::Currency;
 
-use super::{CommerceBuilder, CommerceSettings, ConfiguredMarket, Market};
+use super::{CommerceBuilder, CommerceSettings, ConfiguredMarket, Market, RateImport};
 use crate::ops::input::is_handle;
 
 /// Why commerce refuses to boot. Its text is the spec's, prefixed with `oxleaf-commerce: `.
@@ -34,6 +34,7 @@ pub(crate) enum BootProblem {
         code: String,
     },
     InvalidProviderName(String),
+    InvalidImportTime(String),
 }
 
 impl fmt::Display for BootProblem {
@@ -65,13 +66,16 @@ impl fmt::Display for BootProblem {
             BootProblem::InvalidProviderName(name) => {
                 write!(f, "invalid rate provider name: {name}")
             }
+            BootProblem::InvalidImportTime(time) => {
+                write!(f, "invalid rate import time: {time}")
+            }
         }
     }
 }
 
 /// Checks `builder` against the content types and sites Oxleaf registered, in the order of the
 /// spec's table: every purchasable type first, then every market handle, and so on; the name of
-/// the rate provider last.
+/// the rate provider and the time of its daily import last.
 ///
 /// # Errors
 ///
@@ -146,12 +150,45 @@ pub(crate) fn check(
     if !is_provider_name(provider) {
         return Err(BootProblem::InvalidProviderName(provider.to_owned()));
     }
+    let rate_import_at = match builder.rate_import {
+        RateImport::ProviderTime => Some(builder.rate_provider.0.import_at()),
+        RateImport::At(time) => Some(time),
+        RateImport::Off => None,
+    };
+    if let Some(time) = rate_import_at.filter(|time| !is_time_of_day(time)) {
+        return Err(BootProblem::InvalidImportTime(time.to_owned()));
+    }
 
     Ok(CommerceSettings {
         purchasable: builder.purchasable.clone(),
         markets: configured,
         rate_provider: builder.rate_provider.clone(),
+        rate_import_at,
     })
+}
+
+/// Whether `time` is `HH:MM` from `00:00` to `23:59`, as the scheduler's `daily_at` reads it.
+fn is_time_of_day(time: &str) -> bool {
+    let bytes = time.as_bytes();
+    let digit = |at: usize| {
+        bytes
+            .get(at)
+            .filter(|byte| byte.is_ascii_digit())
+            .map(|byte| byte - b'0')
+    };
+    match (
+        bytes.len(),
+        digit(0),
+        digit(1),
+        bytes.get(2),
+        digit(3),
+        digit(4),
+    ) {
+        (5, Some(tens), Some(ones), Some(b':'), Some(minute_tens), Some(_)) => {
+            tens * 10 + ones < 24 && minute_tens < 6
+        }
+        _ => false,
+    }
 }
 
 /// Whether `name` matches `^[a-z][a-z0-9_]*$`, so that the source `provider:<name>` reads back as
@@ -255,6 +292,7 @@ mod tests {
                     default_currency: currency("EUR"),
                 }],
                 rate_provider: SharedProvider::default(),
+                rate_import_at: Some("16:00"),
             }
         );
     }
@@ -396,6 +434,10 @@ mod tests {
 
     #[async_trait::async_trait]
     impl crate::fx::RateProvider for Named {
+        fn import_at(&self) -> &'static str {
+            "16:00"
+        }
+
         fn name(&self) -> &'static str {
             self.0
         }
@@ -429,6 +471,51 @@ mod tests {
     fn a_rate_provider_name_of_lowercase_letters_digits_and_underscores_is_accepted() {
         for name in ["t", "ecb", "open_exchange_rates2"] {
             assert!(check(&with_provider(name), &CONTENT_TYPES, &SITES).is_ok());
+        }
+    }
+
+    fn import_at(builder: &CommerceBuilder) -> Option<&'static str> {
+        check(builder, &CONTENT_TYPES, &SITES)
+            .expect("the configuration is accepted")
+            .rate_import_at()
+    }
+
+    #[test]
+    fn the_daily_import_runs_at_the_provider_s_own_time_by_default() {
+        assert_eq!(import_at(&builder(&[], vec![eu()])), Some("16:00"));
+    }
+
+    #[test]
+    fn a_site_can_move_the_daily_import_or_turn_it_off() {
+        let mut moved = builder(&[], vec![eu()]);
+        moved.rate_import_at("06:30");
+        let mut off = builder(&[], vec![eu()]);
+        off.without_scheduled_rate_import();
+
+        assert_eq!(import_at(&moved), Some("06:30"));
+        assert_eq!(import_at(&off), None);
+    }
+
+    #[test]
+    fn an_import_time_outside_00_00_to_23_59_is_refused() {
+        for time in ["24:00", "16:60", "6:30", "06:30:00", "0630", "", "ab:cd"] {
+            let mut moved = builder(&[], vec![eu()]);
+            moved.rate_import_at(time);
+
+            assert_eq!(
+                problem(&moved),
+                format!("oxleaf-commerce: invalid rate import time: {time}")
+            );
+        }
+    }
+
+    #[test]
+    fn the_first_and_last_minute_of_the_day_are_import_times() {
+        for time in ["00:00", "23:59"] {
+            let mut moved = builder(&[], vec![eu()]);
+            moved.rate_import_at(time);
+
+            assert_eq!(import_at(&moved), Some(time));
         }
     }
 

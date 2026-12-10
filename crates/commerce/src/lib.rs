@@ -45,7 +45,7 @@ mod models;
     not(test),
     expect(
         dead_code,
-        reason = "the scheduled rate import runs through it; C-05's actions delegate to the rest"
+        reason = "C-05's actions and reads delegate to the operations"
     )
 )]
 mod ops;
@@ -62,7 +62,7 @@ mod provider;
     not(test),
     expect(
         dead_code,
-        reason = "only the scheduled import is live; C-05's actions and reads delegate to the rest"
+        reason = "C-05's actions and reads delegate to the rate operations"
     )
 )]
 mod rates;

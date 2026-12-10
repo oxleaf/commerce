@@ -33,13 +33,14 @@ Commerce's migrations run with the site's own: `migrate` creates the `commerce_`
 
 ### Daily rate import
 
-Commerce adds one task to the site's scheduler: `commerce:exchange-rates-import`, daily at 16:00
-UTC, after the ECB publishes its rates at about 16:00 CET. It fetches the rates of the configured
-rate provider (`EcbProvider` unless `rate_provider(..)` names another, TC-CAT-04) and stores them
-with the source `provider:<name>`. It runs when the site runs its scheduler (`schedule:run` every
-minute, or `schedule:work`), and `schedule:list` shows it. With several instances it runs on one of
-them, provided they share a cache store with locks. A failed fetch stores nothing, keeps the
-effective rates as they were and is reported once through the framework's error reporting.
+From C-05 on, commerce adds one task to the site's scheduler: `commerce:exchange-rates-import`. It
+runs daily at the provider's own time (16:00 UTC for `EcbProvider`, after the ECB publishes at
+about 16:00 CET), or at the time a site sets with `rate_import_at("HH:MM")` (UTC);
+`without_scheduled_rate_import()` turns it off. It fetches the rates of the configured rate
+provider (`EcbProvider` unless `rate_provider(..)` names another, TC-CAT-04) before it opens a
+transaction, then stores them with the source `provider:<name>`. A failed fetch stores nothing,
+keeps the effective rates as they were and is reported once through the framework's error
+reporting.
 
 ## Configuration
 
@@ -52,11 +53,13 @@ What shapes the shop is configured in code, in the closure of `CommerceServicePr
 - `rate_provider(..)` picks where exchange rates are imported from: any
   `oxleaf_commerce::fx::RateProvider`. Its rates, stored with the source `provider:<name>`, are the
   legs of every cross rate. Without this call it is `EcbProvider` (base EUR). A site's own provider
-  needs a name matching `^[a-z][a-z0-9_]*$`; a currency the provider does not publish needs a
-  manual rate.
+  needs a name matching `^[a-z][a-z0-9_]*$` and an `import_at` time; a currency the provider does
+  not publish needs a manual rate.
+- `rate_import_at("HH:MM")` moves the daily import to another time (UTC);
+  `without_scheduled_rate_import()` turns it off.
 
 The app refuses to boot when this configuration names an unknown content type, site or currency,
-or is otherwise invalid (such as a rate provider name outside `^[a-z][a-z0-9_]*$`); the error
+or is otherwise invalid (such as a rate provider name outside `^[a-z][a-z0-9_]*$`, or an import time outside `00:00` to `23:59`); the error
 starts with `oxleaf-commerce: `.
 
 Environment variables are only for what differs per environment.

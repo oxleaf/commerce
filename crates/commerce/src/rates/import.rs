@@ -1,86 +1,159 @@
-//! The import of the configured provider's rates (spec `catalog.md` 8.2 and 11):
-//! `ImportExchangeRates`, and [`run_scheduled`], the daily task that runs it.
-
-use std::sync::Arc;
+//! The import of the configured provider's rates (spec `catalog.md` 8.2 and 11): fetching them
+//! with [`fetch_provider_rates`], outside any transaction, and storing them with
+//! `ImportExchangeRates`, which takes them as its input.
+//!
+//! The fetch is a separate step so that no database transaction stays open while the provider
+//! answers (decided 2026-12-10). C-05's daily task and command fetch first and then dispatch the
+//! import with the result.
 
 use laravel::time::Timestamp;
 use oxleaf::Error;
-use oxleaf::action::{Actor, ErrorKind, Outcome};
-use oxleaf::storage::Storage;
-use oxleaf_money::Currency;
+use oxleaf::action::Outcome;
+use oxleaf_money::{Currency, Rate};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::store_provider_rates;
+use super::{is_valid_rate, store_provider_rates};
+use crate::fx::ObservedRate;
 use crate::markets::CommerceSettings;
-use crate::ops::errors;
-use crate::ops::input::WireTime;
-use crate::ops::{OpCx, Target, changed, run_in_transaction};
+use crate::messages;
+use crate::ops::errors::{self, Problems};
+use crate::ops::input::{BoundedVec, WireTime};
+use crate::ops::{OpCx, Target, changed};
 
-/// The input of `commerce_exchange_rates_import`: fetches the latest rates of the site's rate
-/// provider and stores them, unpinned, with the source `provider:<name>`. It takes no fields.
+/// The most rates one import takes.
+pub(crate) const MAX_RATES: usize = 500;
+
+/// One rate of an import: units of `quote` per unit of the provider's base, as the provider
+/// observed it at `observed_at`.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ImportedRate {
+    pub(crate) quote: Currency,
+    /// A decimal above zero.
+    pub(crate) rate: Rate,
+    #[schemars(with = "WireTime")]
+    #[serde(deserialize_with = "crate::ops::time::deserialize")]
+    pub(crate) observed_at: Timestamp,
+}
+
+impl From<ObservedRate> for ImportedRate {
+    fn from(observed: ObservedRate) -> Self {
+        ImportedRate {
+            quote: observed.quote,
+            rate: observed.rate,
+            observed_at: observed.observed_at,
+        }
+    }
+}
+
+/// The input of `commerce_exchange_rates_import`: the latest rates of the site's rate provider,
+/// at most 500, which it stores unpinned with the source `provider:<name>`. They convert from the
+/// provider's base. [`fetch_provider_rates`] gives them as the provider publishes them.
 #[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct ImportExchangeRates {}
+pub(crate) struct ImportExchangeRates {
+    pub(crate) rates: BoundedVec<ImportedRate, MAX_RATES>,
+}
 
 /// What `ImportExchangeRates` returns: the provider, its base, the newest moment among the rates
-/// it published and how many rates were stored.
+/// and how many rates were stored.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub(crate) struct ImportedRates {
     /// The provider's name, such as `ecb`.
     pub(crate) provider: &'static str,
     pub(crate) base: Currency,
-    /// The newest `observed_at` of the stored rates; none when the provider published none.
+    /// The newest `observed_at` of the stored rates; none when there were none.
     #[schemars(with = "Option<WireTime>")]
     #[serde(serialize_with = "crate::ops::time::serialize_option")]
     pub(crate) observed_at: Option<Timestamp>,
     pub(crate) count: usize,
 }
 
-impl ImportExchangeRates {
-    /// The audit code of the import (spec 11).
-    pub(crate) const AUDIT_CODE: &str = "commerce.exchange_rates_imported";
+/// Fetches the latest rates of the site's provider, outside any transaction, as the input of
+/// `ImportExchangeRates`.
+///
+/// A failed fetch reports the [`crate::fx::ProviderError`] with [`laravel::report`] (spec 8.2),
+/// so nothing is imported and the effective rates stay as they were. Its error is `Unavailable`,
+/// which neither the dispatcher nor the framework reports again.
+///
+/// # Errors
+///
+/// `Unavailable`, naming the provider, when the fetch fails or the provider publishes more than
+/// 500 rates.
+pub(crate) async fn fetch_provider_rates(
+    settings: &CommerceSettings,
+) -> Result<ImportExchangeRates, Error> {
+    let provider = settings.rate_provider();
+    let failed = || {
+        errors::unavailable(format!(
+            "The rate provider {} could not give its rates.",
+            provider.name()
+        ))
+    };
+    let rates = provider.fetch().await.map_err(|error| {
+        laravel::report(error);
+        failed()
+    })?;
+    let rates = rates.into_iter().map(ImportedRate::from).collect();
+    let rates = BoundedVec::new(rates).ok_or_else(|| {
+        laravel::report(laravel::Error::msg(format!(
+            "oxleaf-commerce: the rate provider {} published more than {MAX_RATES} rates",
+            provider.name()
+        )));
+        failed()
+    })?;
+    Ok(ImportExchangeRates { rates })
+}
 
-    /// Checks nothing: the import has no input.
+impl ImportExchangeRates {
+    /// Checks every rate against the site's provider.
     ///
     /// # Errors
     ///
-    /// None.
+    /// `ValidationFailed` with, per rate, `rates.<i>.quote` / `commerce.rate.same_currency` for a
+    /// rate that quotes the provider's base, and `rates.<i>.rate` / `commerce.rate.invalid` for a
+    /// rate of zero or below.
     #[expect(
         clippy::unused_async,
         clippy::unused_async_trait_impl,
         reason = "every validate is async, as C-05's actions call it"
     )]
-    pub(crate) async fn validate(&self, _cx: &OpCx<'_>) -> Result<(), Error> {
-        Ok(())
+    pub(crate) async fn validate(&self, cx: &OpCx<'_>) -> Result<(), Error> {
+        let base = cx.settings.rate_provider().base();
+        let mut problems = Problems::default();
+        for (index, rate) in self.rates.iter().enumerate() {
+            if rate.quote == base {
+                problems.add(format!("rates.{index}.quote"), messages::RATE_SAME_CURRENCY);
+            }
+            if !is_valid_rate(rate.rate) {
+                problems.add(format!("rates.{index}.rate"), messages::RATE_INVALID);
+            }
+        }
+        problems.finish()
     }
 
-    /// Fetches the rates of the site's provider and stores them with [`store_provider_rates`].
-    /// The audit target is the provider by name, with no id, and its details the provider and
-    /// the count: `{ "provider": "ecb", "count": 29 }`. A provider that publishes no rate changes
-    /// nothing, so the import is then unchanged, with no audit entry.
-    ///
-    /// A failed fetch writes nothing and reports the [`crate::fx::ProviderError`] with
-    /// [`laravel::report`] (spec 8.2), so the effective rates stay as they were. Its error is
-    /// `Unavailable` rather than `Internal` on purpose: the dispatcher reports the cause of an
-    /// `Internal` error, so the provider's failure is reported exactly once on every entry point.
+    /// Stores the rates with [`store_provider_rates`]. The audit target is the provider by name,
+    /// with no id, and its details the provider and the count: `{ "provider": "ecb", "count": 29 }`.
+    /// Without rates the import changes nothing, so it is then unchanged, with no audit entry.
     ///
     /// # Errors
     ///
-    /// `Unavailable`, naming the provider, when the fetch fails; the errors of
-    /// [`store_provider_rates`].
+    /// The errors of [`Self::validate`], checked again; `Internal` when the database fails.
     pub(crate) async fn execute(self, cx: &OpCx<'_>) -> Result<Outcome<ImportedRates>, Error> {
+        self.validate(cx).await?;
         let provider = cx.settings.rate_provider();
         let (name, base) = (provider.name(), provider.base());
-        let rates = match provider.fetch().await {
-            Ok(rates) => rates,
-            Err(error) => {
-                laravel::report(error);
-                return Err(errors::unavailable(format!(
-                    "The rate provider {name} could not give its rates."
-                )));
-            }
-        };
+        let rates: Vec<ObservedRate> = self
+            .rates
+            .into_inner()
+            .into_iter()
+            .map(|rate| ObservedRate {
+                quote: rate.quote,
+                rate: rate.rate,
+                observed_at: rate.observed_at,
+            })
+            .collect();
         let count = store_provider_rates(cx, name, base, &rates).await?;
         let imported = ImportedRates {
             provider: name,
@@ -99,43 +172,4 @@ impl ImportExchangeRates {
             json!({ "provider": name, "count": count }),
         ))
     }
-}
-
-/// The daily import of the site's rate provider, which the scheduler runs as the task
-/// `commerce:exchange-rates-import` (spec 8.2). It runs [`ImportExchangeRates`] through
-/// [`run_in_transaction`] as the extension `commerce`, inside the application's scope the
-/// scheduler gives it.
-///
-/// A failed import fails the task, so the scheduler's `on_failure` hooks and
-/// `ScheduledTaskFailed` listeners see it. Each failure is still reported once: the operation
-/// already reported the provider's error behind its `Unavailable`, this reports any other error
-/// as a message, and Oxleaf tells the framework not to report the returned [`oxleaf::Error`]
-/// itself. C-05 replaces the body with a dispatch as the extension's principal, whose dispatcher
-/// reports an `Internal` error itself; the task keeps returning the error.
-///
-/// # Errors
-///
-/// The [`oxleaf::Error`] of the failed import.
-pub(crate) async fn run_scheduled(
-    storage: Arc<dyn Storage>,
-    settings: Arc<CommerceSettings>,
-) -> laravel::Result<()> {
-    let actor = Actor::Extension {
-        namespace: "commerce",
-    };
-    let imported = run_in_transaction(&*storage, &settings, actor, async |cx| {
-        let import = ImportExchangeRates {};
-        import.validate(&cx).await?;
-        import.execute(&cx).await
-    })
-    .await;
-    if let Err(error) = imported {
-        if error.kind != ErrorKind::Unavailable {
-            laravel::report(laravel::Error::msg(format!(
-                "oxleaf-commerce: the scheduled rate import failed: {error}"
-            )));
-        }
-        return Err(error.into());
-    }
-    Ok(())
 }

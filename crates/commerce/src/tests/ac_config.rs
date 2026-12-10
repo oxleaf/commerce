@@ -128,6 +128,10 @@ struct MisnamedProvider;
 
 #[async_trait::async_trait]
 impl RateProvider for MisnamedProvider {
+    fn import_at(&self) -> &'static str {
+        "16:00"
+    }
+
     fn name(&self) -> &'static str {
         "Test-FX"
     }

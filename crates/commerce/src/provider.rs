@@ -1,14 +1,12 @@
 //! [`CommerceServiceProvider`], which registers commerce's parts with the application.
 
 use laravel::config::{Config, Env};
-use laravel::container::{Container, Inject, Registrar};
+use laravel::container::{Container, Registrar};
 use laravel::foundation::ServiceProvider;
 use oxleaf::schema::SchemaDescription;
 use oxleaf::site::{Site, SiteRegistry};
-use oxleaf::storage::Storage;
 
 use crate::markets::{self, CommerceBuilder, CommerceSettings};
-use crate::rates::import;
 
 laravel::db::migrations!(fn migrations = "database/migrations");
 
@@ -22,8 +20,7 @@ laravel::db::migrations!(fn migrations = "database/migrations");
 /// ```
 ///
 /// It registers commerce's environment settings ([`crate::CommerceConfig`]), its migrations, which
-/// a site runs with its own in filename order, the configuration of `configure`, and the daily
-/// import of the rate provider's rates, the scheduled task `commerce:exchange-rates-import`. Booting
+/// a site runs with its own in filename order, and the configuration of `configure`. Booting
 /// checks that configuration against the content types and sites Oxleaf registered, and fails
 /// with `oxleaf-commerce: <problem>` at the first problem.
 pub struct CommerceServiceProvider {
@@ -53,18 +50,6 @@ impl ServiceProvider for CommerceServiceProvider {
             let builder = builder.clone();
             async move { settings(&builder, &app).await }
         });
-
-        // Daily at 16:00 UTC, after the ECB publishes at about 16:00 CET (spec 8.2); on one
-        // runner when the site's instances share a cache store with locks.
-        app.schedule()
-            .call(
-                |storage: Inject<dyn Storage>, settings: Inject<CommerceSettings>| async move {
-                    import::run_scheduled(storage.into(), settings.into()).await
-                },
-            )
-            .name("commerce:exchange-rates-import")
-            .daily_at("16:00")
-            .on_one_runner();
     }
 
     /// Fails the boot with the first problem of the configuration, or builds the settings. The

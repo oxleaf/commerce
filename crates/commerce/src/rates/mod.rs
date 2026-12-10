@@ -90,29 +90,20 @@ pub(crate) fn rate_view(row: &ExchangeRate) -> Result<ExchangeRateView, Error> {
 /// audit entry. A rate observed at the same moment as a stored one is stored too: the newer row
 /// wins (spec 8.1, rule 4).
 ///
+/// The import checks the rates in its `validate` first: each is above zero and quotes another
+/// currency than `base`.
+///
 /// Returns how many rates were stored.
 ///
 /// # Errors
 ///
-/// `Internal`, storing nothing, when a rate is not above zero or quotes the base itself: the
-/// provider's data is wrong, and the caller's transaction rolls back. `Internal` when the
-/// database fails.
+/// `Internal` when the database fails.
 pub(crate) async fn store_provider_rates(
     cx: &OpCx<'_>,
     provider: &str,
     base: Currency,
     rates: &[ObservedRate],
 ) -> Result<usize, Error> {
-    if let Some(wrong) = rates
-        .iter()
-        .find(|observed| observed.quote == base || !is_valid_rate(observed.rate))
-    {
-        return Err(errors::internal(format!(
-            "the provider {provider} gave the rate {} for {}",
-            wrong.rate.value(),
-            pair(base, wrong.quote)
-        )));
-    }
     let source = RateSource::Provider(provider.to_owned()).to_string();
     for observed in rates {
         create!(ExchangeRate {

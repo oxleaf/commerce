@@ -111,6 +111,19 @@ pub struct CommerceBuilder {
     purchasable: Vec<&'static str>,
     markets: Vec<Market>,
     rate_provider: SharedProvider,
+    rate_import: RateImport,
+}
+
+/// When the daily import of the provider's rates runs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum RateImport {
+    /// At the provider's own [`RateProvider::import_at`].
+    #[default]
+    ProviderTime,
+    /// At this `HH:MM` in UTC.
+    At(&'static str),
+    /// Never: rates arrive only when the import is dispatched by hand.
+    Off,
 }
 
 impl CommerceBuilder {
@@ -131,6 +144,21 @@ impl CommerceBuilder {
     /// call it is [`EcbProvider`] (spec 8.2, TC-CAT-04). Its name must match `^[a-z][a-z0-9_]*$`.
     pub fn rate_provider(&mut self, provider: impl RateProvider) -> &mut Self {
         self.rate_provider = SharedProvider(Arc::new(provider));
+        self
+    }
+
+    /// Runs the daily import of the provider's rates at `time`, `HH:MM` in UTC, instead of the
+    /// provider's own [`RateProvider::import_at`]. A value outside `00:00` to `23:59` refuses the
+    /// boot.
+    pub fn rate_import_at(&mut self, time: &'static str) -> &mut Self {
+        self.rate_import = RateImport::At(time);
+        self
+    }
+
+    /// Turns the daily import of the provider's rates off: they then arrive only when the import
+    /// is dispatched by hand.
+    pub fn without_scheduled_rate_import(&mut self) -> &mut Self {
+        self.rate_import = RateImport::Off;
         self
     }
 }
@@ -169,6 +197,7 @@ pub(crate) struct CommerceSettings {
     purchasable: Vec<&'static str>,
     markets: Vec<ConfiguredMarket>,
     rate_provider: SharedProvider,
+    rate_import_at: Option<&'static str>,
 }
 
 /// A market of the checked configuration.
@@ -214,6 +243,11 @@ impl CommerceSettings {
     /// The provider rates are imported from.
     pub(crate) fn rate_provider(&self) -> &dyn RateProvider {
         &*self.rate_provider.0
+    }
+
+    /// When the daily import runs, `HH:MM` in UTC; `None` when the site turned it off.
+    pub(crate) fn rate_import_at(&self) -> Option<&'static str> {
+        self.rate_import_at
     }
 
     /// The name and base of the provider whose rates are the legs of cross rates.

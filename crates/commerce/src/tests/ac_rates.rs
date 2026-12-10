@@ -1,10 +1,7 @@
 //! The import of the provider's exchange rates (spec `catalog.md` 8.2 and 11), on the `catalog`
-//! fixture with the HTTP client faked.
+//! fixture with the HTTP client faked: the fetch outside any transaction, then
+//! `ImportExchangeRates` with what it gave.
 
-use std::collections::BTreeSet;
-
-use laravel::event;
-use laravel::schedule::events::ScheduledTaskFailed;
 use laravel::time::Timestamp;
 use oxleaf::action::ErrorKind;
 use oxleaf::testing::TestApp;
@@ -12,9 +9,8 @@ use serde_json::json;
 
 use super::fixture::{self, dispatch};
 use crate::fx::{ObservedRate, ProviderError, RateProvider};
-use crate::markets::CommerceSettings;
 use crate::models::ExchangeRate;
-use crate::rates::import::{ImportExchangeRates, run_scheduled};
+use crate::rates::import::ImportExchangeRates;
 
 /// Every stored rate, oldest first.
 async fn stored_rates(app: &TestApp) -> Vec<ExchangeRate> {
@@ -23,30 +19,60 @@ async fn stored_rates(app: &TestApp) -> Vec<ExchangeRate> {
         .expect("the rates are read")
 }
 
+/// The rates of the fixture file `ecb-2026-12-08.xml`, in its order.
+const ECB_2026_12_08: [(&str, &str); 29] = [
+    ("USD", "1.0846"),
+    ("JPY", "174.25"),
+    ("CZK", "24.485"),
+    ("DKK", "7.4739"),
+    ("GBP", "0.8349"),
+    ("HUF", "368.8"),
+    ("PLN", "4.4483"),
+    ("RON", "5.3502"),
+    ("SEK", "11.2315"),
+    ("CHF", "0.9278"),
+    ("ISK", "137"),
+    ("NOK", "10.6955"),
+    ("TRY", "55.3539"),
+    ("AUD", "1.6488"),
+    ("BRL", "6.2513"),
+    ("CAD", "1.5469"),
+    ("CNY", "7.2381"),
+    ("HKD", "8.4939"),
+    ("IDR", "19955.01"),
+    ("ILS", "3.5457"),
+    ("INR", "100.369"),
+    ("KRW", "1430.54"),
+    ("MXN", "21.5791"),
+    ("MYR", "4.493"),
+    ("NZD", "2.0072"),
+    ("PHP", "69.62"),
+    ("SGD", "1.4028"),
+    ("THB", "36.725"),
+    ("ZAR", "18.8969"),
+];
+
+/// The audit code part of AC-FX-05 is verified in C-05, against the entry the dispatcher stores.
 #[laravel::test]
 async fn ac_fx_05_the_ecb_import_stores_a_row_per_quote_currency_and_audits_the_count() {
     let app = fixture::catalog().await;
     let _http = fixture::fake_ecb(&app, fixture::ECB_DAILY).await;
 
-    let outcome = dispatch!(&app, ImportExchangeRates, json!({})).expect("the rates import");
+    let outcome = fixture::import_rates(&app).await.expect("the rates import");
 
-    let rows = stored_rates(&app).await;
-    assert_eq!(rows.len(), 29);
-    let quotes: BTreeSet<&str> = rows.iter().map(|row| row.quote.as_str()).collect();
-    assert_eq!(quotes.len(), 29);
     let midnight: Timestamp = "2026-12-08T00:00:00Z".parse().expect("a time");
+    let rows = stored_rates(&app).await;
+    let stored: Vec<(&str, &str)> = rows
+        .iter()
+        .map(|row| (row.quote.as_str(), row.rate.as_str()))
+        .collect();
+    assert_eq!(stored, ECB_2026_12_08);
     for row in &rows {
         assert_eq!(row.base, "EUR");
         assert_eq!(row.source, "provider:ecb");
         assert!(!row.pinned);
         assert_eq!(row.observed_at, midnight);
     }
-    let usd = rows.iter().find(|row| row.quote == "USD").expect("USD");
-    assert_eq!(usd.rate, "1.0846");
-    assert_eq!(
-        ImportExchangeRates::AUDIT_CODE,
-        "commerce.exchange_rates_imported"
-    );
     let target = outcome.audit.target.expect("an audit target");
     assert_eq!(target.kind.as_str(), "commerce.exchange_rate");
     assert_eq!(target.label, "ecb");
@@ -71,7 +97,9 @@ async fn ac_fx_06_a_503_from_the_ecb_stores_nothing_and_is_reported_once() {
     let (app, reports) = fixture::catalog_with_reports().await;
     let _http = fixture::fake_ecb(&app, 503).await;
 
-    let error = dispatch!(&app, ImportExchangeRates, json!({})).expect_err("the import fails");
+    let error = fixture::import_rates(&app)
+        .await
+        .expect_err("the import fails");
 
     assert!(stored_rates(&app).await.is_empty());
     assert_eq!(error.kind, ErrorKind::Unavailable);
@@ -83,146 +111,90 @@ async fn ac_fx_06_a_503_from_the_ecb_stores_nothing_and_is_reported_once() {
     assert_eq!(reports.total(), 1);
 }
 
-/// Runs the scheduled import of `app` as the scheduler does, inside the app's scope.
-async fn run_the_scheduled_import(app: &TestApp) -> laravel::Result<()> {
-    let storage = app.storage();
-    let settings = app.resolve::<CommerceSettings>();
-    app.scope(async || run_scheduled(storage, settings).await)
-        .await
-}
-
 #[laravel::test]
-async fn the_scheduler_runs_the_import_daily_at_16_00_utc() {
+async fn the_import_takes_its_rates_as_input() {
     let app = fixture::catalog().await;
 
-    let listing = app.command(&["schedule:list"]).await;
+    let outcome = dispatch!(
+        &app,
+        ImportExchangeRates,
+        json!({ "rates": [
+            { "quote": "USD", "rate": "1.0832", "observed_at": "2026-12-08T00:00:00.120+01:00" },
+        ]})
+    )
+    .expect("the rates import");
 
-    assert_eq!(listing.exit_code, 0, "{}", listing.stderr);
-    let task = listing
-        .stdout
-        .lines()
-        .find(|line| line.contains("commerce:exchange-rates-import"))
-        .unwrap_or_else(|| panic!("no import task in:\n{}", listing.stdout));
-    assert!(task.contains("0 16 * * *"), "{task}");
-}
-
-#[laravel::test]
-async fn the_scheduler_imports_the_ecb_rates_at_16_00_utc() {
-    let app = fixture::catalog().await;
-    let _http = fixture::fake_ecb(&app, fixture::ECB_DAILY).await;
-    app.clock()
-        .set("2026-12-08T16:00:00Z".parse().expect("a time"));
-
-    let run = app.command(&["schedule:run"]).await;
-
-    assert_eq!(run.exit_code, 0, "{}", run.stderr);
-    assert_eq!(stored_rates(&app).await.len(), 29);
-}
-
-#[laravel::test]
-async fn the_scheduled_import_stores_the_ecb_rates() {
-    let (app, reports) = fixture::catalog_with_reports().await;
-    let _http = fixture::fake_ecb(&app, fixture::ECB_DAILY).await;
-
-    run_the_scheduled_import(&app)
-        .await
-        .expect("the scheduled import succeeds");
-
+    assert_eq!(outcome.output.count, 1);
     let rows = stored_rates(&app).await;
-    assert_eq!(rows.len(), 29);
-    assert!(rows.iter().all(|row| row.source == "provider:ecb"));
-    assert_eq!(reports.total(), 0);
-}
-
-#[laravel::test]
-async fn a_scheduled_import_the_ecb_answers_503_stores_nothing_and_is_reported_once() {
-    let (app, reports) = fixture::catalog_with_reports().await;
-    let _http = fixture::fake_ecb(&app, 503).await;
-
-    let error = run_the_scheduled_import(&app)
-        .await
-        .expect_err("the scheduled import fails");
-
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].source, "provider:ecb");
     assert_eq!(
-        error
-            .downcast_ref::<oxleaf::Error>()
-            .map(|error| error.kind),
-        Some(ErrorKind::Unavailable)
+        rows[0].observed_at,
+        "2026-12-07T23:00:00.120Z"
+            .parse::<Timestamp>()
+            .expect("a time")
     );
-    assert!(stored_rates(&app).await.is_empty());
-    assert_eq!(reports.provider_errors(), 1);
-    assert_eq!(reports.total(), 1);
-}
-
-/// A provider whose data is wrong: it quotes its own base, which storing refuses as `Internal`.
-struct SelfQuotingProvider;
-
-#[async_trait::async_trait]
-impl RateProvider for SelfQuotingProvider {
-    fn name(&self) -> &'static str {
-        "self_quoting"
-    }
-
-    fn base(&self) -> oxleaf_money::Currency {
-        oxleaf_money::Currency::from_code("EUR").expect("EUR")
-    }
-
-    async fn fetch(&self) -> Result<Vec<ObservedRate>, ProviderError> {
-        Ok(vec![ObservedRate {
-            quote: self.base(),
-            rate: "1".parse().expect("a rate"),
-            observed_at: "2026-12-08T00:00:00Z".parse().expect("a time"),
-        }])
-    }
 }
 
 #[laravel::test]
-async fn a_scheduled_import_that_fails_internally_stores_nothing_and_reports_the_error_once() {
-    let (app, reports) = fixture::with_reports(fixture::builder(|c| {
-        fixture::configure(c);
-        c.rate_provider(SelfQuotingProvider);
-    }))
-    .await;
+async fn an_import_refuses_rates_of_zero_or_below_and_rates_of_the_provider_s_base() {
+    let app = fixture::catalog().await;
 
-    let error = run_the_scheduled_import(&app)
-        .await
-        .expect_err("the scheduled import fails");
+    let error = dispatch!(
+        &app,
+        ImportExchangeRates,
+        json!({ "rates": [
+            { "quote": "USD", "rate": "1.0832", "observed_at": "2026-12-08T00:00:00Z" },
+            { "quote": "GBP", "rate": "0", "observed_at": "2026-12-08T00:00:00Z" },
+            { "quote": "EUR", "rate": "1", "observed_at": "2026-12-08T00:00:00Z" },
+        ]})
+    )
+    .expect_err("refused");
 
+    assert_eq!(error.kind, ErrorKind::ValidationFailed);
+    let problems: Vec<(String, String)> = error.to_json()["error"]["problems"]
+        .as_array()
+        .expect("problems")
+        .iter()
+        .map(|problem| {
+            (
+                problem["path"].as_str().expect("a path").to_owned(),
+                problem["key"].as_str().expect("a key").to_owned(),
+            )
+        })
+        .collect();
     assert_eq!(
-        error
-            .downcast_ref::<oxleaf::Error>()
-            .map(|error| error.kind),
-        Some(ErrorKind::Internal)
+        problems,
+        [
+            (
+                "rates.1.rate".to_owned(),
+                "commerce.rate.invalid".to_owned()
+            ),
+            (
+                "rates.2.quote".to_owned(),
+                "commerce.rate.same_currency".to_owned()
+            ),
+        ]
     );
     assert!(stored_rates(&app).await.is_empty());
-    assert_eq!(reports.total(), 1);
-    assert_eq!(reports.provider_errors(), 0);
 }
 
 #[laravel::test]
-async fn a_failed_import_through_the_scheduler_fails_the_task_and_is_reported_once() {
-    let (app, reports) = fixture::catalog_with_reports().await;
-    let _http = fixture::fake_ecb(&app, 503).await;
-    let events = app
-        .scope(async || event::fake().only::<ScheduledTaskFailed>())
-        .await;
-    app.clock()
-        .set("2026-12-08T16:00:00Z".parse().expect("a time"));
+async fn an_import_of_more_than_500_rates_is_refused_as_out_of_range() {
+    let app = fixture::catalog().await;
+    let rate = json!({ "quote": "USD", "rate": "1.0832", "observed_at": "2026-12-08T00:00:00Z" });
 
-    let run = app.command(&["schedule:run"]).await;
+    let error = dispatch_decode_error(json!({ "rates": vec![rate; 501] }));
 
-    assert_eq!(run.exit_code, 1, "{}", run.stderr);
-    assert!(
-        run.stderr.contains("commerce:exchange-rates-import failed"),
-        "{}",
-        run.stderr
-    );
-    events.assert_dispatched_where::<ScheduledTaskFailed>(|failed| {
-        failed.result.task.name == "commerce:exchange-rates-import"
-    });
+    assert_eq!(error["pointer"], "/rates");
+    assert_eq!(error["code"], "range");
     assert!(stored_rates(&app).await.is_empty());
-    assert_eq!(reports.provider_errors(), 1);
-    assert_eq!(reports.total(), 1);
+}
+
+/// The first input issue of decoding `input` as an `ImportExchangeRates`.
+fn dispatch_decode_error(input: serde_json::Value) -> serde_json::Value {
+    let error = crate::ops::decode::decode::<ImportExchangeRates>(input).expect_err("refused");
+    error.to_json()["error"]["issues"][0].clone()
 }
 
 /// A provider that publishes no rates.
@@ -236,6 +208,10 @@ impl RateProvider for EmptyProvider {
 
     fn base(&self) -> oxleaf_money::Currency {
         oxleaf_money::Currency::from_code("EUR").expect("EUR")
+    }
+
+    fn import_at(&self) -> &'static str {
+        "16:00"
     }
 
     async fn fetch(&self) -> Result<Vec<ObservedRate>, ProviderError> {
@@ -252,7 +228,7 @@ async fn an_import_of_a_provider_that_publishes_no_rates_changes_nothing() {
     .build()
     .await;
 
-    let outcome = dispatch!(&app, ImportExchangeRates, json!({})).expect("the import runs");
+    let outcome = fixture::import_rates(&app).await.expect("the import runs");
 
     assert!(!outcome.changed);
     assert_eq!(outcome.audit.target, None);

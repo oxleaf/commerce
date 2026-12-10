@@ -29,8 +29,14 @@ pub trait RateProvider: Send + Sync + 'static {
     /// The provider's base currency: every rate it publishes converts from it.
     fn base(&self) -> Currency;
 
+    /// The time of day, `HH:MM` in UTC, at which the daily import runs unless the site picks
+    /// another with [`crate::CommerceBuilder::rate_import_at`]: shortly after the provider
+    /// publishes. A value outside `00:00` to `23:59` refuses the boot.
+    fn import_at(&self) -> &'static str;
+
     /// The latest published rates from the base to each quote currency, with the moment each was
-    /// observed.
+    /// observed. The import fetches them before it opens its transaction, so a slow provider
+    /// holds no database connection.
     ///
     /// # Errors
     ///

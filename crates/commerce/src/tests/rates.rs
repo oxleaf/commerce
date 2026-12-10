@@ -12,7 +12,6 @@ use super::fixture::{self, dispatch, run_op};
 use crate::fx::{ObservedRate, ProviderError, RateProvider};
 use crate::ops::decode::decode;
 use crate::rates::actions::{ClearExchangeRate, SetExchangeRate};
-use crate::rates::import::ImportExchangeRates;
 use crate::rates::reads::ExchangeRateList;
 use crate::rates::store_provider_rates;
 
@@ -214,30 +213,6 @@ async fn provider_rates_are_stored_unpinned_with_their_provider_as_source() {
             },
         ])
     );
-}
-
-#[laravel::test]
-async fn an_invalid_provider_rate_stores_none_of_the_import() {
-    let app = fixture::catalog().await;
-    let eur = Currency::from_code("EUR").expect("EUR");
-    let observed_at = at("2026-12-08T00:00:00Z");
-    let import = |quote: &str, rate: &str| ObservedRate {
-        quote: Currency::from_code(quote).expect("a currency"),
-        rate: rate.parse().expect("a rate"),
-        observed_at,
-    };
-
-    for bad in [import("GBP", "0"), import("EUR", "1")] {
-        let rates_given = [import("USD", "1.0832"), bad];
-        let error = run_op(&app, async |cx| {
-            store_provider_rates(&cx, "ecb", eur, &rates_given).await
-        })
-        .await
-        .expect_err("refused");
-
-        assert_eq!(error.kind, ErrorKind::Internal, "{bad:?}");
-    }
-    assert_eq!(rates(&app, json!({})).await["total"], 0);
 }
 
 /// Sets a manual rate for EUR→USD.
@@ -537,6 +512,10 @@ struct DailyProvider;
 
 #[async_trait::async_trait]
 impl RateProvider for DailyProvider {
+    fn import_at(&self) -> &'static str {
+        "16:00"
+    }
+
     fn name(&self) -> &'static str {
         "daily"
     }
@@ -567,7 +546,7 @@ async fn the_import_of_a_site_s_own_provider_is_audited_by_its_name_and_its_newe
     .build()
     .await;
 
-    let outcome = dispatch!(&app, ImportExchangeRates, json!({})).expect("the rates import");
+    let outcome = fixture::import_rates(&app).await.expect("the rates import");
 
     assert_eq!(
         json_of(&outcome.output),

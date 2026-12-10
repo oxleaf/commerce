@@ -11,8 +11,8 @@ use crate::markets::CommerceSettings;
 
 /// Runs `op` in one framework transaction on the default connection, with an [`OpCx`] at
 /// [`oxleaf::clock::now`]: the transaction commits when `op` succeeds and rolls back when it
-/// fails. It runs inside the application's scope, as a scheduled task or a test's `app.scope`
-/// does. `op` is usually an operation's `validate` followed by its `execute`.
+/// fails. It runs inside the application's scope, as a test's `app.scope` does: the tests run an
+/// operation as C-05's dispatcher will. `op` is usually an operation's `validate` followed by its `execute`.
 ///
 /// # Errors
 ///

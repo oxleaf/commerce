@@ -79,6 +79,10 @@ pub(crate) struct TestProvider;
 
 #[async_trait::async_trait]
 impl RateProvider for TestProvider {
+    fn import_at(&self) -> &'static str {
+        "16:00"
+    }
+
     fn name(&self) -> &'static str {
         "test"
     }
@@ -170,6 +174,26 @@ pub(crate) async fn with_reports(builder: TestAppBuilder) -> (TestApp, Reports) 
         .build()
         .await;
     (app, reports)
+}
+
+/// Imports the rates of `app`'s provider as C-05's task and command will: fetches them outside any
+/// transaction, then runs `ImportExchangeRates` with them in one.
+///
+/// # Errors
+///
+/// The error of the fetch or of the import.
+pub(crate) async fn import_rates(
+    app: &TestApp,
+) -> Result<oxleaf::action::Outcome<crate::rates::import::ImportedRates>, oxleaf::Error> {
+    let settings = app.resolve::<CommerceSettings>();
+    let import = app
+        .scope(async || crate::rates::import::fetch_provider_rates(&settings).await)
+        .await?;
+    run_op(app, async move |cx| {
+        import.validate(&cx).await?;
+        import.execute(&cx).await
+    })
+    .await
 }
 
 /// The ECB's daily file of 2026-12-08, with the 29 rates of that day.

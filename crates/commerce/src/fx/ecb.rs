@@ -33,8 +33,13 @@ impl RateProvider for EcbProvider {
         eur()
     }
 
-    /// One `GET` of [`EcbProvider::URL`] with a 10-second timeout and no retry: the import runs
-    /// inside the dispatch transaction, so a slow ECB must not hold it longer.
+    /// 16:00 UTC: the ECB publishes its rates at about 16:00 CET.
+    fn import_at(&self) -> &'static str {
+        "16:00"
+    }
+
+    /// One `GET` of [`EcbProvider::URL`] with a 10-second timeout and no retry; a failed day is
+    /// fetched again by the next day's import.
     async fn fetch(&self) -> Result<Vec<ObservedRate>, ProviderError> {
         let response = client::get(Self::URL)
             .timeout(Duration::from_secs(10))
