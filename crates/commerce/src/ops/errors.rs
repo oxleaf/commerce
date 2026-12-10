@@ -105,7 +105,7 @@ pub(crate) fn stale_version(
 /// The actor reference of the stored `updated_by_kind` and `updated_by_id` columns: the user or
 /// the token by id, as core's own rows read them. Core resolves user and token names with
 /// crate-private lookups, so the names stay empty (`../oxleaf/docs/commerce/core-needs.md`
-/// N-10); an extension, the system or a value no actor has reads as the system.
+/// N-16); an extension, the system or a value no actor has reads as the system.
 pub(crate) fn actor_ref(kind: &str, id: Option<Uuid>) -> ActorRef {
     let mut actor = ActorRef {
         kind: ActorKind::System,
