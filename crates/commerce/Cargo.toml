@@ -15,15 +15,18 @@ include = ["src/**", "database/migrations/**", "build.rs", "Cargo.toml", "README
 # driver. Without a driver neither `laravel-rust` nor `oxleaf` compiles, so the crate builds through
 # its test targets (see the workspace manifest).
 [dependencies]
+async-trait.workspace = true
 laravel-rust = { workspace = true, features = ["database"] }
 oxleaf.workspace = true
 oxleaf-commerce-pricing.workspace = true
 oxleaf-money.workspace = true
+quick-xml.workspace = true
 rust_decimal.workspace = true
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 serde_path_to_error.workspace = true
+thiserror.workspace = true
 
 # `testing` gives the test kit and both storage drivers (Postgres and SQLite).
 [dev-dependencies]

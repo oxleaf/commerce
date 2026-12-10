@@ -4,6 +4,7 @@ use oxleaf::ContentType;
 use serde_json::json;
 
 use super::fixture::{self, Product};
+use crate::fx::{ObservedRate, ProviderError, RateProvider};
 use crate::markets::{CommerceSettings, MarketList};
 use crate::{CommerceBuilder, Market};
 
@@ -120,4 +121,40 @@ async fn ac_cconf_02_each_boot_check_fails_the_boot_with_its_text() {
 
         assert_eq!(failure.message, text);
     }
+}
+
+/// A provider whose name `provider:<name>` cannot be read back as a rate source.
+struct MisnamedProvider;
+
+#[async_trait::async_trait]
+impl RateProvider for MisnamedProvider {
+    fn name(&self) -> &'static str {
+        "Test-FX"
+    }
+
+    fn base(&self) -> oxleaf_money::Currency {
+        oxleaf_money::Currency::from_code("USD").expect("USD")
+    }
+
+    async fn fetch(&self) -> Result<Vec<ObservedRate>, ProviderError> {
+        Ok(Vec::new())
+    }
+}
+
+#[laravel::test]
+async fn a_rate_provider_with_an_invalid_name_fails_the_boot() {
+    let Err(failure) = fixture::builder(|c| {
+        fixture::configure(c);
+        c.rate_provider(MisnamedProvider);
+    })
+    .try_build()
+    .await
+    else {
+        panic!("the boot succeeded");
+    };
+
+    assert_eq!(
+        failure.message,
+        "oxleaf-commerce: invalid rate provider name: Test-FX"
+    );
 }

@@ -350,6 +350,29 @@ async fn the_resolve_read_derives_a_price_from_the_loaded_rates() {
 }
 
 #[laravel::test]
+async fn the_resolve_read_derives_through_the_configured_provider() {
+    let app = fixture::with_test_provider().await;
+    fixture::complete(&app).await;
+    fixture::test_rates(&app).await;
+    let red = fixture::variant_id(&app, "HO-RED").await;
+
+    let resolved = resolve(&app, json!({ "variant": red, "currency": "GBP" }))
+        .await
+        .expect("a price");
+
+    assert_eq!(
+        (
+            &resolved["derivation"]["rate"],
+            &resolved["derivation"]["rate_source"]
+        ),
+        (
+            &json!("0.8412045060658578856152512998"),
+            &json!("provider:test")
+        )
+    );
+}
+
+#[laravel::test]
 async fn the_resolve_read_takes_the_quantity_s_tier() {
     let app = fixture::catalog().await;
     fixture::complete(&app).await;

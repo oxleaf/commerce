@@ -33,6 +33,7 @@ pub(crate) enum BootProblem {
         market: String,
         code: String,
     },
+    InvalidProviderName(String),
 }
 
 impl fmt::Display for BootProblem {
@@ -61,12 +62,16 @@ impl fmt::Display for BootProblem {
                 f,
                 "the default currency {code} of market {market} is not one of its currencies"
             ),
+            BootProblem::InvalidProviderName(name) => {
+                write!(f, "invalid rate provider name: {name}")
+            }
         }
     }
 }
 
 /// Checks `builder` against the content types and sites Oxleaf registered, in the order of the
-/// spec's table: every purchasable type first, then every market handle, and so on.
+/// spec's table: every purchasable type first, then every market handle, and so on; the name of
+/// the rate provider last.
 ///
 /// # Errors
 ///
@@ -137,11 +142,24 @@ pub(crate) fn check(
     for (market, configured) in markets.iter().zip(&mut configured) {
         configured.default_currency = default_currency(market, &configured.currencies)?;
     }
+    let provider = builder.rate_provider.0.name();
+    if !is_provider_name(provider) {
+        return Err(BootProblem::InvalidProviderName(provider.to_owned()));
+    }
 
     Ok(CommerceSettings {
         purchasable: builder.purchasable.clone(),
         markets: configured,
+        rate_provider: builder.rate_provider.clone(),
     })
+}
+
+/// Whether `name` matches `^[a-z][a-z0-9_]*$`, so that the source `provider:<name>` reads back as
+/// that provider.
+fn is_provider_name(name: &str) -> bool {
+    let mut bytes = name.bytes();
+    bytes.next().is_some_and(|first| first.is_ascii_lowercase())
+        && bytes.all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
 }
 
 /// The market with its currencies looked up; its default currency is still the first of them.
@@ -189,7 +207,7 @@ mod tests {
     use oxleaf_money::Currency;
 
     use super::*;
-    use crate::markets::{ConfiguredMarket, Market};
+    use crate::markets::{ConfiguredMarket, Market, SharedProvider};
 
     const CONTENT_TYPES: [&str; 2] = ["page", "product"];
     const SITES: [&str; 3] = ["demo-en", "demo-nl", "brand-b-en"];
@@ -206,6 +224,7 @@ mod tests {
         CommerceBuilder {
             purchasable: purchasable.to_vec(),
             markets,
+            ..CommerceBuilder::default()
         }
     }
 
@@ -235,6 +254,7 @@ mod tests {
                     currencies: vec![currency("EUR"), currency("USD"), currency("GBP")],
                     default_currency: currency("EUR"),
                 }],
+                rate_provider: SharedProvider::default(),
             }
         );
     }
@@ -369,6 +389,47 @@ mod tests {
             problem(&builder(&[], vec![market])),
             "oxleaf-commerce: the default currency GBP of market eu is not one of its currencies"
         );
+    }
+
+    /// A provider that publishes nothing, named `name`.
+    struct Named(&'static str);
+
+    #[async_trait::async_trait]
+    impl crate::fx::RateProvider for Named {
+        fn name(&self) -> &'static str {
+            self.0
+        }
+
+        fn base(&self) -> Currency {
+            currency("USD")
+        }
+
+        async fn fetch(&self) -> Result<Vec<crate::fx::ObservedRate>, crate::fx::ProviderError> {
+            Ok(Vec::new())
+        }
+    }
+
+    fn with_provider(name: &'static str) -> CommerceBuilder {
+        let mut builder = builder(&[], vec![eu()]);
+        builder.rate_provider(Named(name));
+        builder
+    }
+
+    #[test]
+    fn a_rate_provider_name_outside_lowercase_letters_digits_and_underscores_is_refused() {
+        for name in ["", "Ecb", "1fx", "_fx", "test-fx", "fx:2", "f x"] {
+            assert_eq!(
+                problem(&with_provider(name)),
+                format!("oxleaf-commerce: invalid rate provider name: {name}")
+            );
+        }
+    }
+
+    #[test]
+    fn a_rate_provider_name_of_lowercase_letters_digits_and_underscores_is_accepted() {
+        for name in ["t", "ecb", "open_exchange_rates2"] {
+            assert!(check(&with_provider(name), &CONTENT_TYPES, &SITES).is_ok());
+        }
     }
 
     #[test]

@@ -145,6 +145,13 @@ pub(crate) fn conflict(reason: &str, details: Value, message: impl Into<String>)
     )
 }
 
+/// `Unavailable`: a service commerce depends on, such as a rate provider, failed for now, and a
+/// retry later may succeed. The dispatcher reports no `Unavailable` error, so the caller reports
+/// the cause itself.
+pub(crate) fn unavailable(message: impl Into<String>) -> Error {
+    Error::new(ErrorKind::Unavailable, message, ErrorData::None)
+}
+
 /// `Internal` that holds its cause, such as a database error: core writes the cause to the
 /// framework's log, and the client sees `Internal error.`.
 pub(crate) fn internal(cause: impl Display) -> Error {

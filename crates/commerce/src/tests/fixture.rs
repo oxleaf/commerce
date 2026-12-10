@@ -1,7 +1,10 @@
 //! The `catalog` fixture (spec `catalog.md` 15): core's UX fixture with the purchasable content
 //! type `Product` and commerce configured with the market `eu` of section 4.
 
-use laravel::db;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use laravel::http::client;
 use oxleaf::schema::Label;
 use oxleaf::testing::seed::By;
 use oxleaf::testing::{Fixture, TestApp, TestAppBuilder};
@@ -13,12 +16,13 @@ use crate::catalog::variants::CreateVariant;
 use crate::customers::companies::CreateCompany;
 use crate::customers::groups::CreateCustomerGroup;
 use crate::customers::reads::{CompanyView, CustomerGroupView};
+use crate::fx::{ObservedRate, ProviderError, RateProvider};
 use crate::markets::CommerceSettings;
-use crate::ops::OpCx;
+use crate::ops::{OpCx, run_in_transaction};
 use crate::prices::PriceListView;
 use crate::prices::lists::CreatePriceList;
 use crate::prices::set_prices::SetPrices;
-use crate::rates::{ObservedRate, store_provider_rates};
+use crate::rates::store_provider_rates;
 use crate::{Commerce, CommerceBuilder, CommerceServiceProvider, Market};
 
 /// Decodes `$input` into the write `$op` and runs its `validate` and `execute` in one framework
@@ -69,9 +73,120 @@ pub(crate) fn builder(commerce: impl FnOnce(&mut CommerceBuilder)) -> TestAppBui
         .provider(CommerceServiceProvider::new(commerce))
 }
 
+/// A site's own rate provider: rates from USD, named `test`. It publishes nothing; tests store
+/// its rates with [`test_rates`].
+pub(crate) struct TestProvider;
+
+#[async_trait::async_trait]
+impl RateProvider for TestProvider {
+    fn name(&self) -> &'static str {
+        "test"
+    }
+
+    fn base(&self) -> oxleaf_money::Currency {
+        oxleaf_money::Currency::from_code("USD").expect("USD")
+    }
+
+    async fn fetch(&self) -> Result<Vec<ObservedRate>, ProviderError> {
+        Ok(Vec::new())
+    }
+}
+
+/// The `catalog` fixture with [`TestProvider`] as its rate provider, booted.
+pub(crate) async fn with_test_provider() -> TestApp {
+    builder(|c| {
+        configure(c);
+        c.rate_provider(TestProvider);
+    })
+    .build()
+    .await
+}
+
+/// Stores rates of [`TestProvider`]: USD→EUR 0.9232 and USD→GBP 0.7766, observed 2026-12-08.
+///
+/// # Panics
+///
+/// Panics when storing fails.
+pub(crate) async fn test_rates(app: &TestApp) {
+    let observed_at = "2026-12-08T00:00:00Z".parse().expect("a time");
+    let rate = |quote: &str, rate: &str| ObservedRate {
+        quote: oxleaf_money::Currency::from_code(quote).expect("a currency"),
+        rate: rate.parse().expect("a rate"),
+        observed_at,
+    };
+    let rates = [rate("EUR", "0.9232"), rate("GBP", "0.7766")];
+    let usd = oxleaf_money::Currency::from_code("USD").expect("USD");
+    run_op(app, async |cx| {
+        store_provider_rates(&cx, "test", usd, &rates).await
+    })
+    .await
+    .expect("the test rates");
+}
+
 /// The `catalog` fixture, booted.
 pub(crate) async fn catalog() -> TestApp {
     builder(configure).build().await
+}
+
+/// What the app reported through the framework's error handler: every error, and the
+/// [`ProviderError`]s among them.
+#[derive(Clone, Default)]
+pub(crate) struct Reports {
+    total: Arc<AtomicUsize>,
+    provider: Arc<AtomicUsize>,
+}
+
+impl Reports {
+    /// How many errors were reported.
+    pub(crate) fn total(&self) -> usize {
+        self.total.load(Ordering::SeqCst)
+    }
+
+    /// How many of them were a [`ProviderError`].
+    pub(crate) fn provider_errors(&self) -> usize {
+        self.provider.load(Ordering::SeqCst)
+    }
+}
+
+/// The `catalog` fixture, booted with a reporter that counts what the app reports.
+pub(crate) async fn catalog_with_reports() -> (TestApp, Reports) {
+    with_reports(builder(configure)).await
+}
+
+/// The app of `builder`, booted with a reporter that counts what the app reports.
+pub(crate) async fn with_reports(builder: TestAppBuilder) -> (TestApp, Reports) {
+    let reports = Reports::default();
+    let counted = reports.clone();
+    let app = builder
+        .errors(move |errors| {
+            let counted = counted.clone();
+            errors.report_all(move |error| {
+                counted.total.fetch_add(1, Ordering::SeqCst);
+                if error.is::<ProviderError>() {
+                    counted.provider.fetch_add(1, Ordering::SeqCst);
+                }
+            });
+        })
+        .build()
+        .await;
+    (app, reports)
+}
+
+/// The ECB's daily file of 2026-12-08, with the 29 rates of that day.
+pub(crate) const ECB_DAILY: &str = include_str!("../../tests/fixtures/ecb-2026-12-08.xml");
+
+/// Fakes the framework's HTTP client in `app`: the ECB answers `response`, and any other request is
+/// refused. The fake holds while the returned handle lives, for every later scope of the app.
+pub(crate) async fn fake_ecb(
+    app: &TestApp,
+    response: impl Into<client::FakeHandler>,
+) -> client::HttpFake {
+    app.scope(async || {
+        client::fake()
+            .with("ecb.europa.eu/*", response)
+            .prevent_stray_requests()
+    })
+    .await
 }
 
 /// Seeds `product.hoodie`, the purchasable leaf of spec 15, on `demo-en` under the data root.
@@ -152,13 +267,8 @@ pub(crate) async fn dealers_with_acme(app: &TestApp) -> (CustomerGroupView, Comp
     (dealers, acme)
 }
 
-/// Runs `op` as the dispatcher of C-05 will run an `execute`: inside the app, in one framework
-/// transaction that commits when `op` succeeds and rolls back when it fails, with an [`OpCx`] at
-/// the app clock's now.
-///
-/// # Panics
-///
-/// Panics when the transaction itself fails.
+/// Runs `op` as the dispatcher of C-05 will run an `execute`: inside the app, through
+/// [`run_in_transaction`] as the system.
 pub(crate) async fn run_op<T>(
     app: &TestApp,
     op: impl AsyncFnOnce(OpCx<'_>) -> Result<T, oxleaf::Error>,
@@ -167,10 +277,6 @@ pub(crate) async fn run_op<T>(
 }
 
 /// [`run_op`] with `actor` as the operation's actor.
-///
-/// # Panics
-///
-/// Panics when the transaction itself fails.
 pub(crate) async fn run_op_as<T>(
     app: &TestApp,
     actor: oxleaf::action::Actor,
@@ -178,29 +284,8 @@ pub(crate) async fn run_op_as<T>(
 ) -> Result<T, oxleaf::Error> {
     let storage = app.storage();
     let settings = app.resolve::<CommerceSettings>();
-    app.scope(async || {
-        let cx = OpCx {
-            now: oxleaf::clock::now(),
-            actor,
-            storage: &*storage,
-            settings: &settings,
-        };
-        let mut failure = None;
-        let committed = db::transaction(async |_tx| match op(cx).await {
-            Ok(value) => Ok(value),
-            Err(error) => {
-                failure = Some(error);
-                Err(laravel::Error::msg("the operation failed"))
-            }
-        })
-        .await;
-        match (committed, failure) {
-            (_, Some(error)) => Err(error),
-            (Ok(value), None) => Ok(value),
-            (Err(error), None) => panic!("the transaction failed: {error}"),
-        }
-    })
-    .await
+    app.scope(async || run_in_transaction(&*storage, &settings, actor, op).await)
+        .await
 }
 
 /// Creates the default list `retail` of spec 9 without prices: for the market `eu`, base EUR

@@ -9,7 +9,7 @@ use oxleaf_commerce_pricing::{RateLookup, RateSet, RateSource};
 use oxleaf_money::{Currency, Rate};
 use serde::{Deserialize, Serialize};
 
-use super::{configured_provider, pair};
+use super::pair;
 use crate::ops::OpCx;
 use crate::ops::input::{Paging, WireTime};
 use crate::prices::loader::stored_rates;
@@ -73,7 +73,7 @@ impl ExchangeRateList {
         // The only order: the pairs are keyed by their id below.
         let ExchangeRateSort::Pair = self.sort;
         let at = self.at.unwrap_or(cx.now);
-        let provider = configured_provider();
+        let provider = cx.settings.provider();
         let stored = stored_rates().await?;
         // Keyed by the pair's id, so the pairs come in code order.
         let pairs: BTreeMap<String, (Currency, Currency)> = match (self.base, self.quote) {

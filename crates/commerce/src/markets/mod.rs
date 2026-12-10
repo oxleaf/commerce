@@ -12,8 +12,14 @@ mod check;
 )]
 mod reads;
 
+use std::fmt;
+use std::sync::Arc;
+
 use oxleaf::schema::{ContentType, Label};
 use oxleaf_money::Currency;
+
+use crate::fx::{EcbProvider, RateProvider};
+use crate::rates::Provider;
 
 pub(crate) use check::check;
 #[cfg_attr(
@@ -97,12 +103,14 @@ impl Market {
 /// CommerceServiceProvider::new(|c| {
 ///     c.purchasable::<Product>();
 ///     c.market(Market::new("eu").sites(&["demo-en"]).currencies(&["EUR"]));
+///     c.rate_provider(EcbProvider::default());
 /// })
 /// ```
 #[derive(Clone, Debug, Default)]
 pub struct CommerceBuilder {
     purchasable: Vec<&'static str>,
     markets: Vec<Market>,
+    rate_provider: SharedProvider,
 }
 
 impl CommerceBuilder {
@@ -118,13 +126,49 @@ impl CommerceBuilder {
         self.markets.push(market);
         self
     }
+
+    /// Picks the provider whose rates are imported and are the legs of cross rates. Without this
+    /// call it is [`EcbProvider`] (spec 8.2, TC-CAT-04). Its name must match `^[a-z][a-z0-9_]*$`.
+    pub fn rate_provider(&mut self, provider: impl RateProvider) -> &mut Self {
+        self.rate_provider = SharedProvider(Arc::new(provider));
+        self
+    }
 }
+
+/// The configured rate provider, shared by the builder and the settings. Two are equal when their
+/// names and bases are: that is all the settings know of a provider.
+#[derive(Clone)]
+pub(crate) struct SharedProvider(Arc<dyn RateProvider>);
+
+impl Default for SharedProvider {
+    fn default() -> Self {
+        SharedProvider(Arc::new(EcbProvider::default()))
+    }
+}
+
+impl fmt::Debug for SharedProvider {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RateProvider")
+            .field("name", &self.0.name())
+            .field("base", &self.0.base())
+            .finish()
+    }
+}
+
+impl PartialEq for SharedProvider {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.name() == other.0.name() && self.0.base() == other.0.base()
+    }
+}
+
+impl Eq for SharedProvider {}
 
 /// The checked configuration, fixed at boot: a singleton of the app's container.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct CommerceSettings {
     purchasable: Vec<&'static str>,
     markets: Vec<ConfiguredMarket>,
+    rate_provider: SharedProvider,
 }
 
 /// A market of the checked configuration.
@@ -165,6 +209,19 @@ impl CommerceSettings {
     /// Whether leaves of this content type can have variants.
     pub(crate) fn is_purchasable(&self, content_type: &str) -> bool {
         self.purchasable.contains(&content_type)
+    }
+
+    /// The provider rates are imported from.
+    pub(crate) fn rate_provider(&self) -> &dyn RateProvider {
+        &*self.rate_provider.0
+    }
+
+    /// The name and base of the provider whose rates are the legs of cross rates.
+    pub(crate) fn provider(&self) -> Provider {
+        Provider {
+            name: self.rate_provider.0.name(),
+            base: self.rate_provider.0.base(),
+        }
     }
 }
 
@@ -214,6 +271,33 @@ mod tests {
 
         assert_eq!(handle(settings.market("uk")), Some("uk"));
         assert_eq!(handle(settings.market("us")), None);
+    }
+
+    #[test]
+    fn without_a_rate_provider_the_provider_is_ecb_with_base_eur() {
+        assert_eq!(
+            settings().provider(),
+            Provider {
+                name: "ecb",
+                base: Currency::from_code("EUR").expect("EUR"),
+            }
+        );
+    }
+
+    #[test]
+    fn the_settings_hold_the_rate_provider_the_site_gave() {
+        let mut builder = CommerceBuilder::default();
+        builder.rate_provider(crate::tests::fixture::TestProvider);
+
+        let settings = check(&builder, &[], &[]).expect("the configuration is accepted");
+
+        assert_eq!(
+            (
+                settings.rate_provider().name(),
+                settings.rate_provider().base()
+            ),
+            ("test", Currency::from_code("USD").expect("USD"))
+        );
     }
 
     #[test]

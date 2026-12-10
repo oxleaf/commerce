@@ -28,6 +28,7 @@ mod config;
 )]
 mod customers;
 mod extension;
+pub mod fx;
 mod markets;
 mod messages;
 mod migration;
@@ -44,7 +45,7 @@ mod models;
     not(test),
     expect(
         dead_code,
-        reason = "the operations of C-03 build on it, and C-05's actions delegate to them"
+        reason = "the scheduled rate import runs through it; C-05's actions delegate to the rest"
     )
 )]
 mod ops;
@@ -61,7 +62,7 @@ mod provider;
     not(test),
     expect(
         dead_code,
-        reason = "C-04's import and C-05's actions and reads delegate to the operations"
+        reason = "only the scheduled import is live; C-05's actions and reads delegate to the rest"
     )
 )]
 mod rates;

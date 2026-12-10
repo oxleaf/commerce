@@ -18,7 +18,6 @@ use crate::customers::{find_company, find_group};
 use crate::ops::OpCx;
 use crate::ops::errors;
 use crate::ops::input::WireTime;
-use crate::rates::configured_provider;
 
 /// The input of `commerce_price_resolve`: the unit price of `variant` for `quantity` units in
 /// `currency`, for a market given as the market itself or as one of its sites, for a customer
@@ -63,7 +62,7 @@ impl PriceResolve {
         let market = self.market(cx)?;
         let customer = self.customer().await?;
         let variant = find_variant(self.variant.0).await?;
-        let provider = configured_provider();
+        let provider = cx.settings.provider();
         let lists = load_price_lists(variant.id, customer).await?;
         let rates = load_rates(provider.name, provider.base).await?;
         let query = PriceQuery {
