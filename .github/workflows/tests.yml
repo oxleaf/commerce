@@ -40,11 +40,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: commerce
-      # oxleaf/cms is private: OXLEAF_CMS_TOKEN is a read-only token for it.
+      # oxleaf/cms is public, so the default token checks it out.
       - uses: actions/checkout@v4
         with:
           repository: oxleaf/cms
-          token: ${{ secrets.OXLEAF_CMS_TOKEN }}
           path: oxleaf
       # Installs the toolchain pinned in rust-toolchain.toml, the same one core uses.
       - run: rustup toolchain install
