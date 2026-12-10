@@ -21,9 +21,9 @@ Cargo recompile when one is added, and a site runs them with its own migrations,
    PostgreSQL and SQLite alike:
 
 ```rust
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .create("commerce_customer_groups", |table| {
             table.uuid("id").primary();

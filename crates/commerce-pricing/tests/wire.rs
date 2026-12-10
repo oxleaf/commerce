@@ -3,13 +3,13 @@
 mod common;
 
 use common::*;
-use oxleaf_commerce_pricing::{NoPrice, RateLookup, ResolvedPrice, resolve_price};
+use oxleaf_commerce_pricing::{NoPrice, Quantity, RateLookup, ResolvedPrice, resolve_price};
 use serde_json::json;
 
 #[test]
 fn a_derived_price_serializes_with_the_members_of_the_explanation() {
     let price = resolve_price(
-        &query(HO_RED, 1, "USD", ANONYMOUS),
+        &query(HO_RED, 1, "USD", ACME_CUSTOMER),
         &catalog(),
         &catalog_rates(),
     )
@@ -124,4 +124,20 @@ fn the_exact_amount_is_read_only_from_a_string() {
     value["derivation"]["exact"] = json!(2160.984);
 
     assert!(serde_json::from_value::<ResolvedPrice>(value).is_err());
+}
+
+#[test]
+fn a_quantity_below_1_is_an_integer_out_of_range() {
+    for value in [0, -3] {
+        let error = serde_json::from_value::<Quantity>(json!(value)).expect_err("below 1");
+
+        assert_eq!(
+            error.to_string(),
+            format!("invalid value: integer `{value}`, expected an integer of at least 1")
+        );
+    }
+    assert_eq!(
+        serde_json::from_value::<Quantity>(json!(1)).ok(),
+        Some(Quantity::ONE)
+    );
 }

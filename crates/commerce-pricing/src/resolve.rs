@@ -31,7 +31,7 @@ pub struct ResolvedPrice {
     pub source: PriceSource,
     /// How a derived price was calculated; `None` for a stored one.
     pub derivation: Option<Derivation>,
-    /// Every list passed over: the candidates walked before the winner, and the lists
+    /// Every list for the customer that was passed over: the candidates walked before the winner, and the lists
     /// that were not candidates, in order of precedence.
     pub skipped: Vec<SkippedList>,
 }
@@ -123,8 +123,6 @@ pub enum SkipReason {
     NotInMarket,
     /// The list does not offer the currency asked for.
     CurrencyNotOffered,
-    /// The list is for another customer group or company.
-    OtherCustomer,
     /// The list has no tier for the variant and quantity.
     NoPrice,
     /// The currency is derived and the pair has no effective rate.
@@ -172,16 +170,18 @@ pub enum PriceError {
 /// Resolves the unit price of `query` from `lists`, converting through `rates` for a
 /// derived currency.
 ///
-/// The candidates are the lists in effect at `query.at` that price for its market,
-/// offer its currency and match its customer. They are walked company before group
+/// Only the lists for `query.customer` take part: a list for another customer group or
+/// company is left out entirely, so neither the result nor [`NoPrice`] names it. The
+/// candidates are the lists in effect at `query.at` that price for its market and offer
+/// its currency. They are walked company before group
 /// before default, higher `priority` first, then by `handle` in byte order; the first
 /// that has a tier for the variant (the row with the greatest `min_quantity` at or
 /// below the quantity) and, for a derived currency, an effective rate, gives the price.
 /// A derived price is `base × rate × (1 + margin)`, rounded once with the currency's
 /// rule.
 ///
-/// Every list passed over is in the result's `skipped`, or in [`NoPrice`] when no list
-/// gives a price.
+/// Every list for the customer that is passed over is in the result's `skipped`, or in
+/// [`NoPrice`] when no list gives a price.
 ///
 /// # Errors
 ///
@@ -195,7 +195,10 @@ pub fn resolve_price(
     lists: &[PriceListSnapshot],
     rates: &dyn RateLookup,
 ) -> Result<ResolvedPrice, PriceError> {
-    let mut ordered: Vec<&PriceListSnapshot> = lists.iter().collect();
+    let mut ordered: Vec<&PriceListSnapshot> = lists
+        .iter()
+        .filter(|list| is_for(list.audience, query.customer))
+        .collect();
     ordered.sort_by(|a, b| precedence(a).cmp(&precedence(b)));
 
     let mut winner = None;
@@ -248,11 +251,7 @@ fn exclusion(list: &PriceListSnapshot, query: &PriceQuery) -> Result<Offer, Skip
     if !list.markets.contains(&query.market) {
         return Err(SkipReason::NotInMarket);
     }
-    let offer = offer(list, query.currency).ok_or(SkipReason::CurrencyNotOffered)?;
-    if !is_for(list.audience, query.customer) {
-        return Err(SkipReason::OtherCustomer);
-    }
-    Ok(offer)
+    offer(list, query.currency).ok_or(SkipReason::CurrencyNotOffered)
 }
 
 /// Whether `list` is active and `at` lies within its dates (spec `catalog.md` 7.2 rule 6).

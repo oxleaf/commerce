@@ -1,0 +1,384 @@
+//! The boot checks of the commerce configuration (spec `catalog.md` 4), without an app: the
+//! builder and the handles Oxleaf knows go in, the settings or the first problem come out.
+
+use std::fmt;
+
+use oxleaf_money::Currency;
+
+use super::{CommerceBuilder, CommerceSettings, ConfiguredMarket, Market};
+use crate::ops::input::is_handle;
+
+/// Why commerce refuses to boot. Its text is the spec's, prefixed with `oxleaf-commerce: `.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum BootProblem {
+    UnregisteredType(String),
+    InvalidHandle(String),
+    DuplicateMarket(String),
+    NoSites(String),
+    NoCurrencies(String),
+    UnknownSite {
+        market: String,
+        site: String,
+    },
+    SiteInTwoMarkets {
+        site: String,
+        first: String,
+        second: String,
+    },
+    UnknownCurrency {
+        market: String,
+        code: String,
+    },
+    ForeignDefault {
+        market: String,
+        code: String,
+    },
+}
+
+impl fmt::Display for BootProblem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("oxleaf-commerce: ")?;
+        match self {
+            BootProblem::UnregisteredType(handle) => {
+                write!(f, "purchasable content type {handle} is not registered")
+            }
+            BootProblem::InvalidHandle(handle) => write!(f, "invalid market handle: {handle}"),
+            BootProblem::DuplicateMarket(handle) => write!(f, "duplicate market: {handle}"),
+            BootProblem::NoSites(handle) => write!(f, "market {handle} has no sites"),
+            BootProblem::NoCurrencies(handle) => write!(f, "market {handle} has no currencies"),
+            BootProblem::UnknownSite { market, site } => {
+                write!(f, "market {market} names the unknown site {site}")
+            }
+            BootProblem::SiteInTwoMarkets {
+                site,
+                first,
+                second,
+            } => write!(f, "site {site} is in the markets {first} and {second}"),
+            BootProblem::UnknownCurrency { market, code } => {
+                write!(f, "market {market} names the unknown currency {code}")
+            }
+            BootProblem::ForeignDefault { market, code } => write!(
+                f,
+                "the default currency {code} of market {market} is not one of its currencies"
+            ),
+        }
+    }
+}
+
+/// Checks `builder` against the content types and sites Oxleaf registered, in the order of the
+/// spec's table: every purchasable type first, then every market handle, and so on.
+///
+/// # Errors
+///
+/// The first [`BootProblem`] found.
+pub(crate) fn check(
+    builder: &CommerceBuilder,
+    content_types: &[&str],
+    sites: &[&str],
+) -> Result<CommerceSettings, BootProblem> {
+    let markets = &builder.markets;
+
+    if let Some(handle) = builder
+        .purchasable
+        .iter()
+        .find(|handle| !content_types.contains(handle))
+    {
+        return Err(BootProblem::UnregisteredType((*handle).to_owned()));
+    }
+    if let Some(market) = markets.iter().find(|market| !is_handle(&market.handle)) {
+        return Err(BootProblem::InvalidHandle(market.handle.clone()));
+    }
+    for (index, market) in markets.iter().enumerate() {
+        if markets[..index]
+            .iter()
+            .any(|earlier| earlier.handle == market.handle)
+        {
+            return Err(BootProblem::DuplicateMarket(market.handle.clone()));
+        }
+    }
+    for market in markets {
+        if market.sites.is_empty() {
+            return Err(BootProblem::NoSites(market.handle.clone()));
+        }
+        if market.currencies.is_empty() {
+            return Err(BootProblem::NoCurrencies(market.handle.clone()));
+        }
+    }
+    for market in markets {
+        if let Some(site) = market
+            .sites
+            .iter()
+            .find(|site| !sites.contains(&site.as_str()))
+        {
+            return Err(BootProblem::UnknownSite {
+                market: market.handle.clone(),
+                site: site.clone(),
+            });
+        }
+    }
+    for (index, market) in markets.iter().enumerate() {
+        for site in &market.sites {
+            if let Some(earlier) = markets[..index]
+                .iter()
+                .find(|earlier| earlier.sites.contains(site))
+            {
+                return Err(BootProblem::SiteInTwoMarkets {
+                    site: site.clone(),
+                    first: earlier.handle.clone(),
+                    second: market.handle.clone(),
+                });
+            }
+        }
+    }
+    let mut configured = Vec::with_capacity(markets.len());
+    for market in markets {
+        configured.push(currencies(market)?);
+    }
+    for (market, configured) in markets.iter().zip(&mut configured) {
+        configured.default_currency = default_currency(market, &configured.currencies)?;
+    }
+
+    Ok(CommerceSettings {
+        purchasable: builder.purchasable.clone(),
+        markets: configured,
+    })
+}
+
+/// The market with its currencies looked up; its default currency is still the first of them.
+fn currencies(market: &Market) -> Result<ConfiguredMarket, BootProblem> {
+    let currencies = market
+        .currencies
+        .iter()
+        .map(|code| {
+            Currency::from_code(code).map_err(|_| BootProblem::UnknownCurrency {
+                market: market.handle.clone(),
+                code: code.clone(),
+            })
+        })
+        .collect::<Result<Vec<Currency>, BootProblem>>()?;
+
+    Ok(ConfiguredMarket {
+        handle: market.handle.clone(),
+        label: market.label.clone(),
+        sites: market.sites.clone(),
+        default_currency: currencies[0],
+        currencies,
+    })
+}
+
+/// The market's default currency: the one it names, which must be one of `currencies`, or the
+/// first of them.
+fn default_currency(market: &Market, currencies: &[Currency]) -> Result<Currency, BootProblem> {
+    let Some(code) = &market.default_currency else {
+        return Ok(currencies[0]);
+    };
+
+    currencies
+        .iter()
+        .find(|currency| currency.code() == code)
+        .copied()
+        .ok_or_else(|| BootProblem::ForeignDefault {
+            market: market.handle.clone(),
+            code: code.clone(),
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use oxleaf::schema::Label;
+    use oxleaf_money::Currency;
+
+    use super::*;
+    use crate::markets::{ConfiguredMarket, Market};
+
+    const CONTENT_TYPES: [&str; 2] = ["page", "product"];
+    const SITES: [&str; 3] = ["demo-en", "demo-nl", "brand-b-en"];
+
+    fn eu() -> Market {
+        Market::new("eu")
+            .label(Label::new("Europe").with("nl", "Europa"))
+            .sites(&["demo-en", "demo-nl"])
+            .currencies(&["EUR", "USD", "GBP"])
+            .default_currency("EUR")
+    }
+
+    fn builder(purchasable: &[&'static str], markets: Vec<Market>) -> CommerceBuilder {
+        CommerceBuilder {
+            purchasable: purchasable.to_vec(),
+            markets,
+        }
+    }
+
+    fn problem(builder: &CommerceBuilder) -> String {
+        check(builder, &CONTENT_TYPES, &SITES)
+            .expect_err("the configuration is refused")
+            .to_string()
+    }
+
+    fn currency(code: &str) -> Currency {
+        Currency::from_code(code).expect("a known currency")
+    }
+
+    #[test]
+    fn the_configuration_of_the_spec_is_accepted() {
+        let settings = check(&builder(&["product"], vec![eu()]), &CONTENT_TYPES, &SITES)
+            .expect("the configuration is accepted");
+
+        assert_eq!(
+            settings,
+            CommerceSettings {
+                purchasable: vec!["product"],
+                markets: vec![ConfiguredMarket {
+                    handle: "eu".to_owned(),
+                    label: Label::new("Europe").with("nl", "Europa"),
+                    sites: vec!["demo-en".to_owned(), "demo-nl".to_owned()],
+                    currencies: vec![currency("EUR"), currency("USD"), currency("GBP")],
+                    default_currency: currency("EUR"),
+                }],
+            }
+        );
+    }
+
+    #[test]
+    fn a_market_without_a_default_currency_defaults_to_its_first() {
+        let market = Market::new("eu")
+            .sites(&["demo-en"])
+            .currencies(&["USD", "EUR"]);
+
+        let settings = check(&builder(&[], vec![market]), &CONTENT_TYPES, &SITES)
+            .expect("the configuration is accepted");
+
+        assert_eq!(settings.markets()[0].default_currency, currency("USD"));
+    }
+
+    #[test]
+    fn a_market_without_a_label_is_labelled_with_its_handle() {
+        let market = Market::new("eu").sites(&["demo-en"]).currencies(&["EUR"]);
+
+        let settings = check(&builder(&[], vec![market]), &CONTENT_TYPES, &SITES)
+            .expect("the configuration is accepted");
+
+        assert_eq!(settings.markets()[0].label, Label::new("eu"));
+    }
+
+    #[test]
+    fn an_unregistered_purchasable_type_is_refused() {
+        assert_eq!(
+            problem(&builder(&["product", "gadget"], vec![eu()])),
+            "oxleaf-commerce: purchasable content type gadget is not registered"
+        );
+    }
+
+    #[test]
+    fn an_invalid_market_handle_is_refused() {
+        for handle in ["EU", "1eu", "", "e_u", "a23456789012345678901234567890123"] {
+            let market = Market::new(handle).sites(&["demo-en"]).currencies(&["EUR"]);
+
+            assert_eq!(
+                problem(&builder(&[], vec![market])),
+                format!("oxleaf-commerce: invalid market handle: {handle}")
+            );
+        }
+    }
+
+    #[test]
+    fn the_longest_and_shortest_market_handles_are_accepted() {
+        for handle in ["e", "a2345678901234567890123456789-12"] {
+            let market = Market::new(handle).sites(&["demo-en"]).currencies(&["EUR"]);
+
+            assert!(check(&builder(&[], vec![market]), &CONTENT_TYPES, &SITES).is_ok());
+        }
+    }
+
+    #[test]
+    fn a_duplicate_market_is_refused() {
+        let again = Market::new("eu")
+            .sites(&["brand-b-en"])
+            .currencies(&["EUR"]);
+
+        assert_eq!(
+            problem(&builder(&[], vec![eu(), again])),
+            "oxleaf-commerce: duplicate market: eu"
+        );
+    }
+
+    #[test]
+    fn a_market_without_sites_is_refused() {
+        let market = Market::new("eu").currencies(&["EUR"]);
+
+        assert_eq!(
+            problem(&builder(&[], vec![market])),
+            "oxleaf-commerce: market eu has no sites"
+        );
+    }
+
+    #[test]
+    fn a_market_without_currencies_is_refused() {
+        let market = Market::new("eu").sites(&["demo-en"]);
+
+        assert_eq!(
+            problem(&builder(&[], vec![market])),
+            "oxleaf-commerce: market eu has no currencies"
+        );
+    }
+
+    #[test]
+    fn an_unknown_site_is_refused() {
+        let market = Market::new("eu")
+            .sites(&["demo-en", "demo-fr"])
+            .currencies(&["EUR"]);
+
+        assert_eq!(
+            problem(&builder(&[], vec![market])),
+            "oxleaf-commerce: market eu names the unknown site demo-fr"
+        );
+    }
+
+    #[test]
+    fn a_site_in_two_markets_is_refused() {
+        let uk = Market::new("uk")
+            .sites(&["brand-b-en", "demo-nl"])
+            .currencies(&["GBP"]);
+
+        assert_eq!(
+            problem(&builder(&[], vec![eu(), uk])),
+            "oxleaf-commerce: site demo-nl is in the markets eu and uk"
+        );
+    }
+
+    #[test]
+    fn an_unknown_currency_is_refused() {
+        let market = Market::new("eu")
+            .sites(&["demo-en"])
+            .currencies(&["EUR", "eur"]);
+
+        assert_eq!(
+            problem(&builder(&[], vec![market])),
+            "oxleaf-commerce: market eu names the unknown currency eur"
+        );
+    }
+
+    #[test]
+    fn a_default_currency_outside_the_currencies_is_refused() {
+        let market = Market::new("eu")
+            .sites(&["demo-en"])
+            .currencies(&["EUR", "USD"])
+            .default_currency("GBP");
+
+        assert_eq!(
+            problem(&builder(&[], vec![market])),
+            "oxleaf-commerce: the default currency GBP of market eu is not one of its currencies"
+        );
+    }
+
+    #[test]
+    fn the_problems_are_found_in_the_order_of_the_table() {
+        let unknown_site = Market::new("a").sites(&["demo-fr"]).currencies(&["EUR"]);
+        let no_sites = Market::new("b").currencies(&["EUR"]);
+
+        assert_eq!(
+            problem(&builder(&[], vec![unknown_site, no_sites])),
+            "oxleaf-commerce: market b has no sites"
+        );
+    }
+}

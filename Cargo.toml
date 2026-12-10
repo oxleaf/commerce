@@ -12,7 +12,14 @@ repository = "https://github.com/oxleaf/commerce"
 [workspace.dependencies]
 oxleaf-commerce-pricing = { path = "crates/commerce-pricing" }
 oxleaf-money = { path = "crates/money" }
-# Instants (`at`, `observed_at`): the type `laravel::time::Timestamp` re-exports (laravel-rust 0.2.0
+# Oxleaf CMS, from the cms checkout next to this repository (spec catalog.md 2, TC-CAT-01). Without
+# default features: a site chooses its storage drivers, and commerce forces none on it. Without a
+# driver `oxleaf` does not compile, so the workspace builds through its test targets (which enable
+# `testing`): `cargo clippy --all-targets` and `cargo test`, never a plain `cargo build` or `check`.
+oxleaf = { path = "../oxleaf/crates/oxleaf", default-features = false }
+# The framework, at the version core pins (=0.3.0). Each crate enables only the features it uses.
+laravel-rust = { version = "0.3.0", default-features = false }
+# Instants (`at`, `observed_at`): the type `laravel::time::Timestamp` re-exports (laravel-rust 0.3.0
 # depends on jiff ^1.0.0 with `serde`).
 jiff = { version = "1.1.0", default-features = false, features = ["std", "serde"] }
 rust_decimal = { version = "1", default-features = false, features = ["std", "serde-with-str"] }
@@ -20,6 +27,8 @@ rust_decimal = { version = "1", default-features = false, features = ["std", "se
 schemars = { version = "1", default-features = false, features = ["derive", "std", "uuid1"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# The pointer of the first decoding problem of an input, as core reports it (core pins =0.1.20).
+serde_path_to_error = "0.1.20"
 thiserror = "2"
 # Identifiers of variants, price lists, groups and companies; core pins uuid =1.29.3.
 uuid = { version = "1.29.3", default-features = false, features = ["std", "serde"] }

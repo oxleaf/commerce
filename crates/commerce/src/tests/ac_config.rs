@@ -1,0 +1,123 @@
+//! The site's commerce configuration (spec `catalog.md` 4).
+
+use oxleaf::ContentType;
+use serde_json::json;
+
+use super::fixture::{self, Product};
+use crate::markets::{CommerceSettings, MarketList};
+use crate::{CommerceBuilder, Market};
+
+/// A content type the fixture does not register with Oxleaf.
+#[derive(ContentType)]
+#[content_type(non_routable)]
+struct Gadget {
+    /// The gadget's name.
+    title: String,
+}
+
+#[laravel::test]
+async fn ac_cconf_01_the_market_list_returns_the_configured_market() {
+    let app = fixture::catalog().await;
+    let input: MarketList = serde_json::from_value(json!({})).expect("the input is `{}`");
+
+    let listed = input.run(&app.resolve::<CommerceSettings>());
+
+    assert_eq!(
+        serde_json::to_value(listed).expect("the view serializes"),
+        json!({
+            "items": [{
+                "id": "eu",
+                "handle": "eu",
+                "label": { "en": "Europe", "nl": "Europa" },
+                "sites": ["demo-en", "demo-nl"],
+                "currencies": ["EUR", "USD", "GBP"],
+                "default_currency": "EUR",
+            }],
+        })
+    );
+}
+
+/// One row of the boot check table: a configuration and the exact text its boot fails with.
+type Row = (fn(&mut CommerceBuilder), &'static str);
+
+const ROWS: [Row; 9] = [
+    (
+        |c| {
+            c.purchasable::<Product>().purchasable::<Gadget>();
+        },
+        "oxleaf-commerce: purchasable content type gadget is not registered",
+    ),
+    (
+        |c| {
+            c.market(Market::new("EU").sites(&["demo-en"]).currencies(&["EUR"]));
+        },
+        "oxleaf-commerce: invalid market handle: EU",
+    ),
+    (
+        |c| {
+            c.market(fixture::eu()).market(
+                Market::new("eu")
+                    .sites(&["brand-b-en"])
+                    .currencies(&["EUR"]),
+            );
+        },
+        "oxleaf-commerce: duplicate market: eu",
+    ),
+    (
+        |c| {
+            c.market(Market::new("eu").currencies(&["EUR"]));
+        },
+        "oxleaf-commerce: market eu has no sites",
+    ),
+    (
+        |c| {
+            c.market(Market::new("eu").sites(&["demo-en"]));
+        },
+        "oxleaf-commerce: market eu has no currencies",
+    ),
+    (
+        |c| {
+            c.market(Market::new("eu").sites(&["demo-fr"]).currencies(&["EUR"]));
+        },
+        "oxleaf-commerce: market eu names the unknown site demo-fr",
+    ),
+    (
+        |c| {
+            c.market(fixture::eu())
+                .market(Market::new("nl").sites(&["demo-nl"]).currencies(&["EUR"]));
+        },
+        "oxleaf-commerce: site demo-nl is in the markets eu and nl",
+    ),
+    (
+        |c| {
+            c.market(
+                Market::new("eu")
+                    .sites(&["demo-en"])
+                    .currencies(&["EUR", "XYZ"]),
+            );
+        },
+        "oxleaf-commerce: market eu names the unknown currency XYZ",
+    ),
+    (
+        |c| {
+            c.market(
+                Market::new("eu")
+                    .sites(&["demo-en"])
+                    .currencies(&["EUR", "USD"])
+                    .default_currency("GBP"),
+            );
+        },
+        "oxleaf-commerce: the default currency GBP of market eu is not one of its currencies",
+    ),
+];
+
+#[laravel::test]
+async fn ac_cconf_02_each_boot_check_fails_the_boot_with_its_text() {
+    for (configure, text) in ROWS {
+        let Err(failure) = fixture::builder(configure).try_build().await else {
+            panic!("the boot succeeded; expected `{text}`");
+        };
+
+        assert_eq!(failure.message, text);
+    }
+}
