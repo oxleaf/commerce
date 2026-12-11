@@ -10,7 +10,8 @@ use oxleaf_commerce_pricing::{PriceListId, Quantity, VariantId};
 use oxleaf_money::Currency;
 use serde::{Deserialize, Serialize};
 
-use super::{PriceListView, find_list, list_view, markets_of, stored_currency};
+use super::{PriceListView, find_list, list_view, markets_of, stored_currency, within_scope};
+use crate::access::ListScope;
 use crate::catalog::db_failed;
 use crate::models::{Price, PriceList, PriceListKind, PriceListStatus};
 use crate::ops::errors;
@@ -80,17 +81,16 @@ pub(crate) struct PriceListList {
 }
 
 impl PriceListList {
-    /// The page of matching lists on at least one of the `visible` markets, each with its markets
-    /// and currencies: the lists the principal may view (spec 10, rule 1). `total` counts only
-    /// those.
+    /// The page of matching lists of `scope`, each with its markets and currencies: the lists the
+    /// principal may view (spec 10, rules 1 and 7). `total` counts only those.
     ///
     /// # Errors
     ///
     /// `InvalidInput` for a page or page size out of range; `Internal` when the database fails.
-    pub(crate) async fn run(self, visible: &[String]) -> Result<Page<PriceListView>, Error> {
+    pub(crate) async fn run(self, scope: &ListScope) -> Result<Page<PriceListView>, Error> {
         let paging = Paging::checked(self.page, self.per_page)?;
-        let total = self.matching(visible).count().await.map_err(db_failed)?;
-        let matching = self.matching(visible);
+        let total = self.matching(scope).count().await.map_err(db_failed)?;
+        let matching = self.matching(scope);
         let ordered = match self.sort {
             PriceListSort::Handle => matching,
             PriceListSort::Name => matching.order_by(PriceList::name.asc()),
@@ -111,15 +111,9 @@ impl PriceListList {
         Ok(paging.page(items, total))
     }
 
-    /// The lists on at least one of the `visible` markets that match the filters.
-    fn matching(&self, visible: &[String]) -> db::Builder<PriceList> {
-        let on_visible = db::table("commerce_price_list_markets")
-            .use_write_connection()
-            .select(["price_list_id"])
-            .filter(col("market").is_in(visible));
-        let mut query = PriceList::query()
-            .use_write_connection()
-            .filter(PriceList::id.is_in(on_visible));
+    /// The lists of `scope` that match the filters.
+    fn matching(&self, scope: &ListScope) -> db::Builder<PriceList> {
+        let mut query = within_scope(PriceList::query().use_write_connection(), scope);
         if let Some(kind) = self.kind {
             query = query.filter(PriceList::kind.eq(kind));
         }

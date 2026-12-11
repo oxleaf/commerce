@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 
 use super::fixture::{self, dispatch};
 use crate::Market;
+use crate::access::ListScope;
 use crate::models::Price;
 use crate::ops::decode::decode;
 use crate::prices::lists::{CreatePriceList, DeletePriceList, UpdatePriceList};
@@ -904,7 +905,10 @@ async fn a_deleted_list_takes_its_markets_currencies_and_prices_along() {
 /// The handles of the page of `commerce_price_list_list` with `input`.
 async fn list_handles(app: &TestApp, input: Value) -> Vec<String> {
     let read: PriceListList = decode(input).expect("decodes");
-    let eu = ["eu".to_owned()];
+    let eu = ListScope::Markets {
+        viewable: vec!["eu".to_owned()],
+        configured: vec!["eu".to_owned()],
+    };
     let page = app
         .scope(async || read.run(&eu).await)
         .await
@@ -1005,7 +1009,10 @@ async fn the_price_list_list_pages() {
     fixture::price_lists(&app).await;
 
     let read: PriceListList = decode(json!({ "page": 2, "per_page": 2 })).expect("decodes");
-    let eu = ["eu".to_owned()];
+    let eu = ListScope::Markets {
+        viewable: vec!["eu".to_owned()],
+        configured: vec!["eu".to_owned()],
+    };
     let page = app
         .scope(async || read.run(&eu).await)
         .await

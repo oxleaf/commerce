@@ -150,6 +150,22 @@ The app refuses to boot when this configuration names an unknown content type, s
 or is otherwise invalid (such as a rate provider name outside `^[a-z][a-z0-9_]*$`, or an
 import time outside `00:00` to `23:59`); the error starts with `oxleaf-commerce: `.
 
+### Removing a market
+
+Removing a market from the configuration deletes nothing by itself, so a renamed or mistyped
+market never loses its prices on a deploy. Until it is cleaned up, a price list on a removed
+market is visible and changeable only for someone who manages prices on every site, such as the
+administrator. Clean up with:
+
+```shell
+cargo run -- commerce:markets-prune --dry-run   # shows which lists would be deleted or changed
+cargo run -- commerce:markets-prune
+```
+
+It deletes the lists whose markets are all removed, with their prices, and removes the removed
+markets from the other lists. It runs as commerce itself and is audited as
+`commerce.markets_pruned`.
+
 Environment variables are only for what differs per environment.
 
 | Variable | Default | What it does |

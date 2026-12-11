@@ -24,9 +24,11 @@ pub(crate) const EXCHANGE_RATE_SET: &str = "commerce.exchange_rate_set";
 pub(crate) const EXCHANGE_RATE_CLEARED: &str = "commerce.exchange_rate_cleared";
 /// `ImportExchangeRates`.
 pub(crate) const EXCHANGE_RATES_IMPORTED: &str = "commerce.exchange_rates_imported";
+/// `PruneMarkets`.
+pub(crate) const MARKETS_PRUNED: &str = "commerce.markets_pruned";
 
 /// Every code with its English and Dutch text.
-const CODES: [(&str, &str, &str); 10] = [
+const CODES: [(&str, &str, &str); 11] = [
     (OPTION_DELETED, "Option deleted", "Optie verwijderd"),
     (VARIANT_ARCHIVED, "Variant archived", "Variant gearchiveerd"),
     (
@@ -60,6 +62,11 @@ const CODES: [(&str, &str, &str); 10] = [
         EXCHANGE_RATES_IMPORTED,
         "Exchange rates imported",
         "Wisselkoersen geïmporteerd",
+    ),
+    (
+        MARKETS_PRUNED,
+        "Removed markets cleaned up",
+        "Verwijderde markten opgeruimd",
     ),
 ];
 

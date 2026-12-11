@@ -1,6 +1,8 @@
 //! Who may write a price list and its prices (spec `catalog.md` 10, rule 1): a list's sites are
 //! the sites of its markets, and writing it needs `commerce.prices.manage` on every one of them,
-//! before and after the change.
+//! before and after the change. A stored market the configuration no longer has counts as every
+//! configured site (rule 7), so only a principal who manages prices everywhere changes such a
+//! list.
 //!
 //! A write that names a stored list loads it first, so a list that does not exist is `NotFound`
 //! before any capability is checked. The first site where the capability is not held is named in
@@ -15,7 +17,9 @@ use oxleaf_commerce_pricing::PriceListId;
 use super::lists::{CreatePriceList, DeletePriceList, UpdatePriceList};
 use super::set_prices::SetPrices;
 use super::{find_list, markets_of};
-use crate::access::{holds_on_any_site, require_on_every_site, sites_of_markets};
+use crate::access::{
+    all_sites, has_removed_market, holds_on_any_site, require_on_every_site, sites_of_markets,
+};
 use crate::capabilities::PRICES_MANAGE;
 use crate::markets::CommerceSettings;
 
@@ -31,7 +35,7 @@ impl CreatePriceList {
         principal: &Principal,
         settings: &CommerceSettings,
     ) -> Result<(), Error> {
-        require_manage(access, principal, settings, &self.markets).await
+        require_manage(access, principal, settings, &[], &self.markets).await
     }
 }
 
@@ -48,9 +52,9 @@ impl UpdatePriceList {
         principal: &Principal,
         settings: &CommerceSettings,
     ) -> Result<(), Error> {
-        let mut markets = stored_markets(self.price_list).await?;
-        markets.extend(self.markets.iter().flatten().cloned());
-        require_manage(access, principal, settings, &markets).await
+        let stored = stored_markets(self.price_list).await?;
+        let input: Vec<String> = self.markets.iter().flatten().cloned().collect();
+        require_manage(access, principal, settings, &stored, &input).await
     }
 }
 
@@ -66,8 +70,8 @@ impl DeletePriceList {
         principal: &Principal,
         settings: &CommerceSettings,
     ) -> Result<(), Error> {
-        let markets = stored_markets(self.price_list).await?;
-        require_manage(access, principal, settings, &markets).await
+        let stored = stored_markets(self.price_list).await?;
+        require_manage(access, principal, settings, &stored, &[]).await
     }
 }
 
@@ -83,8 +87,8 @@ impl SetPrices {
         principal: &Principal,
         settings: &CommerceSettings,
     ) -> Result<(), Error> {
-        let markets = stored_markets(self.price_list).await?;
-        require_manage(access, principal, settings, &markets).await
+        let stored = stored_markets(self.price_list).await?;
+        require_manage(access, principal, settings, &stored, &[]).await
     }
 }
 
@@ -98,9 +102,11 @@ async fn stored_markets(list: PriceListId) -> Result<Vec<String>, Error> {
     markets_of(list.id).await
 }
 
-/// Checks that `principal` holds `commerce.prices.manage` on every site of `markets`.
+/// Checks that `principal` holds `commerce.prices.manage` on every site of the list's `stored`
+/// markets and of the `input` markets it would move to: on every configured site when a stored
+/// market is no longer configured.
 ///
-/// Markets that name no configured site (none, or only unknown handles, which validation
+/// Input markets that name no configured site (none, or only unknown handles, which validation
 /// refuses) need the capability on at least one configured site instead, so only a principal
 /// that manages prices somewhere learns what is wrong with its input.
 ///
@@ -113,17 +119,19 @@ async fn require_manage(
     access: &Access,
     principal: &Principal,
     settings: &CommerceSettings,
-    markets: &[String],
+    stored: &[String],
+    input: &[String],
 ) -> Result<(), Error> {
-    let sites = sites_of_markets(settings, markets);
+    let configured = all_sites(settings);
+    let sites = if has_removed_market(settings, stored) {
+        configured.clone()
+    } else {
+        let markets: Vec<&String> = stored.iter().chain(input).collect();
+        sites_of_markets(settings, &markets)
+    };
     if !sites.is_empty() {
         return require_on_every_site(access, principal, PRICES_MANAGE, &sites).await;
     }
-    let configured: Vec<&str> = settings
-        .markets()
-        .iter()
-        .flat_map(|market| market.sites.iter().map(String::as_str))
-        .collect();
     if holds_on_any_site(access, principal, PRICES_MANAGE, &configured).await? {
         return Ok(());
     }

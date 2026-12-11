@@ -11,7 +11,7 @@ use oxleaf::Error;
 use oxleaf::action::{Action, ActionCx, ActionMeta, ExtensionBuilder, Outcome, Permission};
 use oxleaf::auth::{Capability, ExtensionCapability};
 
-use crate::access::require;
+use crate::access::{all_sites, require, require_on_every_site};
 use crate::capabilities::{CATALOG_MANAGE, CUSTOMERS_MANAGE, PRICES_MANAGE, RATES_MANAGE};
 use crate::catalog::options::{CreateOption, DeleteOption, UpdateOption};
 use crate::catalog::reads::{OptionView, VariantView};
@@ -26,11 +26,12 @@ use crate::markets::CommerceSettings;
 use crate::ops::OpCx;
 use crate::ops::audit::{
     COMPANY_DELETED, CUSTOMER_GROUP_DELETED, EXCHANGE_RATE_CLEARED, EXCHANGE_RATE_SET,
-    EXCHANGE_RATES_IMPORTED, OPTION_DELETED, PRICE_LIST_DELETED, PRICES_SET, VARIANT_ARCHIVED,
-    VARIANT_UNARCHIVED,
+    EXCHANGE_RATES_IMPORTED, MARKETS_PRUNED, OPTION_DELETED, PRICE_LIST_DELETED, PRICES_SET,
+    VARIANT_ARCHIVED, VARIANT_UNARCHIVED,
 };
 use crate::prices::PriceListView;
 use crate::prices::lists::{CreatePriceList, DeletePriceList, UpdatePriceList};
+use crate::prices::prune::{PruneMarkets, PrunedMarkets};
 use crate::prices::set_prices::{PricesSet, SetPrices};
 use crate::rates::ExchangeRateView;
 use crate::rates::actions::{ClearExchangeRate, ClearedRates, SetExchangeRate};
@@ -59,7 +60,8 @@ pub(crate) fn register(ext: &mut ExtensionBuilder) {
         .action::<SetPrices>()
         .action::<SetExchangeRate>()
         .action::<ClearExchangeRate>()
-        .action::<ImportExchangeRates>();
+        .action::<ImportExchangeRates>()
+        .action::<PruneMarkets>();
 }
 
 /// The permission of `capability`, for an action's `needs`.
@@ -414,4 +416,37 @@ fn op_cx<'a>(
         storage: &*cx.tx(),
         settings,
     }
+}
+
+action!(
+    PruneMarkets -> PrunedMarkets,
+    "commerce_markets_prune",
+    audit_code: MARKETS_PRUNED,
+    event: "MarketsPruned",
+    "Clean up removed markets",
+    "Deletes the price lists whose markets are all no longer configured, with their prices, and \
+     removes those markets from the other lists.",
+    needs: PRICES_MANAGE,
+    destructive: true,
+    authorize: |_input, cx| {
+        // Pruning touches lists on every site, so it needs prices.manage on all of them; with
+        // no configured site at all, only commerce itself (spec 10, rule 7).
+        let settings = settings().await?;
+        let sites = all_sites(&settings);
+        if sites.is_empty() && !is_commerce(cx.principal()) {
+            return cx
+                .access()
+                .capability(cx.principal(), PRICES_MANAGE.into(), None)
+                .await;
+        }
+        require_on_every_site(cx.access(), cx.principal(), PRICES_MANAGE, &sites).await
+    }
+);
+
+/// Whether `principal` is commerce's own (`Principal::extension::<Commerce>()`).
+fn is_commerce(principal: &oxleaf::action::Principal) -> bool {
+    matches!(
+        principal.actor(),
+        oxleaf::action::Actor::Extension { namespace } if *namespace == "commerce"
+    )
 }

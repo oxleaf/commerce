@@ -15,7 +15,10 @@ use oxleaf::query::Page;
 use oxleaf::site::Site;
 use oxleaf_commerce_pricing::ResolvedPrice;
 
-use crate::access::{holds_on_any_site, require, sites_of_markets, viewable_markets};
+use crate::access::{
+    all_sites, has_removed_market, holds_on_any_site, list_scope, require, require_on_every_site,
+    sites_of_markets,
+};
 use crate::capabilities::{CATALOG_VIEW, CUSTOMERS_VIEW, PRICES_VIEW, RATES_MANAGE};
 use crate::catalog::reads::{OptionList, OptionListView, VariantGet, VariantList, VariantView};
 use crate::customers::reads::{
@@ -188,8 +191,13 @@ read!(
     needs: [PRICES_VIEW],
     |read, cx| {
         let settings = settings().await?;
-        let visible = viewable_markets(cx.access(), cx.principal(), &settings).await?;
-        read.run(&visible).await
+        let scope = list_scope(cx.access(), cx.principal(), &settings).await?;
+        if scope.is_empty() {
+            // Not a page without items: a principal who views prices nowhere is refused, as by
+            // every other commerce read (rule 10.1).
+            require_prices_view_on_any(cx, &all_sites(&settings)).await?;
+        }
+        read.run(&scope).await
     }
 );
 
@@ -201,7 +209,7 @@ read!(
     needs: [PRICES_VIEW],
     |read, cx| {
         let markets = read.markets().await?;
-        require_prices_view_on_any(cx, &sites_of_markets(&*settings().await?, &markets)).await?;
+        require_list_view(cx, &markets).await?;
         read.run().await
     }
 );
@@ -215,7 +223,7 @@ read!(
     needs: [PRICES_VIEW],
     |read, cx| {
         let markets = read.markets().await?;
-        require_prices_view_on_any(cx, &sites_of_markets(&*settings().await?, &markets)).await?;
+        require_list_view(cx, &markets).await?;
         read.run().await
     }
 );
@@ -232,7 +240,9 @@ read!(
         let market = read.market(&settings)?;
         let sites: Vec<&str> = market.sites.iter().map(String::as_str).collect();
         require_prices_view_on_any(cx, &sites).await?;
-        read.run(&op_cx(cx, &settings, PriceResolve::META.struct_name)).await
+        let scope = list_scope(cx.access(), cx.principal(), &settings).await?;
+        read.run(&op_cx(cx, &settings, PriceResolve::META.struct_name), &scope)
+            .await
     }
 );
 
@@ -256,6 +266,27 @@ read!(
         read.run(&op_cx(cx, &settings, ExchangeRateList::META.struct_name)).await
     }
 );
+
+/// Checks that the principal of `cx` may view a price list on `markets`: `commerce.prices.view`
+/// on at least one of their sites, or on every configured site when one of them is no longer
+/// configured (rule 10.7).
+///
+/// # Errors
+///
+/// The errors of [`require_prices_view_on_any`] or [`require_on_every_site`].
+async fn require_list_view(cx: &ReadCx<'_>, markets: &[String]) -> Result<(), Error> {
+    let settings = settings().await?;
+    if has_removed_market(&settings, markets) {
+        return require_on_every_site(
+            cx.access(),
+            cx.principal(),
+            PRICES_VIEW,
+            &all_sites(&settings),
+        )
+        .await;
+    }
+    require_prices_view_on_any(cx, &sites_of_markets(&settings, markets)).await
+}
 
 /// Checks that the principal of `cx` holds `commerce.prices.view` on at least one of `sites`.
 ///

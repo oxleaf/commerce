@@ -5,7 +5,11 @@
 //! the site `null`. A price list's sites are the sites of its markets ([`sites_of_markets`]):
 //! writing one needs `commerce.prices.manage` on every one of them ([`require_on_every_site`]),
 //! viewing one `commerce.prices.view` on at least one ([`holds_on_any_site`]), and a list read
-//! keeps the lists of the markets the principal may view ([`viewable_markets`]).
+//! keeps the lists of the markets the principal may view ([`list_scope`]).
+//!
+//! A list on a market the configuration no longer has (rule 10.7) counts as being on every
+//! configured site ([`all_sites`]), so only a principal who holds the capability on all of them,
+//! such as the administrator, sees or changes it until `commerce:markets-prune` cleans it up.
 
 use std::future::Future;
 
@@ -79,6 +83,22 @@ pub(crate) fn sites_of_markets<'s>(
         .collect()
 }
 
+/// Every site of the configured markets, in configuration order.
+pub(crate) fn all_sites(settings: &CommerceSettings) -> Vec<&str> {
+    settings
+        .markets()
+        .iter()
+        .flat_map(|market| market.sites.iter().map(String::as_str))
+        .collect()
+}
+
+/// Whether one of the stored `markets` is no longer configured (rule 10.7).
+pub(crate) fn has_removed_market(settings: &CommerceSettings, markets: &[impl AsRef<str>]) -> bool {
+    markets
+        .iter()
+        .any(|market| settings.market(market.as_ref()).is_none())
+}
+
 /// Checks that `principal` holds the scoped `capability` on every one of `sites`, in their order.
 ///
 /// # Errors
@@ -122,6 +142,68 @@ pub(crate) async fn holds_on_any_site(
         }
     }
     Ok(false)
+}
+
+/// Which price lists a principal may view (rules 10.1 and 10.7).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ListScope {
+    /// Every list: the principal views prices on every configured site.
+    All,
+    /// The lists on at least one of `viewable` and on no market outside `configured`.
+    Markets {
+        viewable: Vec<String>,
+        configured: Vec<String>,
+    },
+}
+
+impl ListScope {
+    /// Whether the principal may view no list at all.
+    pub(crate) fn is_empty(&self) -> bool {
+        matches!(self, ListScope::Markets { viewable, .. } if viewable.is_empty())
+    }
+}
+
+/// The price lists `principal` may view.
+///
+/// # Errors
+///
+/// `Internal` or `Unavailable` when the database fails.
+pub(crate) async fn list_scope(
+    access: &Access,
+    principal: &Principal,
+    settings: &CommerceSettings,
+) -> Result<ListScope, Error> {
+    let sites = all_sites(settings);
+    if holds_on_every_site(access, principal, capabilities::PRICES_VIEW, &sites).await? {
+        return Ok(ListScope::All);
+    }
+    Ok(ListScope::Markets {
+        viewable: viewable_markets(access, principal, settings).await?,
+        configured: settings
+            .markets()
+            .iter()
+            .map(|market| market.handle.clone())
+            .collect(),
+    })
+}
+
+/// Whether `principal` holds the scoped `capability` on every one of `sites`; `true` for no
+/// sites.
+///
+/// # Errors
+///
+/// `Internal` or `Unavailable` when the database fails; a denial is `false`, not an error.
+async fn holds_on_every_site(
+    access: &Access,
+    principal: &Principal,
+    capability: ExtensionCapability,
+    sites: &[&str],
+) -> Result<bool, Error> {
+    match require_on_every_site(access, principal, capability, sites).await {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind == ErrorKind::PermissionDenied => Ok(false),
+        Err(error) => Err(error),
+    }
 }
 
 /// The handles of the configured markets on at least one of whose sites `principal` holds

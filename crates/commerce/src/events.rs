@@ -266,3 +266,15 @@ event! {
         count: usize,
     }
 }
+
+event! {
+    /// `PruneMarkets` cleaned up the price lists of markets the configuration no longer has.
+    MarketsPruned {
+        /// The removed market handles, sorted.
+        markets: Vec<String>,
+        /// The lists deleted because all their markets were removed.
+        deleted: Vec<PriceListId>,
+        /// The lists that only lost a removed market.
+        changed: Vec<PriceListId>,
+    }
+}

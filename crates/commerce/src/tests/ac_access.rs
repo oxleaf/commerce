@@ -646,3 +646,135 @@ async fn a_write_to_an_unknown_list_is_not_found_before_it_is_authorized() {
         .collect();
     assert_eq!(kinds, [ErrorKind::NotFound; 3]);
 }
+
+#[laravel::test]
+async fn ac_cauth_08_a_principal_who_views_prices_nowhere_is_refused_the_list_read() {
+    let (app, _) = fixture::commerce_access().await;
+
+    let error = app
+        .as_user("eddie")
+        .read_json("commerce_price_list_list", json!({}))
+        .await
+        .expect_err("eddie views prices on no site");
+
+    assert_eq!(denial(&error).0, "commerce.prices.view");
+}
+
+/// Moves `uk-retail` onto the market `gone`, which the configuration does not have, and adds
+/// `gone` to `retail`'s markets: the state after a site removed a market from its configuration.
+pub(super) async fn on_a_removed_market(app: &TestApp, retail: &Value, uk_retail: &Value) {
+    let (retail, uk_retail) = (id_of(retail), id_of(uk_retail));
+    app.scope(async || -> laravel::Result<()> {
+        laravel::db::table("commerce_price_list_markets")
+            .filter(
+                laravel::db::col("price_list_id").eq(uk_retail)
+                    & laravel::db::col("market").eq("uk"),
+            )
+            .update(laravel::db::values! { market: "gone" })
+            .await?;
+        laravel::db::table("commerce_price_list_markets")
+            .insert(laravel::db::values! { price_list_id: retail, market: "gone" })
+            .await?;
+        Ok(())
+    })
+    .await
+    .expect("the markets are moved");
+}
+
+/// The uuid of a list's JSON view.
+fn id_of(list: &Value) -> laravel::str::Uuid {
+    list["id"].as_str().expect("an id").parse().expect("a uuid")
+}
+
+/// The handles of `commerce_price_list_list` for `user`.
+async fn list_handles(app: &TestApp, user: &str) -> Vec<String> {
+    let page = app
+        .as_user(user)
+        .read_json("commerce_price_list_list", json!({}))
+        .await
+        .expect("the lists");
+    page["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|list| list["handle"].as_str().expect("a handle").to_owned())
+        .collect()
+}
+
+#[laravel::test]
+async fn ac_cauth_09_a_list_on_a_removed_market_is_for_the_administrator_only() {
+    let (app, [retail, .., uk_retail]) = fixture::commerce_access().await;
+    let (retail, uk_retail) = (json!(retail), json!(uk_retail));
+    on_a_removed_market(&app, &retail, &uk_retail).await;
+    let v = retail["version"].clone();
+    let update = json!({ "price_list": retail["id"], "base_version": v.clone(), "priority": 5 });
+
+    let sam_get = app
+        .as_user("sam")
+        .read_json(
+            "commerce_price_list_get",
+            json!({ "price_list": retail["id"] }),
+        )
+        .await
+        .expect_err("retail is on a removed market");
+    let max_update = app
+        .as_user("max")
+        .dispatch_json("commerce_price_list_update", update)
+        .await
+        .expect_err("max does not manage every site");
+    let sam_lists = list_handles(&app, "sam").await;
+    let ada_lists = list_handles(&app, "ada").await;
+    // The administrator repairs the list by giving it configured markets only.
+    let ada_update = app
+        .as_user("ada")
+        .dispatch_json(
+            "commerce_price_list_update",
+            json!({ "price_list": retail["id"], "base_version": v, "markets": ["eu"] }),
+        )
+        .await;
+
+    assert_eq!(sam_lists, ["acme", "dealers"]);
+    assert_eq!(ada_lists, ["acme", "dealers", "retail", "uk-retail"]);
+    assert_eq!(denial(&sam_get).0, "commerce.prices.view");
+    assert_eq!(
+        denial(&max_update),
+        (json!("commerce.prices.manage"), json!("brand-b-en"))
+    );
+    ada_update.expect("ada updates retail");
+}
+
+/// The handles of the skipped lists of `commerce_price_resolve` for `HO-RED` in EUR in `eu`, as
+/// `user`.
+async fn skipped_handles(app: &TestApp, user: &str) -> Vec<String> {
+    let red = fixture::variant_id(app, "HO-RED").await;
+    let price = app
+        .as_user(user)
+        .read_json(
+            "commerce_price_resolve",
+            json!({ "variant": red, "currency": "EUR", "market": "eu", "at": "2026-12-15T12:00:00Z" }),
+        )
+        .await
+        .expect("a price");
+    price["skipped"]
+        .as_array()
+        .expect("skipped")
+        .iter()
+        .map(|list| list["handle"].as_str().expect("a handle").to_owned())
+        .collect()
+}
+
+#[laravel::test]
+async fn ac_cauth_10_a_price_s_explanation_names_only_lists_the_caller_may_view() {
+    let (app, _) = fixture::commerce_access().await;
+
+    assert!(
+        skipped_handles(&app, "ada")
+            .await
+            .contains(&"uk-retail".to_owned())
+    );
+    assert!(
+        !skipped_handles(&app, "sam")
+            .await
+            .contains(&"uk-retail".to_owned())
+    );
+}

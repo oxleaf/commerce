@@ -13,6 +13,7 @@ use oxleaf_money::Currency;
 use serde::Deserialize;
 
 use super::loader::{load_price_lists, load_rates};
+use crate::access::ListScope;
 use crate::catalog::find_variant;
 use crate::customers::{find_company, find_group};
 use crate::markets::{CommerceSettings, ConfiguredMarket};
@@ -49,7 +50,8 @@ fn one() -> Quantity {
 }
 
 impl PriceResolve {
-    /// The resolved price with its explanation (spec 9.2).
+    /// The resolved price with its explanation (spec 9.2), from the lists of `scope`: those the
+    /// caller may view.
     ///
     /// # Errors
     ///
@@ -59,12 +61,16 @@ impl PriceResolve {
     ///   that does not exist; `NotFound` with the resource `price` when no list gives a price.
     /// - `Internal` when a derived price cannot be calculated from a list's stored data, or the
     ///   database fails.
-    pub(crate) async fn run(self, cx: &OpCx<'_>) -> Result<ResolvedPrice, Error> {
+    pub(crate) async fn run(
+        self,
+        cx: &OpCx<'_>,
+        scope: &ListScope,
+    ) -> Result<ResolvedPrice, Error> {
         let market = MarketHandle::new(self.market(cx.settings)?.handle.as_str());
         let customer = self.customer().await?;
         let variant = find_variant(self.variant.0).await?;
         let provider = cx.settings.provider();
-        let lists = load_price_lists(variant.id, customer).await?;
+        let lists = load_price_lists(variant.id, customer, scope).await?;
         let rates = load_rates(provider.name, provider.base).await?;
         let query = PriceQuery {
             variant: VariantId(variant.id),

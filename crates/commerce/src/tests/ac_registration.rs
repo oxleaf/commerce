@@ -11,7 +11,7 @@ use crate::Commerce;
 /// The actions of spec 11 by wire name, without C-06's `SyncLeafVariants`: struct name, the
 /// capability they need (`commerce.<needs>.manage`), audit code and whether they are
 /// destructive.
-const ACTIONS: [&str; 21] = [
+const ACTIONS: [&str; 22] = [
     "commerce_company_create CreateCompany customers created no",
     "commerce_company_delete DeleteCompany customers commerce.company_deleted yes",
     "commerce_company_update UpdateCompany customers updated no",
@@ -21,6 +21,7 @@ const ACTIONS: [&str; 21] = [
     "commerce_exchange_rate_clear ClearExchangeRate rates commerce.exchange_rate_cleared no",
     "commerce_exchange_rate_set SetExchangeRate rates commerce.exchange_rate_set no",
     "commerce_exchange_rates_import ImportExchangeRates rates commerce.exchange_rates_imported no",
+    "commerce_markets_prune PruneMarkets prices commerce.markets_pruned yes",
     "commerce_option_create CreateOption catalog created no",
     "commerce_option_delete DeleteOption catalog commerce.option_deleted yes",
     "commerce_option_update UpdateOption catalog updated no",
@@ -306,6 +307,7 @@ async fn ac_creg_02_the_generated_command_and_mcp_tool_create_variants() {
         [
             "commerce_company_delete",
             "commerce_customer_group_delete",
+            "commerce_markets_prune",
             "commerce_option_delete",
             "commerce_price_list_delete",
         ]
@@ -418,4 +420,78 @@ async fn a_failed_scheduled_import_reports_the_provider_error_once_and_stores_no
     assert!(ac_rates::stored_rates(&app).await.is_empty());
     assert_eq!(reports.provider_errors(), 1);
     assert_eq!(ac_rates::import_entries(&app).await, Vec::<Value>::new());
+}
+
+/// The newest audit entry.
+async fn newest_entry(app: &TestApp) -> Value {
+    let audit = app
+        .as_user("ada")
+        .read_json("audit_list", json!({}))
+        .await
+        .expect("the audit log");
+    audit["items"][0].clone()
+}
+
+#[laravel::test]
+async fn ac_creg_05_removed_markets_are_cleaned_up_only_by_the_prune_command() {
+    let (app, [retail, .., uk_retail]) = fixture::commerce_access().await;
+    let (retail, uk_retail) = (json!(retail), json!(uk_retail));
+    super::ac_access::on_a_removed_market(&app, &retail, &uk_retail).await;
+
+    let sam = app
+        .as_user("sam")
+        .dispatch_json("commerce_markets_prune", json!({}))
+        .await
+        .expect_err("sam does not manage prices on every site");
+    let plan = app.command(&["commerce:markets-prune", "--dry-run"]).await;
+    let pruned = app
+        .assert_writes_in_actions::<Commerce, _>(app.command(&["commerce:markets-prune"]))
+        .await;
+    let entry = newest_entry(&app).await;
+    let again = app.command(&["commerce:markets-prune"]).await;
+
+    assert_eq!(
+        sam.to_json()["error"]["permission"],
+        "commerce.prices.manage"
+    );
+    assert_eq!(plan.exit_code, 0, "{plan:?}");
+    assert!(plan.stderr.contains("Would delete: uk-retail."), "{plan:?}");
+    assert!(
+        plan.stderr
+            .contains("Would remove the markets from: retail."),
+        "{plan:?}"
+    );
+    assert_eq!(pruned.exit_code, 0, "{pruned:?}");
+    assert_eq!(entry["code"], "commerce.markets_pruned");
+    assert_eq!(
+        entry["actor"],
+        json!({ "kind": "extension", "namespace": "commerce" })
+    );
+    assert_eq!(
+        entry["details"],
+        json!({ "markets": ["gone"], "deleted": ["uk-retail"], "changed": ["retail"] })
+    );
+    let ada = app.as_user("ada");
+    ada.read_json(
+        "commerce_price_list_get",
+        json!({ "price_list": uk_retail["id"] }),
+    )
+    .await
+    .expect_err("uk-retail is deleted");
+    let kept = ada
+        .read_json(
+            "commerce_price_list_get",
+            json!({ "price_list": retail["id"] }),
+        )
+        .await
+        .expect("retail stays");
+    assert_eq!(kept["markets"], json!(["eu"]));
+    assert_eq!(again.exit_code, 0, "{again:?}");
+    assert!(
+        again
+            .stderr
+            .contains("No price list is on a removed market."),
+        "{again:?}"
+    );
+    assert_eq!(newest_entry(&app).await, entry);
 }
