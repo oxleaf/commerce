@@ -1,17 +1,20 @@
 //! The registration of commerce in Oxleaf (spec `catalog.md` 11 and 12): what `extension_list`
 //! shows of it, and its actions and reads run through core's generated transports.
 
+use oxleaf::ErrorKind;
+use oxleaf::action::Principal;
 use oxleaf::auth::CreateToken;
 use oxleaf::testing::TestApp;
+use oxleaf::testing::seed::By;
 use serde_json::{Value, json};
 
 use super::{ac_rates, fixture};
 use crate::Commerce;
 
-/// The actions of spec 11 by wire name, without C-06's `SyncLeafVariants`: struct name, the
-/// capability they need (`commerce.<needs>.manage`), audit code and whether they are
-/// destructive.
-const ACTIONS: [&str; 22] = [
+/// The actions of spec 11 by wire name: struct name, the capability they need
+/// (`commerce.<needs>.manage`, or `-` for none and no transport, as for commerce's own
+/// `SyncLeafVariants`), audit code and whether they are destructive.
+const ACTIONS: [&str; 23] = [
     "commerce_company_create CreateCompany customers created no",
     "commerce_company_delete DeleteCompany customers commerce.company_deleted yes",
     "commerce_company_update UpdateCompany customers updated no",
@@ -21,6 +24,7 @@ const ACTIONS: [&str; 22] = [
     "commerce_exchange_rate_clear ClearExchangeRate rates commerce.exchange_rate_cleared no",
     "commerce_exchange_rate_set SetExchangeRate rates commerce.exchange_rate_set no",
     "commerce_exchange_rates_import ImportExchangeRates rates commerce.exchange_rates_imported no",
+    "commerce_leaf_variants_sync SyncLeafVariants - commerce.leaf_variants_synced no",
     "commerce_markets_prune PruneMarkets prices commerce.markets_pruned yes",
     "commerce_option_create CreateOption catalog created no",
     "commerce_option_delete DeleteOption catalog commerce.option_deleted yes",
@@ -46,13 +50,19 @@ fn actions() -> Value {
                 .collect::<Vec<_>>()
                 .try_into()
                 .expect("five columns");
+            let own = needs == "-";
+            let needs = if own {
+                json!([])
+            } else {
+                json!([format!("commerce.{needs}.manage")])
+            };
             json!({
                 "wire_name": wire_name,
                 "name": name,
-                "needs": [format!("commerce.{needs}.manage")],
+                "needs": needs,
                 "user_only": false,
-                "cli": true,
-                "mcp": true,
+                "cli": !own,
+                "mcp": !own,
                 "destructive": destructive == "yes",
                 "audit_code": audit_code,
             })
@@ -194,9 +204,9 @@ async fn catalog_with_green_and_yellow() -> TestApp {
     app
 }
 
-/// The commerce tools of `tools/list` for `secret` that carry `annotations.destructiveHint` true,
-/// in the order listed.
-async fn destructive_tools(app: &TestApp, secret: &str) -> Vec<String> {
+/// The commerce tools of `tools/list` for `secret`, in the order listed, each with whether it
+/// carries `annotations.destructiveHint` true.
+async fn commerce_tools(app: &TestApp, secret: &str) -> Vec<(String, bool)> {
     let response = app.mcp().token(secret).call("tools/list", json!({})).await;
     let tools = response.message["result"]["tools"]
         .as_array()
@@ -204,13 +214,15 @@ async fn destructive_tools(app: &TestApp, secret: &str) -> Vec<String> {
         .clone();
     tools
         .iter()
-        .filter(|tool| {
-            tool["name"]
-                .as_str()
-                .is_some_and(|name| name.starts_with("commerce_"))
-                && tool["annotations"]["destructiveHint"] == true
+        .filter_map(|tool| {
+            let name = tool["name"].as_str()?;
+            name.starts_with("commerce_").then(|| {
+                (
+                    name.to_owned(),
+                    tool["annotations"]["destructiveHint"] == true,
+                )
+            })
         })
-        .map(|tool| tool["name"].as_str().expect("a name").to_owned())
         .collect()
 }
 
@@ -302,8 +314,21 @@ async fn ac_creg_02_the_generated_command_and_mcp_tool_create_variants() {
             json!(["created", "commerce.variant", "cli"]),
         ]
     );
+    assert_commerce_transports(&app, &secret).await;
+}
+
+/// Asserts the commerce tools of `tools/list` for `secret` that are destructive, and that commerce's
+/// own `SyncLeafVariants` has neither an MCP tool nor a generated command, while `CreateVariant`
+/// has its command.
+async fn assert_commerce_transports(app: &TestApp, secret: &str) {
+    let tools = commerce_tools(app, secret).await;
+    let destructive: Vec<&str> = tools
+        .iter()
+        .filter(|(_, destructive)| *destructive)
+        .map(|(name, _)| name.as_str())
+        .collect();
     assert_eq!(
-        destructive_tools(&app, &secret).await,
+        destructive,
         [
             "commerce_company_delete",
             "commerce_customer_group_delete",
@@ -311,6 +336,83 @@ async fn ac_creg_02_the_generated_command_and_mcp_tool_create_variants() {
             "commerce_option_delete",
             "commerce_price_list_delete",
         ]
+    );
+    assert!(
+        tools
+            .iter()
+            .all(|(name, _)| name != "commerce_leaf_variants_sync"),
+        "{tools:?}"
+    );
+    let commands = app.command_names();
+    assert!(
+        commands
+            .iter()
+            .any(|name| name == "oxleaf:commerce-variant:create")
+            && !commands
+                .iter()
+                .any(|name| name == "oxleaf:commerce-leaf-variants:sync"),
+        "{commands:?}"
+    );
+}
+
+/// `SyncLeafVariants` follows core's events (spec 13) and runs as commerce's own principal only:
+/// a user who holds every capability is refused as one without `commerce.catalog.manage`.
+#[laravel::test]
+async fn only_commerce_may_sync_variants_with_their_leaf() {
+    let app = fixture::catalog().await;
+    fixture::hoodie_with_variants(&app).await;
+
+    let error = app
+        .as_user("ada")
+        .dispatch_json(
+            "commerce_leaf_variants_sync",
+            json!({ "change": { "kind": "restored", "leaf": app.id("product.hoodie") } }),
+        )
+        .await
+        .expect_err("only commerce itself syncs variants with their leaf");
+
+    assert_eq!(error.kind, ErrorKind::PermissionDenied, "{error:?}");
+    let json = error.to_json();
+    assert_eq!(
+        json!([json["error"]["permission"], json["error"]["site"]]),
+        json!(["commerce.catalog.manage", null])
+    );
+}
+
+/// Commerce's own principal runs `SyncLeafVariants` through core's dispatcher, which audits it
+/// with commerce as the actor and the code `commerce.leaf_variants_synced` (spec 13,
+/// AC-CLIFE-01).
+#[laravel::test]
+async fn commerce_itself_syncs_variants_with_their_leaf() {
+    let app = fixture::catalog().await;
+    fixture::hoodie_with_variants(&app).await;
+    app.seed()
+        .trash_leaf("product.hoodie", By::User("user.ada"))
+        .await;
+
+    app.as_principal(Principal::extension::<Commerce>())
+        .dispatch_json(
+            "commerce_leaf_variants_sync",
+            json!({
+                "change": { "kind": "trashed", "leaf": app.id("product.hoodie"), "child_count": 0 },
+            }),
+        )
+        .await
+        .expect("commerce syncs the hoodie's variants");
+
+    let audit = app
+        .as_user("ada")
+        .read_json("audit_list", json!({}))
+        .await
+        .expect("the audit log");
+    let newest = &audit["items"][0];
+    assert_eq!(
+        json!([newest["actor"], newest["source"], newest["code"]]),
+        json!([
+            { "kind": "extension", "namespace": "commerce" },
+            "extension",
+            "commerce.leaf_variants_synced",
+        ])
     );
 }
 

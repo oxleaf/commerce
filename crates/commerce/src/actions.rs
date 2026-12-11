@@ -6,13 +6,20 @@
 //! the site `null`. The price list actions need `commerce.prices.manage` on every site of the
 //! list's markets (rule 10.1), so a denial names the first site where it is not held. Every action
 //! has `user_only: false` (rule 10.3) and both transports; only the deletes are `destructive`.
+//!
+//! `SyncLeafVariants` is the exception: commerce dispatches it from core's leaf events (spec 13) as
+//! its own principal, so it needs no capability, has no transport and refuses everyone else.
 
 use oxleaf::Error;
-use oxleaf::action::{Action, ActionCx, ActionMeta, ExtensionBuilder, Outcome, Permission};
+use oxleaf::action::{
+    Action, ActionCx, ActionMeta, ErrorData, ErrorKind, ExtensionBuilder, Outcome, Permission,
+    Principal,
+};
 use oxleaf::auth::{Capability, ExtensionCapability};
 
 use crate::access::{all_sites, require, require_on_every_site};
 use crate::capabilities::{CATALOG_MANAGE, CUSTOMERS_MANAGE, PRICES_MANAGE, RATES_MANAGE};
+use crate::catalog::lifecycle::{SyncLeafVariants, SyncedVariants};
 use crate::catalog::options::{CreateOption, DeleteOption, UpdateOption};
 use crate::catalog::reads::{OptionView, VariantView};
 use crate::catalog::variants::{
@@ -26,8 +33,8 @@ use crate::markets::CommerceSettings;
 use crate::ops::OpCx;
 use crate::ops::audit::{
     COMPANY_DELETED, CUSTOMER_GROUP_DELETED, EXCHANGE_RATE_CLEARED, EXCHANGE_RATE_SET,
-    EXCHANGE_RATES_IMPORTED, MARKETS_PRUNED, OPTION_DELETED, PRICE_LIST_DELETED, PRICES_SET,
-    VARIANT_ARCHIVED, VARIANT_UNARCHIVED,
+    EXCHANGE_RATES_IMPORTED, LEAF_VARIANTS_SYNCED, MARKETS_PRUNED, OPTION_DELETED,
+    PRICE_LIST_DELETED, PRICES_SET, VARIANT_ARCHIVED, VARIANT_UNARCHIVED,
 };
 use crate::prices::PriceListView;
 use crate::prices::lists::{CreatePriceList, DeletePriceList, UpdatePriceList};
@@ -61,7 +68,8 @@ pub(crate) fn register(ext: &mut ExtensionBuilder) {
         .action::<SetExchangeRate>()
         .action::<ClearExchangeRate>()
         .action::<ImportExchangeRates>()
-        .action::<PruneMarkets>();
+        .action::<PruneMarkets>()
+        .action::<SyncLeafVariants>();
 }
 
 /// The permission of `capability`, for an action's `needs`.
@@ -443,8 +451,58 @@ action!(
     }
 );
 
+impl Action for SyncLeafVariants {
+    type Output = SyncedVariants;
+    const META: ActionMeta = ActionMeta {
+        name: "SyncLeafVariants",
+        wire_name: "commerce_leaf_variants_sync",
+        audit_code: LEAF_VARIANTS_SYNCED,
+        event: "LeafVariantsSynced",
+        title: "Sync variants with their leaf",
+        description: "Brings the variants of a trashed, restored or purged leaf and its descendants \
+                      in step with the leaf. Only commerce itself runs it, on core's leaf events.",
+        needs: &[],
+        user_only: false,
+        cli: false,
+        mcp: false,
+        destructive: false,
+    };
+
+    fn authorize(&self, cx: &mut ActionCx<'_>) -> impl Future<Output = Result<(), Error>> + Send {
+        std::future::ready(if is_commerce(cx.principal()) {
+            Ok(())
+        } else {
+            Err(only_commerce(Self::META.wire_name))
+        })
+    }
+
+    async fn validate(&self, cx: &mut ActionCx<'_>) -> Result<(), Error> {
+        let settings = settings().await?;
+        SyncLeafVariants::validate(self, &op_cx(cx, &settings, Self::META.name)).await
+    }
+
+    async fn execute(self, cx: &mut ActionCx<'_>) -> Result<Outcome<SyncedVariants>, Error> {
+        let settings = settings().await?;
+        SyncLeafVariants::execute(self, &op_cx(cx, &settings, Self::META.name)).await
+    }
+}
+
+/// The refusal of `action`, which only commerce itself may run, to any other principal: the
+/// `PermissionDenied` of a principal without `commerce.catalog.manage`, whom no grant lets run it.
+fn only_commerce(action: &str) -> Error {
+    Error::new(
+        ErrorKind::PermissionDenied,
+        format!("Only commerce itself runs {action}."),
+        ErrorData::PermissionDenied {
+            permission: Some(CATALOG_MANAGE.key().to_owned()),
+            site: None,
+            reason: None,
+        },
+    )
+}
+
 /// Whether `principal` is commerce's own (`Principal::extension::<Commerce>()`).
-fn is_commerce(principal: &oxleaf::action::Principal) -> bool {
+fn is_commerce(principal: &Principal) -> bool {
     matches!(
         principal.actor(),
         oxleaf::action::Actor::Extension { namespace } if *namespace == "commerce"

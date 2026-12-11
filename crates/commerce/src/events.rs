@@ -154,6 +154,17 @@ event! {
 }
 
 event! {
+    /// `SyncLeafVariants` made variants follow their leaf into the trash, out of it or through its
+    /// purge (spec 13).
+    LeafVariantsSynced {
+        /// The leaves whose variants changed, sorted.
+        leaves: Vec<LeafId>,
+        /// The changed variants, by SKU.
+        variants: Vec<VariantId>,
+    }
+}
+
+event! {
     /// `CreateCustomerGroup` created a customer group.
     CustomerGroupCreated {
         /// The new group.
