@@ -1,17 +1,20 @@
 //! The `catalog` fixture (spec `catalog.md` 15): core's UX fixture with the purchasable content
 //! type `Product` and commerce configured with the market `eu` of section 4.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use laravel::http::client;
+use oxleaf::action::{Actor, Source};
+use oxleaf::auth::{Capability, Role};
 use oxleaf::schema::Label;
 use oxleaf::testing::seed::By;
-use oxleaf::testing::{Fixture, TestApp, TestAppBuilder};
+use oxleaf::testing::{Fixture, SeedUser, TestApp, TestAppBuilder};
 use oxleaf::{ContentType, Oxleaf};
 use serde_json::{Value, json};
 
-use crate::catalog::options::CreateOption;
+use crate::catalog::options::{CreateOption, UpdateOption};
+use crate::catalog::reads::OptionList;
 use crate::catalog::variants::CreateVariant;
 use crate::customers::companies::CreateCompany;
 use crate::customers::groups::CreateCustomerGroup;
@@ -23,18 +26,23 @@ use crate::prices::PriceListView;
 use crate::prices::lists::CreatePriceList;
 use crate::prices::set_prices::SetPrices;
 use crate::rates::store_provider_rates;
-use crate::{Commerce, CommerceBuilder, CommerceServiceProvider, Market};
+use crate::{Commerce, CommerceBuilder, CommerceServiceProvider, Market, capabilities};
 
 /// Decodes `$input` into the write `$op` and runs its `validate` and `execute` in one framework
-/// transaction, as the dispatcher of C-05 will: `Ok` with the outcome, or the error that rolled the
-/// transaction back.
+/// transaction as the system, as the dispatcher of C-05 will, for the action named after `$op`:
+/// `Ok` with the outcome, or the error that rolled the transaction back.
 macro_rules! dispatch {
-    ($app:expr, $op:ty, $input:expr) => {{
+    ($app:expr, $op:ident, $input:expr) => {{
         let input: $op = $crate::ops::decode::decode($input).expect("the input decodes");
-        $crate::tests::fixture::run_op($app, async move |cx| {
-            input.validate(&cx).await?;
-            input.execute(&cx).await
-        })
+        $crate::tests::fixture::run_named(
+            $app,
+            oxleaf::action::Actor::System,
+            stringify!($op),
+            async move |cx| {
+                input.validate(&cx).await?;
+                input.execute(&cx).await
+            },
+        )
         .await
     }};
 }
@@ -65,12 +73,165 @@ pub(crate) fn configure(c: &mut CommerceBuilder) {
 /// The fixture's app before it is built, with commerce configured by `commerce`.
 pub(crate) fn builder(commerce: impl FnOnce(&mut CommerceBuilder)) -> TestAppBuilder {
     TestApp::builder()
-        .configure(|ox: &mut Oxleaf| {
-            oxleaf::testing::ux::configure(ox);
-            ox.content_type::<Product>().extension::<Commerce>();
-        })
+        .configure(registration)
         .seed(Fixture::Ux)
         .provider(CommerceServiceProvider::new(commerce))
+}
+
+/// The registration of the fixture: core's UX fixture, `Product` and commerce.
+pub(crate) fn registration(ox: &mut Oxleaf) {
+    oxleaf::testing::ux::configure(ox);
+    ox.content_type::<Product>().extension::<Commerce>();
+}
+
+/// The market `uk` of the `commerce_access` fixture (spec 15): the site `brand-b-en` in GBP.
+pub(crate) fn uk() -> Market {
+    Market::new("uk")
+        .label(Label::new("United Kingdom").with("nl", "Verenigd Koninkrijk"))
+        .sites(&["brand-b-en"])
+        .currencies(&["GBP"])
+        .default_currency("GBP")
+}
+
+/// The `commerce_access` fixture's app before it is built (spec 15): the `catalog` fixture's app
+/// with the market `uk`, the site's own roles `shop-manager` (every commerce capability) and
+/// `price-viewer` (`commerce.prices.view`), and the users `sam` (shop manager on the site
+/// `demo-en`), `max` (shop manager on the site group `demo`) and `vera` (price viewer on the site
+/// `demo-en`).
+pub(crate) fn access_builder() -> TestAppBuilder {
+    let user = |name, email, assignment| SeedUser {
+        name,
+        email,
+        admin_language: "en",
+        assignments: vec![assignment],
+    };
+    TestApp::builder()
+        .configure(|ox: &mut Oxleaf| {
+            registration(ox);
+            ox.role(
+                Role::new("shop-manager")
+                    .label("en", "Shop manager")
+                    .label("nl", "Winkelbeheerder")
+                    .capabilities(capabilities::ALL.map(Capability::from)),
+            )
+            .role(
+                Role::new("price-viewer")
+                    .label("en", "Price viewer")
+                    .label("nl", "Prijzenlezer")
+                    .capabilities([Capability::from(capabilities::PRICES_VIEW)]),
+            );
+        })
+        .seed(Fixture::Ux)
+        .provider(CommerceServiceProvider::new(|c| {
+            configure(c);
+            c.market(uk());
+        }))
+        .user(user(
+            "Sam Shop",
+            "sam@oxleaf.test",
+            ("shop-manager", "demo-en", None),
+        ))
+        .user(user(
+            "Max Manager",
+            "max@oxleaf.test",
+            ("shop-manager", "demo", None),
+        ))
+        .user(user(
+            "Vera Viewer",
+            "vera@oxleaf.test",
+            ("price-viewer", "demo-en", None),
+        ))
+}
+
+/// Seeds the content of the `commerce_access` fixture in the app of [`access_builder`]: the
+/// [`complete`] `catalog` fixture and the default list `uk-retail` on the market `uk` with base
+/// GBP. Returns `retail`, `dealers`, `acme` and `uk-retail`.
+///
+/// # Panics
+///
+/// Panics when an operation fails.
+pub(crate) async fn access_content(app: &TestApp) -> [PriceListView; 4] {
+    let [retail, dealers, acme] = complete(app).await;
+    let uk_retail = dispatch!(
+        app,
+        CreatePriceList,
+        json!({
+            "handle": "uk-retail",
+            "name": "UK retail",
+            "kind": "default",
+            "base_currency": "GBP",
+            "prices_include_tax": true,
+            "markets": ["uk"],
+        })
+    )
+    .expect("the list uk-retail")
+    .output;
+    [retail, dealers, acme, uk_retail]
+}
+
+/// The `commerce_access` fixture of spec 15, booted and seeded, with the lists of
+/// [`access_content`].
+pub(crate) async fn commerce_access() -> (TestApp, [PriceListView; 4]) {
+    let app = access_builder().build().await;
+    let lists = access_content(&app).await;
+    (app, lists)
+}
+
+/// The names of commerce's events (spec 11), which [`listen`] records.
+pub(crate) const COMMERCE_EVENTS: [&str; 21] = [
+    "OptionCreated",
+    "OptionUpdated",
+    "OptionDeleted",
+    "VariantCreated",
+    "VariantUpdated",
+    "VariantArchived",
+    "VariantUnarchived",
+    "VariantsReordered",
+    "CustomerGroupCreated",
+    "CustomerGroupUpdated",
+    "CustomerGroupDeleted",
+    "CompanyCreated",
+    "CompanyUpdated",
+    "CompanyDeleted",
+    "PriceListCreated",
+    "PriceListUpdated",
+    "PriceListDeleted",
+    "PricesSet",
+    "ExchangeRateSet",
+    "ExchangeRateCleared",
+    "ExchangeRatesImported",
+];
+
+/// The commerce events an app emitted after its commits, in emission order, by name with their
+/// flat JSON form.
+#[derive(Clone, Default)]
+pub(crate) struct Received(Arc<Mutex<Vec<(String, Value)>>>);
+
+impl Received {
+    /// Every commerce event received so far.
+    pub(crate) fn all(&self) -> Vec<(String, Value)> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+}
+
+/// `builder` with a listener on every commerce event: what it records is in the returned
+/// [`Received`]. Core's events are left out.
+pub(crate) fn listen(builder: TestAppBuilder) -> (TestAppBuilder, Received) {
+    let received = Received::default();
+    let recorded = received.clone();
+    let builder = builder.listener(move |event| {
+        if COMMERCE_EVENTS.contains(&event.name()) {
+            recorded
+                .0
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push((event.name().to_owned(), event.to_json()));
+        }
+    });
+    (builder, received)
 }
 
 /// A site's own rate provider: rates from USD, named `test`. It publishes nothing; tests store
@@ -258,6 +419,39 @@ pub(crate) async fn hoodie_with_variants(app: &TestApp) {
     }
 }
 
+/// Adds the value `green` after `red` and `blue` to the hoodie's option `colour` of
+/// [`hoodie_with_variants`], through its operation, so a variant `HO-GREEN` has a combination of
+/// its own.
+///
+/// # Panics
+///
+/// Panics when the operation fails.
+pub(crate) async fn green(app: &TestApp) {
+    let leaf = app.id("product.hoodie");
+    let options = run_op(app, async |_cx| {
+        crate::ops::decode::decode::<OptionList>(json!({ "leaf": leaf }))?
+            .run()
+            .await
+    })
+    .await
+    .expect("the hoodie's options");
+    let colour = &options.items[0];
+    dispatch!(
+        app,
+        UpdateOption,
+        json!({
+            "option": colour.id,
+            "base_version": colour.version,
+            "values": [
+                { "handle": "red", "label": "Red" },
+                { "handle": "blue", "label": "Blue" },
+                { "handle": "green", "label": "Green" },
+            ],
+        })
+    )
+    .expect("the value green");
+}
+
 /// Creates the customer group `dealers` of spec 15 through its operation.
 ///
 /// # Panics
@@ -291,24 +485,45 @@ pub(crate) async fn dealers_with_acme(app: &TestApp) -> (CustomerGroupView, Comp
     (dealers, acme)
 }
 
+/// The action name of an operation the tests run outside [`dispatch!`].
+pub(crate) const OPERATION: &str = "TestOperation";
+
 /// Runs `op` as the dispatcher of C-05 will run an `execute`: inside the app, through
-/// [`run_in_transaction`] as the system.
+/// [`run_in_transaction`] as the system through the CLI, for the action [`OPERATION`].
 pub(crate) async fn run_op<T>(
     app: &TestApp,
     op: impl AsyncFnOnce(OpCx<'_>) -> Result<T, oxleaf::Error>,
 ) -> Result<T, oxleaf::Error> {
-    run_op_as(app, oxleaf::action::Actor::System, op).await
+    run_op_as(app, Actor::System, op).await
 }
 
-/// [`run_op`] with `actor` as the operation's actor.
+/// [`run_op`] with `actor` as the operation's actor, through the source a principal of that actor
+/// has: a user in the admin, a token through MCP, the system through the CLI and an extension
+/// through its own code.
 pub(crate) async fn run_op_as<T>(
     app: &TestApp,
-    actor: oxleaf::action::Actor,
+    actor: Actor,
     op: impl AsyncFnOnce(OpCx<'_>) -> Result<T, oxleaf::Error>,
 ) -> Result<T, oxleaf::Error> {
+    run_named(app, actor, OPERATION, op).await
+}
+
+/// [`run_op_as`] for the action named `action`.
+pub(crate) async fn run_named<T>(
+    app: &TestApp,
+    actor: Actor,
+    action: &'static str,
+    op: impl AsyncFnOnce(OpCx<'_>) -> Result<T, oxleaf::Error>,
+) -> Result<T, oxleaf::Error> {
+    let source = match actor {
+        Actor::User { .. } => Source::Admin,
+        Actor::Token { .. } => Source::Mcp,
+        Actor::System => Source::Cli,
+        Actor::Extension { .. } => Source::Extension,
+    };
     let storage = app.storage();
     let settings = app.resolve::<CommerceSettings>();
-    app.scope(async || run_in_transaction(&*storage, &settings, actor, op).await)
+    app.scope(async || run_in_transaction(&*storage, &settings, actor, source, action, op).await)
         .await
 }
 

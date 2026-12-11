@@ -3,7 +3,8 @@
 use oxleaf::action::ExtensionBuilder;
 use oxleaf::schema::Label;
 
-use crate::messages;
+use crate::ops::{Target, audit};
+use crate::{actions, capabilities, messages, reads};
 
 /// Oxleaf Commerce as an Oxleaf extension: the namespace `commerce` and what it registers under
 /// it. A site registers it in Oxleaf's `configure`:
@@ -40,6 +41,54 @@ impl oxleaf::Extension for Commerce {
         for table in TABLES {
             ext.table(table);
         }
+        for (capability, label) in capabilities::labelled() {
+            ext.capability(capability, label);
+        }
+        for (code, label) in audit::labelled() {
+            ext.audit_code(code, label);
+        }
+        for target in Target::ALL {
+            ext.target_kind(target.kind(), target.label());
+        }
+        actions::register(ext);
+        reads::register(ext);
         messages::register(ext);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use crate::tests::fixture;
+
+    /// Commerce's audit codes, which AC-CREG-01 leaves out: the eleven extension codes of spec 11.
+    #[laravel::test]
+    async fn commerce_registers_the_audit_codes_of_spec_11() {
+        let app = fixture::catalog().await;
+
+        let list = app
+            .as_user("ada")
+            .read_json("extension_list", json!({}))
+            .await
+            .expect("the extensions");
+
+        let commerce = &list["items"][0];
+        assert_eq!(
+            commerce["audit_codes"],
+            json!([
+                "commerce.company_deleted",
+                "commerce.customer_group_deleted",
+                "commerce.exchange_rate_cleared",
+                "commerce.exchange_rate_set",
+                "commerce.exchange_rates_imported",
+                "commerce.markets_pruned",
+                "commerce.option_deleted",
+                "commerce.price_list_deleted",
+                "commerce.prices_set",
+                "commerce.variant_archived",
+                "commerce.variant_unarchived",
+            ])
+        );
     }
 }

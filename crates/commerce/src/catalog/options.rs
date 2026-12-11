@@ -24,6 +24,7 @@ use crate::ops::input::{Handle, check_base, lost_race};
 
 /// The table of options.
 const OPTIONS: &str = "commerce_options";
+use crate::events::{OptionCreated, OptionDeleted, OptionUpdated};
 use crate::ops::leaves::purchasable_leaf;
 use crate::ops::{OpCx, Target, changed};
 
@@ -163,7 +164,19 @@ impl CreateOption {
         let id = option.id;
         let view = option_view(find_option(id).await?)?;
         let label = view.handle.clone();
-        Ok(changed(view, Target::Option, Some(id), label, json!({})))
+        let event = OptionCreated {
+            meta: cx.event_meta(),
+            option: id,
+            leaf: self.leaf,
+        };
+        Ok(changed(
+            view,
+            Target::Option,
+            Some(id),
+            label,
+            json!({}),
+            event,
+        ))
     }
 }
 
@@ -234,12 +247,18 @@ impl UpdateOption {
 
         let view = option_view(find_option(id).await?)?;
         let target = view.handle.clone();
+        let event = OptionUpdated {
+            meta: cx.event_meta(),
+            option: id,
+            leaf: view.leaf,
+        };
         Ok(changed(
             view,
             Target::Option,
             Some(id),
             target,
             json!({ "changed": changes }),
+            event,
         ))
     }
 
@@ -321,7 +340,19 @@ impl DeleteOption {
 
         let view = option_view(stored)?;
         let label = view.handle.clone();
-        Ok(changed(view, Target::Option, Some(id), label, json!({})))
+        let event = OptionDeleted {
+            meta: cx.event_meta(),
+            option: id,
+            leaf: view.leaf,
+        };
+        Ok(changed(
+            view,
+            Target::Option,
+            Some(id),
+            label,
+            json!({}),
+            event,
+        ))
     }
 
     async fn check(&self) -> Result<LoadedOption, Error> {

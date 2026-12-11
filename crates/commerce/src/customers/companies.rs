@@ -19,6 +19,7 @@ use crate::ops::input::{Change, check_base, lost_race};
 
 /// The table of companies.
 const COMPANIES: &str = "commerce_companies";
+use crate::events::{CompanyCreated, CompanyDeleted, CompanyUpdated};
 use crate::ops::{OpCx, Target, changed};
 
 /// The input of `commerce_company_create`: a business customer, in at most one customer group.
@@ -66,7 +67,18 @@ impl CreateCompany {
         let id = company.id;
         let view = company_view(company)?;
         let label = view.name.clone();
-        Ok(changed(view, Target::Company, Some(id), label, json!({})))
+        let event = CompanyCreated {
+            meta: cx.event_meta(),
+            company: view.id,
+        };
+        Ok(changed(
+            view,
+            Target::Company,
+            Some(id),
+            label,
+            json!({}),
+            event,
+        ))
     }
 }
 
@@ -103,7 +115,7 @@ impl DeleteCompany {
     /// # Errors
     ///
     /// The errors of [`Self::validate`], checked again; `Internal` when the database fails.
-    pub(crate) async fn execute(self, _cx: &OpCx<'_>) -> Result<Outcome<CompanyView>, Error> {
+    pub(crate) async fn execute(self, cx: &OpCx<'_>) -> Result<Outcome<CompanyView>, Error> {
         let company = self.check().await?;
         let id = company.id;
         let deleted = db::table("commerce_companies")
@@ -116,7 +128,18 @@ impl DeleteCompany {
         }
         let view = company_view(company)?;
         let label = view.name.clone();
-        Ok(changed(view, Target::Company, Some(id), label, json!({})))
+        let event = CompanyDeleted {
+            meta: cx.event_meta(),
+            company: view.id,
+        };
+        Ok(changed(
+            view,
+            Target::Company,
+            Some(id),
+            label,
+            json!({}),
+            event,
+        ))
     }
 
     async fn check(&self) -> Result<Company, Error> {
@@ -212,12 +235,17 @@ impl UpdateCompany {
         }
         let view = company_view(find_company(id).await?)?;
         let label = view.name.clone();
+        let event = CompanyUpdated {
+            meta: cx.event_meta(),
+            company: view.id,
+        };
         Ok(changed(
             view,
             Target::Company,
             Some(id),
             label,
             json!({ "changed": changes }),
+            event,
         ))
     }
 

@@ -6,10 +6,13 @@
 //! Each write checks its input in `validate` and checks it again in `execute`, inside the same
 //! transaction, before it writes. An update or delete of a list writes only when the stored
 //! `version` still is the input's `base_version`. A list's markets and offered currencies are
-//! stored beside it and returned with it; its prices are a separate page.
+//! stored beside it and returned with it; its prices are a separate page. Who may write a list
+//! and its prices is checked against its markets' sites ([`access`]).
 
+mod access;
 pub(crate) mod lists;
 pub(crate) mod loader;
+pub(crate) mod prune;
 pub(crate) mod reads;
 pub(crate) mod resolve;
 pub(crate) mod set_prices;
@@ -144,6 +147,34 @@ pub(crate) async fn markets_of(id: Uuid) -> Result<Vec<String>, Error> {
         .await
         .map_err(db_failed)?;
     Ok(rows.into_iter().map(|row| row.market).collect())
+}
+
+/// `query` restricted to the lists of `scope`: those on at least one viewable market and on no
+/// market the configuration no longer has (rules 10.1 and 10.7).
+pub(crate) fn within_scope(
+    query: db::Builder<PriceList>,
+    scope: &crate::access::ListScope,
+) -> db::Builder<PriceList> {
+    let crate::access::ListScope::Markets {
+        viewable,
+        configured,
+    } = scope
+    else {
+        return query;
+    };
+    let on_viewable = db::table("commerce_price_list_markets")
+        .use_write_connection()
+        .select(["price_list_id"])
+        .filter(col("market").is_in(viewable));
+    let query = query.filter(PriceList::id.is_in(on_viewable));
+    if configured.is_empty() {
+        return query;
+    }
+    let on_removed = db::table("commerce_price_list_markets")
+        .use_write_connection()
+        .select(["price_list_id"])
+        .filter(col("market").is_not_in(configured));
+    query.filter(PriceList::id.is_not_in(on_removed))
 }
 
 /// The stored offered currencies of the list `id`.

@@ -3,7 +3,8 @@
 //! concurrent one, and the input schemas of the fields `null` clears.
 
 use laravel::db::{self, col, values};
-use oxleaf::action::{Actor, ErrorKind};
+use laravel::time::Timestamp;
+use oxleaf::action::{Actor, ErrorKind, EventMeta, Source};
 use oxleaf::id::{LeafId, UserId};
 use oxleaf::storage::Version;
 use oxleaf::testing::TestApp;
@@ -284,5 +285,27 @@ fn a_price_row_needs_its_amount_and_takes_null_to_remove_it() {
             .as_array()
             .is_some_and(|keys| keys.contains(&json!("amount"))),
         "{row}"
+    );
+}
+
+#[laravel::test]
+async fn an_operation_builds_the_event_meta_of_its_action_actor_source_and_now() {
+    let app = fixture::catalog().await;
+    let at: Timestamp = "2026-12-08T16:00:00Z".parse().expect("a time");
+    app.clock().set(at);
+    let user = UserId::from_uuid(app.id("user.ada")).expect("a user id");
+
+    let meta = run_op_as(&app, Actor::User { user }, async |cx| Ok(cx.event_meta()))
+        .await
+        .expect("the meta");
+
+    assert_eq!(
+        meta,
+        EventMeta {
+            action: fixture::OPERATION.to_owned(),
+            actor: Actor::User { user },
+            source: Source::Admin,
+            at,
+        }
     );
 }

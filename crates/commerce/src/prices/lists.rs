@@ -7,7 +7,7 @@ use laravel::db::{self, col, values};
 use laravel::str::Uuid;
 use laravel::time::Timestamp;
 use oxleaf::Error;
-use oxleaf::action::Outcome;
+use oxleaf::action::{ContentEvent, Outcome};
 use oxleaf::storage::Version;
 use oxleaf_commerce_pricing::{CompanyId, CustomerGroupId, PriceListId};
 use oxleaf_money::Currency;
@@ -33,6 +33,7 @@ const HANDLE_INDEX: UniqueIndex = UniqueIndex {
     postgres: "commerce_price_lists_handle_unique",
     sqlite: "commerce_price_lists.handle",
 };
+use crate::events::{PriceListCreated, PriceListDeleted, PriceListUpdated};
 use crate::ops::{OpCx, Target, changed};
 
 /// The input of `commerce_price_list_create`: a list for everyone (`default`), for one customer
@@ -153,9 +154,23 @@ impl CreatePriceList {
         write_markets(id, &self.markets).await?;
         write_currencies(id, &self.currencies).await?;
         let view = list_view(list).await?;
-        let label = view.handle.clone();
-        Ok(changed(view, Target::PriceList, Some(id), label, json!({})))
+        let event = PriceListCreated {
+            meta: cx.event_meta(),
+            price_list: view.id,
+        };
+        Ok(list_changed(view, json!({}), event))
     }
+}
+
+/// The outcome of a change of the list `view`, audited under its handle, that emits `event`.
+fn list_changed(
+    view: PriceListView,
+    details: serde_json::Value,
+    event: impl ContentEvent,
+) -> Outcome<PriceListView> {
+    let id = view.id.0;
+    let label = view.handle.clone();
+    changed(view, Target::PriceList, Some(id), label, details, event)
 }
 
 /// Stores `markets` as the markets of the list `id`, in place of the stored ones.
@@ -345,14 +360,11 @@ impl UpdatePriceList {
             return Err(lost_race(LISTS, "price_list", id, self.base_version).await);
         }
         let view = list_view(find_list(id).await?).await?;
-        let label = view.handle.clone();
-        Ok(changed(
-            view,
-            Target::PriceList,
-            Some(id),
-            label,
-            json!({ "changed": changes }),
-        ))
+        let event = PriceListUpdated {
+            meta: cx.event_meta(),
+            price_list: view.id,
+        };
+        Ok(list_changed(view, json!({ "changed": changes }), event))
     }
 
     async fn check(&self, cx: &OpCx<'_>) -> Result<Updated, Error> {
@@ -467,7 +479,7 @@ impl DeletePriceList {
     /// # Errors
     ///
     /// The errors of [`Self::validate`], checked again; `Internal` when the database fails.
-    pub(crate) async fn execute(self, _cx: &OpCx<'_>) -> Result<Outcome<PriceListView>, Error> {
+    pub(crate) async fn execute(self, cx: &OpCx<'_>) -> Result<Outcome<PriceListView>, Error> {
         let list = self.check().await?;
         let id = list.id;
         let version = list.version;
@@ -480,8 +492,11 @@ impl DeletePriceList {
         if deleted == 0 {
             return Err(lost_race(LISTS, "price_list", id, self.base_version).await);
         }
-        let label = view.handle.clone();
-        Ok(changed(view, Target::PriceList, Some(id), label, json!({})))
+        let event = PriceListDeleted {
+            meta: cx.event_meta(),
+            price_list: view.id,
+        };
+        Ok(list_changed(view, json!({}), event))
     }
 
     async fn check(&self) -> Result<PriceList, Error> {

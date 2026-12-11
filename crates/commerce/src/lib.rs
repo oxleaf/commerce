@@ -10,23 +10,14 @@
     reason = "the operations return oxleaf::Error, the error the dispatcher returns (spec 2.1)"
 )]
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "C-05's actions and reads delegate to the operations"
-    )
-)]
+mod access;
+mod actions;
+pub mod capabilities;
 mod catalog;
 mod config;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "C-05's actions and reads delegate to the operations"
-    )
-)]
+mod console;
 mod customers;
+pub mod events;
 mod extension;
 pub mod fx;
 mod markets;
@@ -41,31 +32,11 @@ mod migration;
     )
 )]
 mod models;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "C-05's actions and reads delegate to the operations"
-    )
-)]
 mod ops;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "C-05's actions and reads delegate to the operations"
-    )
-)]
 mod prices;
 mod provider;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "C-05's actions and reads delegate to the rate operations"
-    )
-)]
 mod rates;
+mod reads;
 #[cfg(test)]
 mod tests;
 

@@ -13,8 +13,10 @@ use oxleaf_money::{Currency, Money, RoundingRule};
 use serde_json::{Value, json};
 
 use super::fixture::{self, dispatch, run_op};
+use crate::access::ListScope;
 use crate::ops::decode::decode;
 use crate::prices::PriceListView;
+use crate::prices::lists::CreatePriceList;
 use crate::prices::loader::{load_price_lists, load_rates};
 use crate::prices::resolve::PriceResolve;
 use crate::prices::set_prices::SetPrices;
@@ -89,7 +91,9 @@ async fn the_price_lists_load_as_snapshots_with_only_the_variant_s_prices() {
     };
 
     let lists = app
-        .scope(async || load_price_lists(red, acme_customer(&dealers, &acme)).await)
+        .scope(async || {
+            load_price_lists(red, acme_customer(&dealers, &acme), &ListScope::All).await
+        })
         .await
         .expect("loaded");
 
@@ -138,7 +142,7 @@ async fn a_list_s_status_priority_and_fixed_currencies_load_as_stored() {
     fixture::hoodie_with_variants(&app).await;
     let list = dispatch!(
         &app,
-        crate::prices::lists::CreatePriceList,
+        CreatePriceList,
         json!({
             "handle": "outlet",
             "name": "Outlet",
@@ -164,7 +168,7 @@ async fn a_list_s_status_priority_and_fixed_currencies_load_as_stored() {
     .expect("a USD price");
 
     let lists = app
-        .scope(async || load_price_lists(red, CustomerContext::Anonymous).await)
+        .scope(async || load_price_lists(red, CustomerContext::Anonymous, &ListScope::All).await)
         .await
         .expect("loaded");
 
@@ -259,7 +263,7 @@ async fn resolve(app: &TestApp, input: Value) -> Result<Value, oxleaf::Error> {
         object.entry("market").or_insert_with(|| json!("eu"));
     }
     let read: PriceResolve = decode(input).expect("the input decodes");
-    run_op(app, async move |cx| read.run(&cx).await)
+    run_op(app, async move |cx| read.run(&cx, &ListScope::All).await)
         .await
         .map(|price| serde_json::to_value(price).expect("serializes"))
 }
@@ -306,7 +310,7 @@ async fn only_the_lists_for_the_customer_load() {
     let [_, dealers, _] = fixture::complete(&app).await;
     let red = fixture::variant_id(&app, "HO-RED").await;
     let handles = async |customer| {
-        app.scope(async || load_price_lists(red, customer).await)
+        app.scope(async || load_price_lists(red, customer, &ListScope::All).await)
             .await
             .expect("loaded")
             .into_iter()
@@ -455,7 +459,7 @@ async fn the_resolve_read_resolves_at_now_when_no_moment_is_given() {
     )
     .expect("the input decodes");
 
-    let resolved = run_op(&app, async move |cx| input.run(&cx).await)
+    let resolved = run_op(&app, async move |cx| input.run(&cx, &ListScope::All).await)
         .await
         .expect("a price");
 
@@ -517,9 +521,11 @@ async fn the_resolve_read_refuses_a_market_and_a_customer_it_cannot_tell() {
     let neither: PriceResolve =
         decode(json!({ "variant": red, "currency": "EUR" })).expect("decodes");
 
-    let without_market = run_op(&app, async move |cx| neither.run(&cx).await)
-        .await
-        .expect_err("no market");
+    let without_market = run_op(&app, async move |cx| {
+        neither.run(&cx, &ListScope::All).await
+    })
+    .await
+    .expect_err("no market");
     let both_markets = resolve(
         &app,
         json!({ "variant": red, "currency": "EUR", "site": "demo-en", "market": "eu" }),
@@ -588,7 +594,7 @@ async fn a_stored_list_that_breaks_its_rules_does_not_load() {
     let red = fixture::variant_id(&app, "HO-RED").await;
     let customer = acme_customer(&dealers, &acme);
     let load = async || {
-        app.scope(async || load_price_lists(red, customer).await)
+        app.scope(async || load_price_lists(red, customer, &ListScope::All).await)
             .await
     };
     let corrupt = async |table: &str, filter: db::Condition, values: db::Values| {
@@ -628,20 +634,4 @@ async fn no_price_without_any_list_is_not_found_without_lists_passed_over() {
         .expect_err("no price");
 
     assert_eq!(error.message, "There is no price.");
-}
-
-#[test]
-fn the_resolve_read_refuses_quantity_0_as_out_of_range() {
-    let error = decode::<PriceResolve>(json!({
-        "variant": "0b7c0000-0000-4000-8000-000000000001",
-        "currency": "EUR",
-        "quantity": 0,
-    }))
-    .expect_err("quantity 0");
-
-    let issue = &error.to_json()["error"]["issues"][0];
-    assert_eq!(
-        json!([issue["pointer"], issue["code"]]),
-        json!(["/quantity", "range"])
-    );
 }

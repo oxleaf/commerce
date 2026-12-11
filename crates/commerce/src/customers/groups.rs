@@ -25,6 +25,7 @@ const HANDLE_INDEX: UniqueIndex = UniqueIndex {
     postgres: "commerce_customer_groups_handle_unique",
     sqlite: "commerce_customer_groups.handle",
 };
+use crate::events::{CustomerGroupCreated, CustomerGroupDeleted, CustomerGroupUpdated};
 use crate::ops::{OpCx, Target, changed};
 
 /// The input of `commerce_customer_group_create`: a group such as `dealers`, with a handle no
@@ -76,12 +77,17 @@ impl CreateCustomerGroup {
         let id = group.id;
         let view = group_view(group)?;
         let label = view.handle.clone();
+        let event = CustomerGroupCreated {
+            meta: cx.event_meta(),
+            customer_group: view.id,
+        };
         Ok(changed(
             view,
             Target::CustomerGroup,
             Some(id),
             label,
             json!({}),
+            event,
         ))
     }
 }
@@ -111,7 +117,7 @@ impl DeleteCustomerGroup {
     /// # Errors
     ///
     /// The errors of [`Self::validate`], checked again; `Internal` when the database fails.
-    pub(crate) async fn execute(self, _cx: &OpCx<'_>) -> Result<Outcome<CustomerGroupView>, Error> {
+    pub(crate) async fn execute(self, cx: &OpCx<'_>) -> Result<Outcome<CustomerGroupView>, Error> {
         let group = self.check().await?;
         let id = group.id;
         let deleted = db::table("commerce_customer_groups")
@@ -124,12 +130,17 @@ impl DeleteCustomerGroup {
         }
         let view = group_view(group)?;
         let label = view.handle.clone();
+        let event = CustomerGroupDeleted {
+            meta: cx.event_meta(),
+            customer_group: view.id,
+        };
         Ok(changed(
             view,
             Target::CustomerGroup,
             Some(id),
             label,
             json!({}),
+            event,
         ))
     }
 
@@ -213,12 +224,17 @@ impl UpdateCustomerGroup {
         }
         let view = group_view(find_group(id).await?)?;
         let label = view.handle.clone();
+        let event = CustomerGroupUpdated {
+            meta: cx.event_meta(),
+            customer_group: view.id,
+        };
         Ok(changed(
             view,
             Target::CustomerGroup,
             Some(id),
             label,
             json!({ "changed": changes }),
+            event,
         ))
     }
 

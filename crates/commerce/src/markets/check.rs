@@ -150,12 +150,7 @@ pub(crate) fn check(
     if !is_provider_name(provider) {
         return Err(BootProblem::InvalidProviderName(provider.to_owned()));
     }
-    let rate_import_at = match builder.rate_import {
-        RateImport::ProviderTime => Some(builder.rate_provider.0.import_at()),
-        RateImport::At(time) => Some(time),
-        RateImport::Off => None,
-    };
-    if let Some(time) = rate_import_at.filter(|time| !is_time_of_day(time)) {
+    if let Some(time) = rate_import_time(builder).filter(|time| !is_time_of_day(time)) {
         return Err(BootProblem::InvalidImportTime(time.to_owned()));
     }
 
@@ -163,8 +158,24 @@ pub(crate) fn check(
         purchasable: builder.purchasable.clone(),
         markets: configured,
         rate_provider: builder.rate_provider.clone(),
-        rate_import_at,
     })
+}
+
+/// When the daily import of the provider's rates is scheduled, `HH:MM` in UTC: the site's own
+/// time, or else the provider's. `None` when the site turned the import off, and when the time is
+/// not one [`check`] accepts, so that the boot fails with commerce's own problem rather than in
+/// the scheduler.
+pub(crate) fn scheduled_rate_import(builder: &CommerceBuilder) -> Option<&'static str> {
+    rate_import_time(builder).filter(|time| is_time_of_day(time))
+}
+
+/// The time the builder gives the daily import, checked or not; `None` when it is off.
+fn rate_import_time(builder: &CommerceBuilder) -> Option<&'static str> {
+    match builder.rate_import {
+        RateImport::ProviderTime => Some(builder.rate_provider.0.import_at()),
+        RateImport::At(time) => Some(time),
+        RateImport::Off => None,
+    }
 }
 
 /// Whether `time` is `HH:MM` from `00:00` to `23:59`, as the scheduler's `daily_at` reads it.
@@ -292,7 +303,6 @@ mod tests {
                     default_currency: currency("EUR"),
                 }],
                 rate_provider: SharedProvider::default(),
-                rate_import_at: Some("16:00"),
             }
         );
     }
@@ -475,9 +485,8 @@ mod tests {
     }
 
     fn import_at(builder: &CommerceBuilder) -> Option<&'static str> {
-        check(builder, &CONTENT_TYPES, &SITES)
-            .expect("the configuration is accepted")
-            .rate_import_at()
+        check(builder, &CONTENT_TYPES, &SITES).expect("the configuration is accepted");
+        scheduled_rate_import(builder)
     }
 
     #[test]
@@ -506,6 +515,7 @@ mod tests {
                 problem(&moved),
                 format!("oxleaf-commerce: invalid rate import time: {time}")
             );
+            assert_eq!(scheduled_rate_import(&moved), None);
         }
     }
 

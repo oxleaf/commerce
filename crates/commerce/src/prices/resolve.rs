@@ -13,8 +13,10 @@ use oxleaf_money::Currency;
 use serde::Deserialize;
 
 use super::loader::{load_price_lists, load_rates};
+use crate::access::ListScope;
 use crate::catalog::find_variant;
 use crate::customers::{find_company, find_group};
+use crate::markets::{CommerceSettings, ConfiguredMarket};
 use crate::ops::OpCx;
 use crate::ops::errors;
 use crate::ops::input::WireTime;
@@ -48,7 +50,8 @@ fn one() -> Quantity {
 }
 
 impl PriceResolve {
-    /// The resolved price with its explanation (spec 9.2).
+    /// The resolved price with its explanation (spec 9.2), from the lists of `scope`: those the
+    /// caller may view.
     ///
     /// # Errors
     ///
@@ -58,12 +61,16 @@ impl PriceResolve {
     ///   that does not exist; `NotFound` with the resource `price` when no list gives a price.
     /// - `Internal` when a derived price cannot be calculated from a list's stored data, or the
     ///   database fails.
-    pub(crate) async fn run(self, cx: &OpCx<'_>) -> Result<ResolvedPrice, Error> {
-        let market = self.market(cx)?;
+    pub(crate) async fn run(
+        self,
+        cx: &OpCx<'_>,
+        scope: &ListScope,
+    ) -> Result<ResolvedPrice, Error> {
+        let market = MarketHandle::new(self.market(cx.settings)?.handle.as_str());
         let customer = self.customer().await?;
         let variant = find_variant(self.variant.0).await?;
         let provider = cx.settings.provider();
-        let lists = load_price_lists(variant.id, customer).await?;
+        let lists = load_price_lists(variant.id, customer, scope).await?;
         let rates = load_rates(provider.name, provider.base).await?;
         let query = PriceQuery {
             variant: VariantId(variant.id),
@@ -79,33 +86,35 @@ impl PriceResolve {
         })
     }
 
-    /// The market asked for, directly or through one of its sites.
-    fn market(&self, cx: &OpCx<'_>) -> Result<MarketHandle, Error> {
-        let market = match (&self.site, &self.market) {
-            (None, None) => {
-                return Err(errors::invalid_input(
-                    "/market",
-                    "missing",
-                    "Give a site or a market.",
-                ));
-            }
-            (Some(_), Some(_)) => {
-                return Err(errors::invalid_input(
-                    "/site",
-                    "format",
-                    "Give a site or a market, not both.",
-                ));
-            }
-            (Some(site), None) => cx
-                .settings
+    /// The configured market asked for, directly or through one of its sites: the market whose
+    /// sites the read is authorized on.
+    ///
+    /// # Errors
+    ///
+    /// `InvalidInput` when neither or both of `site` and `market` are given; `NotFound` for a
+    /// market, or a site in no market, that `settings` does not have.
+    pub(crate) fn market<'s>(
+        &self,
+        settings: &'s CommerceSettings,
+    ) -> Result<&'s ConfiguredMarket, Error> {
+        match (&self.site, &self.market) {
+            (None, None) => Err(errors::invalid_input(
+                "/market",
+                "missing",
+                "Give a site or a market.",
+            )),
+            (Some(_), Some(_)) => Err(errors::invalid_input(
+                "/site",
+                "format",
+                "Give a site or a market, not both.",
+            )),
+            (Some(site), None) => settings
                 .market_of_site(site)
-                .ok_or_else(|| errors::not_found("site", site))?,
-            (None, Some(handle)) => cx
-                .settings
+                .ok_or_else(|| errors::not_found("site", site)),
+            (None, Some(handle)) => settings
                 .market(handle)
-                .ok_or_else(|| errors::not_found("market", handle))?,
-        };
-        Ok(MarketHandle::new(market.handle.as_str()))
+                .ok_or_else(|| errors::not_found("market", handle)),
+        }
     }
 
     /// Who the price is for: a company with its own group, a group, or nobody.

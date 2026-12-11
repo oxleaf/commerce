@@ -1,13 +1,14 @@
 //! The shared shape of every operation (spec `catalog.md` 2.1).
 //!
-//! Each write is an input struct with `pub(crate)` methods `validate` and `execute`, and each lookup
-//! an input struct with `run`. They take an [`OpCx`] and return [`oxleaf::Error`] with core's
-//! kinds ([`errors`]); [`input`] holds the input types they share and [`leaves`] the
-//! purchasable-leaf check, so slice C-05's `Action` and `Read` implementations only delegate. `execute`
-//! writes with the framework's query builder on the default connection, inside the framework
-//! transaction its caller runs it in, and returns an [`Outcome`] built by [`changed`] or
-//! [`Outcome::unchanged`]. Operations emit no events yet.
+//! Each write is an input struct with `pub(crate)` methods `validate` and `execute`, and each
+//! lookup an input struct with `run`. They take an [`OpCx`] and return [`oxleaf::Error`] with
+//! core's kinds ([`errors`]); [`input`] holds the input types they share and [`leaves`] the
+//! purchasable-leaf check, so slice C-05's `Action` and `Read` implementations only delegate.
+//! `execute` writes with the framework's query builder on the default connection, inside the
+//! framework transaction its caller runs it in, and returns an [`Outcome`] built by [`changed`],
+//! with the action's one event, or [`Outcome::unchanged`], with none.
 
+pub(crate) mod audit;
 #[cfg(test)]
 pub(crate) mod decode;
 pub(crate) mod errors;
@@ -19,8 +20,11 @@ pub(crate) mod time;
 
 use laravel::str::Uuid;
 use laravel::time::Timestamp;
-use oxleaf::action::{Actor, AuditDraft, AuditTargetDraft, Outcome};
+use oxleaf::action::{
+    Actor, AuditDraft, AuditTargetDraft, ContentEvent, EventMeta, Outcome, Source,
+};
 use oxleaf::audit::TargetKind;
+use oxleaf::schema::Label;
 use oxleaf::storage::StorageRead;
 use serde_json::Value;
 
@@ -29,21 +33,36 @@ use crate::markets::CommerceSettings;
 #[cfg(test)]
 pub(crate) use run::run_in_transaction;
 
-/// What every operation runs with: the moment it runs at, who runs it, core's storage for reading
-/// leaves, and the checked configuration. C-05 builds it from the `ActionCx` or `ReadCx`; the
-/// tests from their app.
+/// What every operation runs with: the moment it runs at, who runs it through which source for
+/// which action, core's storage for reading leaves, and the checked configuration. C-05 builds it
+/// from the `ActionCx` or `ReadCx`; the tests from their app.
 #[derive(Clone, Copy)]
 pub(crate) struct OpCx<'a> {
     /// The operation's now: every time it writes is this value.
     pub(crate) now: Timestamp,
     /// Who runs the operation: every row it changes names this actor as its last writer.
     pub(crate) actor: Actor,
+    /// The channel the operation came through: the admin, the CLI, MCP or an extension's code.
+    pub(crate) source: Source,
+    /// The struct name of the action that runs the operation (`CreateVariant`), which its event
+    /// names.
+    pub(crate) action: &'static str,
     /// Reads the state of the framework transaction the operation runs in.
     pub(crate) storage: &'a dyn StorageRead,
     pub(crate) settings: &'a CommerceSettings,
 }
 
 impl OpCx<'_> {
+    /// The meta of the event the operation emits: its action, actor and source, at its now.
+    pub(crate) fn event_meta(&self) -> EventMeta {
+        EventMeta {
+            action: self.action.to_owned(),
+            actor: self.actor,
+            source: self.source,
+            at: self.now,
+        }
+    }
+
     /// The `updated_by_kind` column of the actor, as core stores it.
     pub(crate) const fn updated_by_kind(&self) -> &'static str {
         match self.actor {
@@ -103,20 +122,44 @@ impl Target {
     pub(crate) fn kind(self) -> TargetKind {
         TargetKind::extension(self.key())
     }
+
+    /// The English and Dutch label of the kind.
+    pub(crate) fn label(self) -> Label {
+        let (en, nl) = match self {
+            Target::Option => ("Option", "Optie"),
+            Target::Variant => ("Variant", "Variant"),
+            Target::CustomerGroup => ("Customer group", "Klantgroep"),
+            Target::Company => ("Company", "Bedrijf"),
+            Target::PriceList => ("Price list", "Prijslijst"),
+            Target::ExchangeRate => ("Exchange rate", "Wisselkoers"),
+        };
+        Label::new(en).with("nl", nl)
+    }
 }
 
-/// The outcome of an `execute` that changed something: its output and the audit draft of its
-/// target, with no site and no events. `label` is what spec 11 names for the kind (an option's
-/// handle, a variant's SKU, a rate's pair `EUR/USD`); `id` is `None` only for a target that is no
-/// single record, such as a rate import; `details` is a JSON object.
+/// The outcome of an `execute` that changed something: its output, the audit draft of its target
+/// with no site, and `event`, the action's one event (spec 11), which the dispatcher emits after
+/// the commit. `label` is what spec 11 names for the kind (an option's handle, a variant's SKU, a
+/// rate's pair `EUR/USD`); `id` is `None` only for a target that is no single record, such as a
+/// rate import; `details` is a JSON object.
 pub(crate) fn changed<O>(
     output: O,
     target: Target,
     id: Option<Uuid>,
     label: impl Into<String>,
     details: Value,
+    event: impl ContentEvent,
 ) -> Outcome<O> {
-    let audit = AuditDraft {
+    Outcome::changed(
+        output,
+        audit(target, id, label, details),
+        vec![Box::new(event)],
+    )
+}
+
+/// The audit draft of a change of `target`.
+fn audit(target: Target, id: Option<Uuid>, label: impl Into<String>, details: Value) -> AuditDraft {
+    AuditDraft {
         target: Some(AuditTargetDraft {
             kind: target.kind(),
             id,
@@ -124,8 +167,7 @@ pub(crate) fn changed<O>(
         }),
         details,
         ..AuditDraft::default()
-    };
-    Outcome::changed(output, audit, Vec::new())
+    }
 }
 
 #[cfg(test)]
@@ -152,11 +194,47 @@ mod tests {
         assert_eq!(Target::Variant.kind().as_str(), "commerce.variant");
     }
 
-    #[test]
-    fn a_change_carries_its_audit_target_and_details_without_events() {
-        let id: Uuid = "0b7c0000-0000-4000-8000-000000000001"
+    /// An event of a test action, with the variant it is about.
+    #[derive(Debug)]
+    struct Probed {
+        meta: EventMeta,
+        variant: Uuid,
+    }
+
+    impl ContentEvent for Probed {
+        fn name(&self) -> &'static str {
+            "Probed"
+        }
+
+        fn meta(&self) -> &EventMeta {
+            &self.meta
+        }
+
+        fn to_json(&self) -> Value {
+            self.meta
+                .json(self.name(), json!({ "variant": self.variant }))
+        }
+    }
+
+    fn variant() -> Uuid {
+        "0b7c0000-0000-4000-8000-000000000001"
             .parse()
-            .expect("an id");
+            .expect("an id")
+    }
+
+    fn at() -> Timestamp {
+        "2026-12-08T16:00:00Z".parse().expect("a time")
+    }
+
+    #[test]
+    fn a_change_carries_its_audit_target_details_and_its_one_event() {
+        let id = variant();
+        let meta = EventMeta {
+            action: "CreateVariant".to_owned(),
+            actor: Actor::System,
+            source: Source::Cli,
+            at: at(),
+        };
 
         let outcome = changed(
             7,
@@ -164,12 +242,12 @@ mod tests {
             Some(id),
             "HO-RED",
             json!({ "sku": "HO-RED" }),
+            Probed { meta, variant: id },
         );
 
         assert_eq!(outcome.output, 7);
         assert!(outcome.changed);
         assert!(outcome.audit_entry);
-        assert!(outcome.events.is_empty());
         assert_eq!(
             outcome.audit,
             AuditDraft {
@@ -182,6 +260,18 @@ mod tests {
                 site_group: None,
                 details: json!({ "sku": "HO-RED" }),
             }
+        );
+        let events: Vec<Value> = outcome.events.iter().map(|event| event.to_json()).collect();
+        assert_eq!(
+            events,
+            [json!({
+                "event": "Probed",
+                "action": "CreateVariant",
+                "actor": { "kind": "system" },
+                "source": "cli",
+                "at": "2026-12-08T16:00:00Z",
+                "variant": id,
+            })]
         );
     }
 }

@@ -15,7 +15,8 @@ use oxleaf_commerce_pricing::{
 };
 use oxleaf_money::{Currency, Money};
 
-use super::{offered_currency, stored_currency};
+use super::{offered_currency, stored_currency, within_scope};
+use crate::access::ListScope;
 use crate::catalog::db_failed;
 use crate::models::{
     CurrencyMode, ExchangeRate, Price, PriceList, PriceListCurrency, PriceListKind,
@@ -24,8 +25,9 @@ use crate::models::{
 use crate::ops::errors;
 
 /// Every price list for `customer` as a snapshot with only the prices of `variant`, by handle:
-/// the `default` lists, and the lists of the customer's group and company (spec 9.2). A list for
-/// another customer is never read, so no explanation can name it. Of the lists read,
+/// the `default` lists, and the lists of the customer's group and company (spec 9.2), of those
+/// the caller may view (`scope`, spec 10.1 and 10.7). A list for another customer or one the
+/// caller may not view is never read, so no explanation can name it. Of the lists read,
 /// `resolve_price` decides which are candidates, and names every other one in its explanation.
 ///
 /// Their markets, currencies and prices of `variant` are read for all of them at once: four
@@ -39,6 +41,7 @@ use crate::ops::errors;
 pub(crate) async fn load_price_lists(
     variant: Uuid,
     customer: CustomerContext,
+    scope: &ListScope,
 ) -> Result<Vec<PriceListSnapshot>, Error> {
     let default = PriceList::kind.eq(PriceListKind::Default);
     let group_list = |group: CustomerGroupId| {
@@ -56,8 +59,7 @@ pub(crate) async fn load_price_lists(
             }
         }
     };
-    let lists = PriceList::query()
-        .use_write_connection()
+    let lists = within_scope(PriceList::query().use_write_connection(), scope)
         .filter(audience)
         .order_by(PriceList::handle.asc())
         .get()

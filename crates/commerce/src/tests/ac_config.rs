@@ -162,3 +162,21 @@ async fn a_rate_provider_with_an_invalid_name_fails_the_boot() {
         "oxleaf-commerce: invalid rate provider name: Test-FX"
     );
 }
+
+#[laravel::test]
+async fn an_invalid_import_time_fails_the_boot_with_commerce_s_problem_not_the_scheduler_s() {
+    let Err(failure) = fixture::builder(|c| {
+        fixture::configure(c);
+        c.rate_import_at("25:00");
+    })
+    .try_build()
+    .await
+    else {
+        panic!("the boot succeeded");
+    };
+
+    assert_eq!(
+        failure.message,
+        "oxleaf-commerce: invalid rate import time: 25:00"
+    );
+}
