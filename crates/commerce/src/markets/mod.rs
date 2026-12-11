@@ -6,10 +6,6 @@
 //! [`CommerceSettings`] every operation reads, or fails the boot with the first problem.
 
 mod check;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "C-05's `Read` implementation delegates to it")
-)]
 mod reads;
 
 use std::fmt;
@@ -21,15 +17,8 @@ use oxleaf_money::Currency;
 use crate::fx::{EcbProvider, RateProvider};
 use crate::rates::Provider;
 
-pub(crate) use check::check;
-#[cfg_attr(
-    not(test),
-    expect(
-        unused_imports,
-        reason = "C-05's `Read` implementation delegates to it"
-    )
-)]
-pub(crate) use reads::MarketList;
+pub(crate) use check::{check, scheduled_rate_import};
+pub(crate) use reads::{MarketList, MarketListView};
 
 /// A market: a handle, a label, the sites it sells on and the currencies it prices in.
 ///
@@ -197,7 +186,6 @@ pub(crate) struct CommerceSettings {
     purchasable: Vec<&'static str>,
     markets: Vec<ConfiguredMarket>,
     rate_provider: SharedProvider,
-    rate_import_at: Option<&'static str>,
 }
 
 /// A market of the checked configuration.
@@ -210,13 +198,6 @@ pub(crate) struct ConfiguredMarket {
     pub(crate) default_currency: Currency,
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the operations of variants and price lists are their callers"
-    )
-)]
 impl CommerceSettings {
     /// The markets in declaration order.
     pub(crate) fn markets(&self) -> &[ConfiguredMarket] {
@@ -243,11 +224,6 @@ impl CommerceSettings {
     /// The provider rates are imported from.
     pub(crate) fn rate_provider(&self) -> &dyn RateProvider {
         &*self.rate_provider.0
-    }
-
-    /// When the daily import runs, `HH:MM` in UTC; `None` when the site turned it off.
-    pub(crate) fn rate_import_at(&self) -> Option<&'static str> {
-        self.rate_import_at
     }
 
     /// The name and base of the provider whose rates are the legs of cross rates.

@@ -1,0 +1,268 @@
+//! The events of commerce's actions (spec `catalog.md` 11).
+//!
+//! Each action emits one event after its commit, a public struct named after what happened with
+//! core's [`EventMeta`] as `meta` and only the identifiers of what changed as payload. An event
+//! derives the framework's `Event` and `Queueable`, so a site listens to one by its type on the
+//! framework's event bus, inline or on a queue worker:
+//!
+//! ```ignore
+//! #[listener(queued)]
+//! pub async fn reindex(
+//!     event: Event<oxleaf_commerce::events::VariantUpdated>,
+//! ) -> laravel::Result<()> {
+//!     // reindex the variant's leaf, purge a cache, …
+//! }
+//! ```
+//!
+//! A queued listener's job stores the event's `serde` form, so that form is a compatibility
+//! contract: a payload member added later, when a consumer needs it, carries `#[serde(default)]`.
+
+use laravel::str::Uuid;
+use oxleaf::action::EventMeta;
+use oxleaf::id::LeafId;
+use oxleaf_commerce_pricing::{CompanyId, CustomerGroupId, PriceListId, VariantId};
+use oxleaf_money::Currency;
+
+/// Declares an event: a public struct with `meta` and the payload fields, deriving `serde`'s
+/// traits and the framework's `Event` and `Queueable`, and its [`ContentEvent`] implementation
+/// whose JSON form is flat: `event`, the members of the meta, then the payload fields in
+/// declaration order.
+///
+/// [`ContentEvent`]: oxleaf::action::ContentEvent
+macro_rules! event {
+    (
+        $(#[$doc:meta])*
+        $name:ident {
+            $($(#[$field_doc:meta])* $field:ident: $type:ty,)*
+        }
+    ) => {
+        $(#[$doc])*
+        #[derive(
+            Clone,
+            Debug,
+            PartialEq,
+            ::serde::Serialize,
+            ::serde::Deserialize,
+            ::laravel::event::Event,
+            ::laravel::queue::Queueable,
+        )]
+        pub struct $name {
+            /// Who acted, through which source, in which action and when.
+            pub meta: EventMeta,
+            $($(#[$field_doc])* pub $field: $type,)*
+        }
+
+        impl ::oxleaf::action::ContentEvent for $name {
+            fn name(&self) -> &'static str {
+                stringify!($name)
+            }
+
+            fn meta(&self) -> &EventMeta {
+                &self.meta
+            }
+
+            fn to_json(&self) -> ::serde_json::Value {
+                let mut payload = ::serde_json::Map::new();
+                $(
+                    payload.insert(
+                        stringify!($field).to_owned(),
+                        ::serde_json::to_value(&self.$field).unwrap_or(::serde_json::Value::Null),
+                    );
+                )*
+                self.meta.json(stringify!($name), ::serde_json::Value::Object(payload))
+            }
+        }
+    };
+}
+
+event! {
+    /// `CreateOption` created an option of a purchasable leaf.
+    OptionCreated {
+        /// The new option.
+        option: Uuid,
+        /// Its leaf.
+        leaf: LeafId,
+    }
+}
+
+event! {
+    /// `UpdateOption` changed an option's label or values.
+    OptionUpdated {
+        /// The option.
+        option: Uuid,
+        /// Its leaf.
+        leaf: LeafId,
+    }
+}
+
+event! {
+    /// `DeleteOption` deleted an option and its values.
+    OptionDeleted {
+        /// The deleted option.
+        option: Uuid,
+        /// Its leaf.
+        leaf: LeafId,
+    }
+}
+
+event! {
+    /// `CreateVariant` created a variant of a purchasable leaf.
+    VariantCreated {
+        /// The new variant.
+        variant: VariantId,
+        /// Its leaf.
+        leaf: LeafId,
+    }
+}
+
+event! {
+    /// `UpdateVariant` changed a variant.
+    VariantUpdated {
+        /// The variant.
+        variant: VariantId,
+        /// Its leaf.
+        leaf: LeafId,
+    }
+}
+
+event! {
+    /// `ArchiveVariant` archived a variant.
+    VariantArchived {
+        /// The variant.
+        variant: VariantId,
+        /// Its leaf.
+        leaf: LeafId,
+    }
+}
+
+event! {
+    /// `UnarchiveVariant` brought an archived variant back as `inactive`.
+    VariantUnarchived {
+        /// The variant.
+        variant: VariantId,
+        /// Its leaf.
+        leaf: LeafId,
+    }
+}
+
+event! {
+    /// `ReorderVariants` gave a leaf's variants a new order.
+    VariantsReordered {
+        /// The leaf.
+        leaf: LeafId,
+    }
+}
+
+event! {
+    /// `CreateCustomerGroup` created a customer group.
+    CustomerGroupCreated {
+        /// The new group.
+        customer_group: CustomerGroupId,
+    }
+}
+
+event! {
+    /// `UpdateCustomerGroup` changed a customer group.
+    CustomerGroupUpdated {
+        /// The group.
+        customer_group: CustomerGroupId,
+    }
+}
+
+event! {
+    /// `DeleteCustomerGroup` deleted a customer group.
+    CustomerGroupDeleted {
+        /// The deleted group.
+        customer_group: CustomerGroupId,
+    }
+}
+
+event! {
+    /// `CreateCompany` created a company.
+    CompanyCreated {
+        /// The new company.
+        company: CompanyId,
+    }
+}
+
+event! {
+    /// `UpdateCompany` changed a company.
+    CompanyUpdated {
+        /// The company.
+        company: CompanyId,
+    }
+}
+
+event! {
+    /// `DeleteCompany` deleted a company.
+    CompanyDeleted {
+        /// The deleted company.
+        company: CompanyId,
+    }
+}
+
+event! {
+    /// `CreatePriceList` created a price list.
+    PriceListCreated {
+        /// The new list.
+        price_list: PriceListId,
+    }
+}
+
+event! {
+    /// `UpdatePriceList` changed a price list.
+    PriceListUpdated {
+        /// The list.
+        price_list: PriceListId,
+    }
+}
+
+event! {
+    /// `DeletePriceList` deleted a price list and its prices.
+    PriceListDeleted {
+        /// The deleted list.
+        price_list: PriceListId,
+    }
+}
+
+event! {
+    /// `SetPrices` set or removed prices of a price list.
+    PricesSet {
+        /// The list.
+        price_list: PriceListId,
+        /// The variants whose prices changed, sorted.
+        variants: Vec<VariantId>,
+        /// The currencies of the changed prices, sorted.
+        currencies: Vec<Currency>,
+    }
+}
+
+event! {
+    /// `SetExchangeRate` stored a manual rate of a pair.
+    ExchangeRateSet {
+        /// The pair's base currency.
+        base: Currency,
+        /// The pair's quote currency.
+        quote: Currency,
+    }
+}
+
+event! {
+    /// `ClearExchangeRate` removed the manual rates of a pair.
+    ExchangeRateCleared {
+        /// The pair's base currency.
+        base: Currency,
+        /// The pair's quote currency.
+        quote: Currency,
+    }
+}
+
+event! {
+    /// `ImportExchangeRates` stored the rates of the site's provider.
+    ExchangeRatesImported {
+        /// The provider's name, such as `ecb`.
+        provider: String,
+        /// How many rates were stored.
+        count: usize,
+    }
+}

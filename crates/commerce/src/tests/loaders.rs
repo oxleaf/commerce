@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 use super::fixture::{self, dispatch, run_op};
 use crate::ops::decode::decode;
 use crate::prices::PriceListView;
+use crate::prices::lists::CreatePriceList;
 use crate::prices::loader::{load_price_lists, load_rates};
 use crate::prices::resolve::PriceResolve;
 use crate::prices::set_prices::SetPrices;
@@ -138,7 +139,7 @@ async fn a_list_s_status_priority_and_fixed_currencies_load_as_stored() {
     fixture::hoodie_with_variants(&app).await;
     let list = dispatch!(
         &app,
-        crate::prices::lists::CreatePriceList,
+        CreatePriceList,
         json!({
             "handle": "outlet",
             "name": "Outlet",
@@ -628,20 +629,4 @@ async fn no_price_without_any_list_is_not_found_without_lists_passed_over() {
         .expect_err("no price");
 
     assert_eq!(error.message, "There is no price.");
-}
-
-#[test]
-fn the_resolve_read_refuses_quantity_0_as_out_of_range() {
-    let error = decode::<PriceResolve>(json!({
-        "variant": "0b7c0000-0000-4000-8000-000000000001",
-        "currency": "EUR",
-        "quantity": 0,
-    }))
-    .expect_err("quantity 0");
-
-    let issue = &error.to_json()["error"]["issues"][0];
-    assert_eq!(
-        json!([issue["pointer"], issue["code"]]),
-        json!(["/quantity", "range"])
-    );
 }

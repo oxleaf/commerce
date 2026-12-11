@@ -1,0 +1,86 @@
+//! The audit codes of commerce's actions that are no core code (spec `catalog.md` 11), each
+//! registered with its English and Dutch label. The actions that fit a core code (`created`,
+//! `updated`, `reordered`) use that one instead.
+
+use oxleaf::schema::Label;
+
+/// `DeleteOption`.
+pub(crate) const OPTION_DELETED: &str = "commerce.option_deleted";
+/// `ArchiveVariant`.
+pub(crate) const VARIANT_ARCHIVED: &str = "commerce.variant_archived";
+/// `UnarchiveVariant`.
+pub(crate) const VARIANT_UNARCHIVED: &str = "commerce.variant_unarchived";
+/// `DeleteCustomerGroup`.
+pub(crate) const CUSTOMER_GROUP_DELETED: &str = "commerce.customer_group_deleted";
+/// `DeleteCompany`.
+pub(crate) const COMPANY_DELETED: &str = "commerce.company_deleted";
+/// `DeletePriceList`.
+pub(crate) const PRICE_LIST_DELETED: &str = "commerce.price_list_deleted";
+/// `SetPrices`.
+pub(crate) const PRICES_SET: &str = "commerce.prices_set";
+/// `SetExchangeRate`.
+pub(crate) const EXCHANGE_RATE_SET: &str = "commerce.exchange_rate_set";
+/// `ClearExchangeRate`.
+pub(crate) const EXCHANGE_RATE_CLEARED: &str = "commerce.exchange_rate_cleared";
+/// `ImportExchangeRates`.
+pub(crate) const EXCHANGE_RATES_IMPORTED: &str = "commerce.exchange_rates_imported";
+
+/// Every code with its English and Dutch text.
+const CODES: [(&str, &str, &str); 10] = [
+    (OPTION_DELETED, "Option deleted", "Optie verwijderd"),
+    (VARIANT_ARCHIVED, "Variant archived", "Variant gearchiveerd"),
+    (
+        VARIANT_UNARCHIVED,
+        "Variant unarchived",
+        "Variant uit het archief gehaald",
+    ),
+    (
+        CUSTOMER_GROUP_DELETED,
+        "Customer group deleted",
+        "Klantgroep verwijderd",
+    ),
+    (COMPANY_DELETED, "Company deleted", "Bedrijf verwijderd"),
+    (
+        PRICE_LIST_DELETED,
+        "Price list deleted",
+        "Prijslijst verwijderd",
+    ),
+    (PRICES_SET, "Prices set", "Prijzen ingesteld"),
+    (
+        EXCHANGE_RATE_SET,
+        "Exchange rate set",
+        "Wisselkoers ingesteld",
+    ),
+    (
+        EXCHANGE_RATE_CLEARED,
+        "Exchange rate cleared",
+        "Wisselkoers gewist",
+    ),
+    (
+        EXCHANGE_RATES_IMPORTED,
+        "Exchange rates imported",
+        "Wisselkoersen geïmporteerd",
+    ),
+];
+
+/// Every code with its label, for the extension's registration.
+pub(crate) fn labelled() -> impl Iterator<Item = (&'static str, Label)> {
+    CODES
+        .into_iter()
+        .map(|(code, en, nl)| (code, Label::new(en).with("nl", nl)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_code_has_an_english_and_a_dutch_label_of_its_own() {
+        for (code, label) in labelled() {
+            let languages: Vec<&str> = label.languages().map(|(language, _)| language).collect();
+
+            assert_eq!(languages, ["en", "nl"], "{code}");
+            assert_ne!(label.en(), label.get("nl"), "{code}");
+        }
+    }
+}

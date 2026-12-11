@@ -904,7 +904,11 @@ async fn a_deleted_list_takes_its_markets_currencies_and_prices_along() {
 /// The handles of the page of `commerce_price_list_list` with `input`.
 async fn list_handles(app: &TestApp, input: Value) -> Vec<String> {
     let read: PriceListList = decode(input).expect("decodes");
-    let page = app.scope(async || read.run().await).await.expect("listed");
+    let eu = ["eu".to_owned()];
+    let page = app
+        .scope(async || read.run(&eu).await)
+        .await
+        .expect("listed");
     page.items.into_iter().map(|list| list.handle).collect()
 }
 
@@ -1001,7 +1005,11 @@ async fn the_price_list_list_pages() {
     fixture::price_lists(&app).await;
 
     let read: PriceListList = decode(json!({ "page": 2, "per_page": 2 })).expect("decodes");
-    let page = app.scope(async || read.run().await).await.expect("listed");
+    let eu = ["eu".to_owned()];
+    let page = app
+        .scope(async || read.run(&eu).await)
+        .await
+        .expect("listed");
 
     assert_eq!(page.total, 3);
     assert_eq!(page.page, 2);

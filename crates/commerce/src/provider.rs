@@ -20,9 +20,11 @@ laravel::db::migrations!(fn migrations = "database/migrations");
 /// ```
 ///
 /// It registers commerce's environment settings ([`crate::CommerceConfig`]), its migrations, which
-/// a site runs with its own in filename order, and the configuration of `configure`. Booting
-/// checks that configuration against the content types and sites Oxleaf registered, and fails
-/// with `oxleaf-commerce: <problem>` at the first problem.
+/// a site runs with its own in filename order, its console commands, the daily task
+/// `commerce:exchange-rates-import` at the configured time, run by one server of a site that runs
+/// the scheduler on several, and the configuration of `configure`. Booting checks that
+/// configuration against the content types and sites Oxleaf registered, and fails with
+/// `oxleaf-commerce: <problem>` at the first problem.
 pub struct CommerceServiceProvider {
     builder: CommerceBuilder,
 }
@@ -44,6 +46,15 @@ impl ServiceProvider for CommerceServiceProvider {
 
     fn register(&self, app: &mut Registrar) {
         app.migrations().add(migrations());
+        app.discover(env!("CARGO_CRATE_NAME"));
+        // A time the boot check refuses schedules nothing, so the boot fails with commerce's
+        // problem rather than with the scheduler's, which checks its tasks before any boot.
+        if let Some(time) = markets::scheduled_rate_import(&self.builder) {
+            app.schedule()
+                .command("commerce:exchange-rates-import")
+                .daily_at(time)
+                .on_one_runner();
+        }
 
         let builder = self.builder.clone();
         app.singleton(move |app| {

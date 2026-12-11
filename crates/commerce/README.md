@@ -1,7 +1,7 @@
 # oxleaf-commerce
 
 The Oxleaf Commerce extension for [Oxleaf CMS](https://github.com/oxleaf/cms) on Laravel Rust: its
-tables, configuration and, as the slices land, its actions, reads and providers. Money lives in
+tables, configuration, actions, reads, capabilities, events and the daily rate import. Money lives in
 `oxleaf-money`, the pure price calculations in `oxleaf-commerce-pricing`.
 
 ## Installing
@@ -31,16 +31,104 @@ providers.add(oxleaf_commerce::CommerceServiceProvider::new(|c| {
 
 Commerce's migrations run with the site's own: `migrate` creates the `commerce_` tables.
 
+## What commerce registers
+
+`Commerce` registers everything under the namespace `commerce`; `extension_list` shows it.
+
+- **Actions** (spec 11): 21 writes, such as `commerce_variant_create` and `commerce_prices_set`.
+  Each is a generated command (`oxleaf:commerce-variant:create`) and an MCP tool of the same
+  name, and none is user only, so agent tokens may write. The four deletes are destructive.
+- **Reads** (spec 12): 13 reads, such as `commerce_variant_list` and `commerce_price_resolve`,
+  each a command and an MCP tool too.
+- **Capabilities, audit codes and target kinds**: see below; the audit log names commerce's
+  changes with codes such as `commerce.prices_set` and targets such as `commerce.price_list`.
+- **Tables**: the eleven `commerce_` tables, which only commerce's own actions write.
+- **No admin screens yet**: every read and action is shaped for core's declarative resources,
+  which commerce registers in a later block.
+
+### Capabilities and roles
+
+| Capability | Scope | Token scope that carries it | Allows |
+|---|---|---|---|
+| `commerce.catalog.view` | install | `view` | Reading options and variants |
+| `commerce.catalog.manage` | install | `edit` | Writing options and variants |
+| `commerce.prices.view` | site | `view` | Reading price lists, their prices and price resolution |
+| `commerce.prices.manage` | site | `edit` | Writing price lists and prices |
+| `commerce.rates.manage` | install | `edit` | Setting, pinning, clearing and importing exchange rates |
+| `commerce.customers.view` | install | `view` | Reading customer groups and companies |
+| `commerce.customers.manage` | install | `edit` | Writing customer groups and companies |
+
+Commerce declares no roles: by default only Oxleaf's administrator holds these capabilities. A
+site that wants a shop manager or a price viewer declares its own roles in Oxleaf's `configure`,
+with the constants of `oxleaf_commerce::capabilities`:
+
+```rust
+use oxleaf::auth::{Capability, Role};
+use oxleaf_commerce::capabilities;
+
+// src/oxleaf.rs, in configure
+ox.role(
+    Role::new("shop-manager")
+        .label("en", "Shop manager")
+        .label("nl", "Winkelbeheerder")
+        .capabilities(capabilities::ALL.map(Capability::from)),
+);
+ox.role(
+    Role::new("price-viewer")
+        .label("en", "Price viewer")
+        .label("nl", "Prijzenlezer")
+        .capabilities([Capability::from(capabilities::PRICES_VIEW)]),
+);
+```
+
+Where a role is assigned decides what it covers. Catalog, customer and rate capabilities hold
+everywhere once assigned on any site or site group. Price capabilities hold only on the sites of
+the assignment, and a price list belongs to the sites of its markets:
+
+- Viewing a list needs `commerce.prices.view` on at least one of its sites; list reads leave out
+  the others.
+- Writing a list or its prices needs `commerce.prices.manage` on every one of its sites, before
+  and after the change. A shop manager on `demo-en` alone cannot change a list for the market
+  that also holds `demo-nl`.
+- Exchange rates are readable with `commerce.prices.view` on any site or with
+  `commerce.rates.manage`.
+
 ### Daily rate import
 
-From C-05 on, commerce adds one task to the site's scheduler: `commerce:exchange-rates-import`. It
-runs daily at the provider's own time (16:00 UTC for `EcbProvider`, after the ECB publishes at
-about 16:00 CET), or at the time a site sets with `rate_import_at("HH:MM")` (UTC);
-`without_scheduled_rate_import()` turns it off. It fetches the rates of the configured rate
-provider (`EcbProvider` unless `rate_provider(..)` names another, TC-CAT-04) before it opens a
-transaction, then stores them with the source `provider:<name>`. A failed fetch stores nothing,
-keeps the effective rates as they were and is reported once through the framework's error
-reporting.
+Commerce adds the console command `commerce:exchange-rates-import` and schedules it on the site's
+scheduler. It runs daily at the provider's own time (16:00 UTC for `EcbProvider`, after the ECB
+publishes at about 16:00 CET), or at the time a site sets with `rate_import_at("HH:MM")` (UTC);
+`without_scheduled_rate_import()` removes the task and keeps the command. `schedule:list` shows
+the task, and the command imports by hand.
+
+The command and the task fetch the rates of the configured rate provider before any transaction,
+then dispatch `commerce_exchange_rates_import` as commerce itself: the audit entry has the actor
+`{ "kind": "extension", "namespace": "commerce" }` and the source `extension`. The rates are
+stored with the source `provider:<name>`. A failed fetch stores nothing, keeps the effective
+rates as they were and is reported once through the framework's error reporting; the command
+then exits 1, and the scheduler marks the task failed with its own report on top.
+
+### Events
+
+Each action emits one event after its commit, a public struct of `oxleaf_commerce::events` named
+after what happened (`VariantCreated`, `PricesSet`, `ExchangeRatesImported`, …). It carries
+core's `meta` (action, actor, source, time) and only the identifiers of what changed, so a
+listener reads anything else it needs. A failed or unchanged write emits nothing. A site listens
+with the framework's listeners, inline or queued:
+
+```rust
+use laravel::event::{Event, listener};
+use oxleaf_commerce::events::PricesSet;
+
+#[listener(queued)]
+pub async fn refresh_prices(event: Event<PricesSet>) -> laravel::Result<()> {
+    // event.price_list, event.variants and event.currencies changed: purge a cache, reindex, …
+    Ok(())
+}
+```
+
+A queued listener stores the event's `serde` form, so a member added to an event later carries
+`#[serde(default)]`.
 
 ## Configuration
 
@@ -59,8 +147,8 @@ What shapes the shop is configured in code, in the closure of `CommerceServicePr
   `without_scheduled_rate_import()` turns it off.
 
 The app refuses to boot when this configuration names an unknown content type, site or currency,
-or is otherwise invalid (such as a rate provider name outside `^[a-z][a-z0-9_]*$`, or an import time outside `00:00` to `23:59`); the error
-starts with `oxleaf-commerce: `.
+or is otherwise invalid (such as a rate provider name outside `^[a-z][a-z0-9_]*$`, or an
+import time outside `00:00` to `23:59`); the error starts with `oxleaf-commerce: `.
 
 Environment variables are only for what differs per environment.
 

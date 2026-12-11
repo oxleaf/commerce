@@ -13,7 +13,7 @@ use crate::models::ExchangeRate;
 use crate::rates::import::ImportExchangeRates;
 
 /// Every stored rate, oldest first.
-async fn stored_rates(app: &TestApp) -> Vec<ExchangeRate> {
+pub(crate) async fn stored_rates(app: &TestApp) -> Vec<ExchangeRate> {
     app.scope(async || ExchangeRate::query().use_write_connection().get().await)
         .await
         .expect("the rates are read")
@@ -234,5 +234,96 @@ async fn an_import_of_a_provider_that_publishes_no_rates_changes_nothing() {
     assert_eq!(outcome.audit.target, None);
     assert_eq!(outcome.output.count, 0);
     assert_eq!(outcome.output.observed_at, None);
+    assert!(stored_rates(&app).await.is_empty());
+}
+
+/// The lines of `schedule:list` that name the task `commerce:exchange-rates-import`.
+async fn listed_imports(app: &TestApp) -> Vec<String> {
+    let listing = app.command(&["schedule:list"]).await;
+    assert_eq!(listing.exit_code, 0, "{listing:?}");
+    listing
+        .stdout
+        .lines()
+        .filter(|line| line.contains("commerce:exchange-rates-import"))
+        .map(str::to_owned)
+        .collect()
+}
+
+#[laravel::test]
+async fn ac_fx_08_the_daily_import_is_listed_at_the_site_s_time_or_not_at_all() {
+    let moved = fixture::builder(|c| {
+        fixture::configure(c);
+        c.rate_import_at("06:30");
+    })
+    .build()
+    .await;
+    let off = fixture::builder(|c| {
+        fixture::configure(c);
+        c.without_scheduled_rate_import();
+    })
+    .build()
+    .await;
+
+    let listed = listed_imports(&moved).await;
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    assert!(listed[0].contains("30 6 * * *"), "{listed:?}");
+    assert_eq!(listed_imports(&off).await, Vec::<String>::new());
+}
+
+/// The audit entries of imports, newest first, as `ada` reads them.
+pub(crate) async fn import_entries(app: &TestApp) -> Vec<serde_json::Value> {
+    let audit = app
+        .as_user("ada")
+        .read_json("audit_list", json!({}))
+        .await
+        .expect("the audit log");
+    audit["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .filter(|entry| entry["code"] == "commerce.exchange_rates_imported")
+        .cloned()
+        .collect()
+}
+
+/// Runs the scheduler at 2026-12-08T16:00:00Z, the ECB's import time, and checks it succeeded.
+pub(crate) async fn run_schedule_at_ecb_time(app: &TestApp) {
+    app.clock()
+        .set("2026-12-08T16:00:00Z".parse().expect("a time"));
+    let run = app.command(&["schedule:run"]).await;
+    assert_eq!(run.exit_code, 0, "{run:?}");
+}
+
+#[laravel::test]
+async fn ac_fx_07_the_scheduled_import_is_audited_as_commerce_with_the_count() {
+    let app = fixture::catalog().await;
+    let _http = fixture::fake_ecb(&app, fixture::ECB_DAILY).await;
+
+    run_schedule_at_ecb_time(&app).await;
+
+    let entries: Vec<serde_json::Value> = import_entries(&app)
+        .await
+        .iter()
+        .map(|entry| json!([entry["actor"], entry["details"]]))
+        .collect();
+    assert_eq!(
+        entries,
+        [json!([
+            { "kind": "extension", "namespace": "commerce" },
+            { "provider": "ecb", "count": 29 },
+        ])]
+    );
+}
+
+#[laravel::test]
+async fn the_import_is_not_due_outside_its_time() {
+    let app = fixture::catalog().await;
+    let _http = fixture::fake_ecb(&app, fixture::ECB_DAILY).await;
+    app.clock()
+        .set("2026-12-08T16:01:00Z".parse().expect("a time"));
+
+    let run = app.command(&["schedule:run"]).await;
+
+    assert_eq!(run.exit_code, 0, "{run:?}");
     assert!(stored_rates(&app).await.is_empty());
 }

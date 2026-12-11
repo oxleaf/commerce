@@ -268,8 +268,8 @@ impl<T: JsonSchema, const MAX: usize> JsonSchema for BoundedVec<T, MAX> {
 
 /// The page and page size of a list read: `page` from 1 (1 when absent), `per_page` from 1 to
 /// [`MAX_PER_PAGE`] ([`PER_PAGE`] when absent). A list input declares `page: Option<u32>` and
-/// `per_page: Option<u32>` itself, beside its `q`, `sort` and filters, because an input that rejects
-/// unknown keys cannot flatten a shared struct.
+/// `per_page: Option<u32>` itself, beside its `q`, `sort` and filters, because an input that
+/// rejects unknown keys cannot flatten a shared struct.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Paging {
     pub(crate) page: u32,
@@ -333,11 +333,6 @@ pub(crate) fn stored_version(column: i64) -> Result<Version, Error> {
         .ok()
         .and_then(Version::new)
         .ok_or_else(|| errors::internal(format!("the stored version {column} is not a version")))
-}
-
-/// The `version` column of a version.
-pub(crate) fn version_column(version: Version) -> i64 {
-    i64::try_from(version.get()).unwrap_or(i64::MAX)
 }
 
 /// A versioned row's version and its last change: when, and by whom (the `updated_by_kind` and
@@ -629,7 +624,6 @@ mod tests {
     #[test]
     fn a_stored_version_is_a_positive_number() {
         assert_eq!(stored_version(7).map(Version::get).ok(), Some(7));
-        assert_eq!(version_column(Version::new(7).expect("a version")), 7);
         for column in [0, -1] {
             assert_eq!(
                 stored_version(column).expect_err("no version").kind,

@@ -1,0 +1,417 @@
+//! The writes of commerce as Oxleaf actions (spec `catalog.md` 11): each authorizes its principal
+//! (spec 10) and then hands `validate` and `execute` to the operation of its module, which knows
+//! nothing of principals and runs in the dispatch's transaction.
+//!
+//! The catalog, customer and rate actions need an install-wide capability, so a denial carries
+//! the site `null`. The price list actions need `commerce.prices.manage` on every site of the
+//! list's markets (rule 10.1), so a denial names the first site where it is not held. Every action
+//! has `user_only: false` (rule 10.3) and both transports; only the deletes are `destructive`.
+
+use oxleaf::Error;
+use oxleaf::action::{Action, ActionCx, ActionMeta, ExtensionBuilder, Outcome, Permission};
+use oxleaf::auth::{Capability, ExtensionCapability};
+
+use crate::access::require;
+use crate::capabilities::{CATALOG_MANAGE, CUSTOMERS_MANAGE, PRICES_MANAGE, RATES_MANAGE};
+use crate::catalog::options::{CreateOption, DeleteOption, UpdateOption};
+use crate::catalog::reads::{OptionView, VariantView};
+use crate::catalog::variants::{
+    ArchiveVariant, CreateVariant, ReorderVariants, ReorderedVariants, UnarchiveVariant,
+    UpdateVariant,
+};
+use crate::customers::companies::{CreateCompany, DeleteCompany, UpdateCompany};
+use crate::customers::groups::{CreateCustomerGroup, DeleteCustomerGroup, UpdateCustomerGroup};
+use crate::customers::reads::{CompanyView, CustomerGroupView};
+use crate::markets::CommerceSettings;
+use crate::ops::OpCx;
+use crate::ops::audit::{
+    COMPANY_DELETED, CUSTOMER_GROUP_DELETED, EXCHANGE_RATE_CLEARED, EXCHANGE_RATE_SET,
+    EXCHANGE_RATES_IMPORTED, OPTION_DELETED, PRICE_LIST_DELETED, PRICES_SET, VARIANT_ARCHIVED,
+    VARIANT_UNARCHIVED,
+};
+use crate::prices::PriceListView;
+use crate::prices::lists::{CreatePriceList, DeletePriceList, UpdatePriceList};
+use crate::prices::set_prices::{PricesSet, SetPrices};
+use crate::rates::ExchangeRateView;
+use crate::rates::actions::{ClearExchangeRate, ClearedRates, SetExchangeRate};
+use crate::rates::import::{ImportExchangeRates, ImportedRates};
+use crate::reads::settings;
+
+/// Registers every action of commerce with the extension.
+pub(crate) fn register(ext: &mut ExtensionBuilder) {
+    ext.action::<CreateOption>()
+        .action::<UpdateOption>()
+        .action::<DeleteOption>()
+        .action::<CreateVariant>()
+        .action::<UpdateVariant>()
+        .action::<ReorderVariants>()
+        .action::<ArchiveVariant>()
+        .action::<UnarchiveVariant>()
+        .action::<CreateCustomerGroup>()
+        .action::<UpdateCustomerGroup>()
+        .action::<DeleteCustomerGroup>()
+        .action::<CreateCompany>()
+        .action::<UpdateCompany>()
+        .action::<DeleteCompany>()
+        .action::<CreatePriceList>()
+        .action::<UpdatePriceList>()
+        .action::<DeletePriceList>()
+        .action::<SetPrices>()
+        .action::<SetExchangeRate>()
+        .action::<ClearExchangeRate>()
+        .action::<ImportExchangeRates>();
+}
+
+/// The permission of `capability`, for an action's `needs`.
+const fn needs(capability: ExtensionCapability) -> Permission {
+    Permission::Capability(Capability::Extension(capability))
+}
+
+/// Implements [`Action`] for the input `$input` that needs `$needs`: the `META` of the wire name,
+/// audit code, event, title, description and `destructive`, with `user_only: false` and both
+/// transports (spec 10, rule 3, and 11); `authorize` as the check of the install-wide `$needs`,
+/// or as the `authorize` body given, which checks the input's own target; `validate` and
+/// `execute` as the operation's own, with the [`OpCx`] of the dispatch.
+macro_rules! action {
+    (
+        $input:ident -> $output:ty,
+        $wire_name:literal,
+        audit_code: $audit_code:expr,
+        event: $event:literal,
+        $title:literal,
+        $description:literal,
+        needs: $needs:expr,
+        destructive: $destructive:literal
+    ) => {
+        action!(
+            $input -> $output,
+            $wire_name,
+            audit_code: $audit_code,
+            event: $event,
+            $title,
+            $description,
+            needs: $needs,
+            destructive: $destructive,
+            authorize: |_input, cx| require(&*cx, $needs).await
+        );
+    };
+    (
+        $input:ident -> $output:ty,
+        $wire_name:literal,
+        audit_code: $audit_code:expr,
+        event: $event:literal,
+        $title:literal,
+        $description:literal,
+        needs: $needs:expr,
+        destructive: $destructive:literal,
+        authorize: |$this:ident, $cx:ident| $authorize:expr
+    ) => {
+        impl Action for $input {
+            type Output = $output;
+            const META: ActionMeta = ActionMeta {
+                name: stringify!($input),
+                wire_name: $wire_name,
+                audit_code: $audit_code,
+                event: $event,
+                title: $title,
+                description: $description,
+                needs: &[needs($needs)],
+                user_only: false,
+                cli: true,
+                mcp: true,
+                destructive: $destructive,
+            };
+
+            async fn authorize(&self, $cx: &mut ActionCx<'_>) -> Result<(), Error> {
+                let $this = self;
+                $authorize
+            }
+
+            async fn validate(&self, cx: &mut ActionCx<'_>) -> Result<(), Error> {
+                let settings = settings().await?;
+                $input::validate(self, &op_cx(cx, &settings, Self::META.name)).await
+            }
+
+            async fn execute(self, cx: &mut ActionCx<'_>) -> Result<Outcome<$output>, Error> {
+                let settings = settings().await?;
+                $input::execute(self, &op_cx(cx, &settings, Self::META.name)).await
+            }
+        }
+    };
+}
+
+action!(
+    CreateOption -> OptionView,
+    "commerce_option_create",
+    audit_code: "created",
+    event: "OptionCreated",
+    "Create an option",
+    "Adds an option such as size to a purchasable leaf, with its values in order. Every variant \
+     the leaf already has gets the option's first value.",
+    needs: CATALOG_MANAGE,
+    destructive: false
+);
+
+action!(
+    UpdateOption -> OptionView,
+    "commerce_option_update",
+    audit_code: "updated",
+    event: "OptionUpdated",
+    "Update an option",
+    "Changes an option's label and its values, in order. A value left out is removed, which no \
+     variant may still have.",
+    needs: CATALOG_MANAGE,
+    destructive: false
+);
+
+action!(
+    DeleteOption -> OptionView,
+    "commerce_option_delete",
+    audit_code: OPTION_DELETED,
+    event: "OptionDeleted",
+    "Delete an option",
+    "Deletes an option and its values while its leaf has at most one variant that is not \
+     archived; the variants lose their value of it.",
+    needs: CATALOG_MANAGE,
+    destructive: true
+);
+
+action!(
+    CreateVariant -> VariantView,
+    "commerce_variant_create",
+    audit_code: "created",
+    event: "VariantCreated",
+    "Create a variant",
+    "Adds a variant with its own SKU to a purchasable leaf, with one value of each of the leaf's \
+     options.",
+    needs: CATALOG_MANAGE,
+    destructive: false
+);
+
+action!(
+    UpdateVariant -> VariantView,
+    "commerce_variant_update",
+    audit_code: "updated",
+    event: "VariantUpdated",
+    "Update a variant",
+    "Changes a variant's SKU, status, option values or measures.",
+    needs: CATALOG_MANAGE,
+    destructive: false
+);
+
+action!(
+    ReorderVariants -> ReorderedVariants,
+    "commerce_variants_reorder",
+    audit_code: "reordered",
+    event: "VariantsReordered",
+    "Reorder variants",
+    "Puts every variant of a leaf, archived ones included, in a new order.",
+    needs: CATALOG_MANAGE,
+    destructive: false
+);
+
+action!(
+    ArchiveVariant -> VariantView,
+    "commerce_variant_archive",
+    audit_code: VARIANT_ARCHIVED,
+    event: "VariantArchived",
+    "Archive a variant",
+    "Stops selling a variant and keeps it for the orders that refer to it.",
+    needs: CATALOG_MANAGE,
+    destructive: false
+);
+
+action!(
+    UnarchiveVariant -> VariantView,
+    "commerce_variant_unarchive",
+    audit_code: VARIANT_UNARCHIVED,
+    event: "VariantUnarchived",
+    "Unarchive a variant",
+    "Brings an archived variant back as inactive, when no other variant of its leaf has its \
+     option values.",
+    needs: CATALOG_MANAGE,
+    destructive: false
+);
+
+action!(
+    CreateCustomerGroup -> CustomerGroupView,
+    "commerce_customer_group_create",
+    audit_code: "created",
+    event: "CustomerGroupCreated",
+    "Create a customer group",
+    "Adds a customer group such as dealers, with a handle no other group has.",
+    needs: CUSTOMERS_MANAGE,
+    destructive: false
+);
+
+action!(
+    UpdateCustomerGroup -> CustomerGroupView,
+    "commerce_customer_group_update",
+    audit_code: "updated",
+    event: "CustomerGroupUpdated",
+    "Update a customer group",
+    "Changes a customer group's handle or name.",
+    needs: CUSTOMERS_MANAGE,
+    destructive: false
+);
+
+action!(
+    DeleteCustomerGroup -> CustomerGroupView,
+    "commerce_customer_group_delete",
+    audit_code: CUSTOMER_GROUP_DELETED,
+    event: "CustomerGroupDeleted",
+    "Delete a customer group",
+    "Deletes a customer group that no company is in and no price list is for.",
+    needs: CUSTOMERS_MANAGE,
+    destructive: true
+);
+
+action!(
+    CreateCompany -> CompanyView,
+    "commerce_company_create",
+    audit_code: "created",
+    event: "CompanyCreated",
+    "Create a company",
+    "Adds a business customer, in at most one customer group.",
+    needs: CUSTOMERS_MANAGE,
+    destructive: false
+);
+
+action!(
+    UpdateCompany -> CompanyView,
+    "commerce_company_update",
+    audit_code: "updated",
+    event: "CompanyUpdated",
+    "Update a company",
+    "Changes a company's name, VAT number or customer group.",
+    needs: CUSTOMERS_MANAGE,
+    destructive: false
+);
+
+action!(
+    DeleteCompany -> CompanyView,
+    "commerce_company_delete",
+    audit_code: COMPANY_DELETED,
+    event: "CompanyDeleted",
+    "Delete a company",
+    "Deletes a company that no price list is for.",
+    needs: CUSTOMERS_MANAGE,
+    destructive: true
+);
+
+action!(
+    CreatePriceList -> PriceListView,
+    "commerce_price_list_create",
+    audit_code: "created",
+    event: "PriceListCreated",
+    "Create a price list",
+    "Adds a price list for everyone, a customer group or a company, with prices in a base \
+     currency for one or more markets and the other currencies it offers.",
+    needs: PRICES_MANAGE,
+    destructive: false,
+    authorize: |input, cx| {
+        let settings = settings().await?;
+        input.authorize(cx.access(), cx.principal(), &settings).await
+    }
+);
+
+action!(
+    UpdatePriceList -> PriceListView,
+    "commerce_price_list_update",
+    audit_code: "updated",
+    event: "PriceListUpdated",
+    "Update a price list",
+    "Changes a price list's handle, name, tax basis, priority, status, validity, markets or \
+     offered currencies.",
+    needs: PRICES_MANAGE,
+    destructive: false,
+    authorize: |input, cx| {
+        let settings = settings().await?;
+        input.authorize(cx.access(), cx.principal(), &settings).await
+    }
+);
+
+action!(
+    DeletePriceList -> PriceListView,
+    "commerce_price_list_delete",
+    audit_code: PRICE_LIST_DELETED,
+    event: "PriceListDeleted",
+    "Delete a price list",
+    "Deletes a price list with its markets, currencies and prices.",
+    needs: PRICES_MANAGE,
+    destructive: true,
+    authorize: |input, cx| {
+        let settings = settings().await?;
+        input.authorize(cx.access(), cx.principal(), &settings).await
+    }
+);
+
+action!(
+    SetPrices -> PricesSet,
+    "commerce_prices_set",
+    audit_code: PRICES_SET,
+    event: "PricesSet",
+    "Set prices",
+    "Stores or removes up to 500 prices of a price list, each for a variant, a currency and a \
+     minimum quantity; a row without an amount removes its price.",
+    needs: PRICES_MANAGE,
+    destructive: false,
+    authorize: |input, cx| {
+        let settings = settings().await?;
+        input.authorize(cx.access(), cx.principal(), &settings).await
+    }
+);
+
+action!(
+    SetExchangeRate -> ExchangeRateView,
+    "commerce_exchange_rate_set",
+    audit_code: EXCHANGE_RATE_SET,
+    event: "ExchangeRateSet",
+    "Set an exchange rate",
+    "Stores a manual rate for one currency pair, pinned or competing with the provider's rate by \
+     when it was observed.",
+    needs: RATES_MANAGE,
+    destructive: false
+);
+
+action!(
+    ClearExchangeRate -> ClearedRates,
+    "commerce_exchange_rate_clear",
+    audit_code: EXCHANGE_RATE_CLEARED,
+    event: "ExchangeRateCleared",
+    "Clear an exchange rate",
+    "Removes every manual rate of one currency pair, so the pair returns to the provider's rate.",
+    needs: RATES_MANAGE,
+    destructive: false
+);
+
+action!(
+    ImportExchangeRates -> ImportedRates,
+    "commerce_exchange_rates_import",
+    audit_code: EXCHANGE_RATES_IMPORTED,
+    event: "ExchangeRatesImported",
+    "Import exchange rates",
+    "Stores rates of the site's rate provider, each from the provider's base currency.",
+    needs: RATES_MANAGE,
+    destructive: false
+);
+
+/// The context of an operation that an action runs, for the action `action`: the dispatch's now,
+/// its principal's actor and source, and the dispatch's transaction, which sees its own writes.
+fn op_cx<'a>(
+    cx: &'a mut ActionCx<'_>,
+    settings: &'a CommerceSettings,
+    action: &'static str,
+) -> OpCx<'a> {
+    let now = cx.now();
+    let actor = *cx.principal().actor();
+    let source = cx.principal().source();
+    OpCx {
+        now,
+        actor,
+        source,
+        action,
+        storage: &*cx.tx(),
+        settings,
+    }
+}

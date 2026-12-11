@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use laravel::db::{self, col, values};
 use laravel::str::Uuid;
 use oxleaf::Error;
-use oxleaf::action::Outcome;
+use oxleaf::action::{ContentEvent, EventMeta, Outcome};
 use oxleaf::id::LeafId;
 use oxleaf::storage::Version;
 use oxleaf_commerce_pricing::VariantId;
@@ -25,6 +25,9 @@ use crate::ops::input::{Change, Sku, lost_race, stored_version};
 
 /// The table of variants.
 const VARIANTS: &str = "commerce_variants";
+use crate::events::{
+    VariantArchived, VariantCreated, VariantUnarchived, VariantUpdated, VariantsReordered,
+};
 use crate::ops::leaves::purchasable_leaf;
 use crate::ops::{OpCx, Target, changed};
 
@@ -116,7 +119,19 @@ impl CreateVariant {
         let id = variant.id;
         let view = view_of(variant).await?;
         let label = view.sku.clone();
-        Ok(changed(view, Target::Variant, Some(id), label, json!({})))
+        let event = VariantCreated {
+            meta: cx.event_meta(),
+            variant: view.id,
+            leaf: view.leaf,
+        };
+        Ok(changed(
+            view,
+            Target::Variant,
+            Some(id),
+            label,
+            json!({}),
+            event,
+        ))
     }
 
     /// The option values of the new variant, when the input is valid.
@@ -347,12 +362,18 @@ impl UpdateVariant {
 
         let view = view_of(find_variant(id).await?).await?;
         let label = view.sku.clone();
+        let event = VariantUpdated {
+            meta: cx.event_meta(),
+            variant: view.id,
+            leaf: view.leaf,
+        };
         Ok(changed(
             view,
             Target::Variant,
             Some(id),
             label,
             json!({ "changed": changes }),
+            event,
         ))
     }
 
@@ -464,12 +485,17 @@ impl ReorderVariants {
             .map(|variant| variant.sku.as_str())
             .collect::<Vec<_>>()
             .join(", ");
+        let event = VariantsReordered {
+            meta: cx.event_meta(),
+            leaf: self.leaf,
+        };
         Ok(changed(
             ReorderedVariants { items },
             Target::Variant,
             None,
             label,
             json!({ "moved": moved }),
+            event,
         ))
     }
 
@@ -526,7 +552,18 @@ impl ArchiveVariant {
     pub(crate) async fn execute(self, cx: &OpCx<'_>) -> Result<Outcome<VariantView>, Error> {
         let stored = find_variant(self.variant.0).await?;
         checked_variant(&stored, self.base_version)?;
-        set_status(cx, stored, self.base_version, VariantStatus::Archived).await
+        set_status(
+            cx,
+            stored,
+            self.base_version,
+            VariantStatus::Archived,
+            |meta, variant, leaf| VariantArchived {
+                meta,
+                variant,
+                leaf,
+            },
+        )
+        .await
     }
 }
 
@@ -551,7 +588,18 @@ impl UnarchiveVariant {
         if stored.status != VariantStatus::Archived {
             return Ok(Outcome::unchanged(view_of(stored).await?));
         }
-        set_status(cx, stored, self.base_version, VariantStatus::Inactive).await
+        set_status(
+            cx,
+            stored,
+            self.base_version,
+            VariantStatus::Inactive,
+            |meta, variant, leaf| VariantUnarchived {
+                meta,
+                variant,
+                leaf,
+            },
+        )
+        .await
     }
 
     async fn check(&self) -> Result<Variant, Error> {
@@ -570,12 +618,14 @@ impl UnarchiveVariant {
     }
 }
 
-/// Gives `stored` the status `status` at its next version; no-op when it has it.
-async fn set_status(
+/// Gives `stored` the status `status` at its next version, with the event `event` makes of the
+/// meta, the variant and its leaf; no-op when it has it.
+async fn set_status<E: ContentEvent>(
     cx: &OpCx<'_>,
     stored: Variant,
     base: Version,
     status: VariantStatus,
+    event: impl FnOnce(EventMeta, VariantId, LeafId) -> E,
 ) -> Result<Outcome<VariantView>, Error> {
     if stored.status == status {
         return Ok(Outcome::unchanged(view_of(stored).await?));
@@ -589,7 +639,15 @@ async fn set_status(
         .map_err(db_failed)?;
     let view = view_of(find_variant(id).await?).await?;
     let label = view.sku.clone();
-    Ok(changed(view, Target::Variant, Some(id), label, json!({})))
+    let event = event(cx.event_meta(), view.id, view.leaf);
+    Ok(changed(
+        view,
+        Target::Variant,
+        Some(id),
+        label,
+        json!({}),
+        event,
+    ))
 }
 
 /// Moves `stored` to its next version at the operation's now, when its stored version still is

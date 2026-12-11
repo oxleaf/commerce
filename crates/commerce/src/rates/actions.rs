@@ -13,6 +13,7 @@ use serde_json::json;
 
 use super::{ExchangeRateView, is_valid_rate, pair, rate_view};
 use crate::catalog::db_failed;
+use crate::events::{ExchangeRateCleared, ExchangeRateSet};
 use crate::messages;
 use crate::models::ExchangeRate;
 use crate::ops::errors::{self, Problems};
@@ -88,12 +89,18 @@ impl SetExchangeRate {
             "observed_at": wire(view.observed_at),
         });
         let (id, label) = (view.id, pair(view.base, view.quote));
+        let event = ExchangeRateSet {
+            meta: cx.event_meta(),
+            base: view.base,
+            quote: view.quote,
+        };
         Ok(changed(
             view,
             Target::ExchangeRate,
             Some(id),
             label,
             details,
+            event,
         ))
     }
 }
@@ -152,12 +159,18 @@ impl ClearExchangeRate {
             quote: self.quote,
             removed,
         };
+        let event = ExchangeRateCleared {
+            meta: cx.event_meta(),
+            base: self.base,
+            quote: self.quote,
+        };
         Ok(changed(
             cleared,
             Target::ExchangeRate,
             None,
             id,
             json!({ "removed": removed }),
+            event,
         ))
     }
 

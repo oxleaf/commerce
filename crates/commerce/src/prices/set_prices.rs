@@ -13,6 +13,7 @@ use serde_json::json;
 
 use super::{currencies_of, lock_list, stored_currency};
 use crate::catalog::db_failed;
+use crate::events;
 use crate::messages;
 use crate::models::{CurrencyMode, Price, PriceList, Variant};
 use crate::ops::errors::{Problems, problem};
@@ -70,15 +71,17 @@ impl SetPrices {
         self.check().await.map(drop)
     }
 
-    /// Stores and removes the rows. Nothing changes when every row is as stored.
+    /// Stores and removes the rows. Nothing changes when every row is as stored; otherwise the
+    /// outcome emits [`events::PricesSet`] with the variants and currencies of the changed rows.
     ///
     /// # Errors
     ///
     /// The errors of [`Self::validate`], checked again; `Internal` when the database fails.
-    pub(crate) async fn execute(self, _cx: &OpCx<'_>) -> Result<Outcome<PricesSet>, Error> {
+    pub(crate) async fn execute(self, cx: &OpCx<'_>) -> Result<Outcome<PricesSet>, Error> {
         let list = self.check().await?;
         let mut set = 0_u64;
         let mut removed = 0_u64;
+        let mut variants = BTreeSet::new();
         let mut currencies = BTreeSet::new();
         for row in self.prices.iter() {
             let key = || {
@@ -112,7 +115,8 @@ impl SetPrices {
                 }
                 (None, None) => continue,
             }
-            currencies.insert(row.currency.code());
+            variants.insert(row.variant);
+            currencies.insert(row.currency);
         }
         let output = PricesSet {
             price_list: self.price_list,
@@ -123,12 +127,19 @@ impl SetPrices {
             return Ok(Outcome::unchanged(output));
         }
         let details = json!({ "set": set, "removed": removed, "currencies": currencies });
+        let event = events::PricesSet {
+            meta: cx.event_meta(),
+            price_list: self.price_list,
+            variants: variants.into_iter().collect(),
+            currencies: currencies.into_iter().collect(),
+        };
         Ok(changed(
             output,
             Target::PriceList,
             Some(list.id),
             list.handle,
             details,
+            event,
         ))
     }
 }

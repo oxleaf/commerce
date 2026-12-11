@@ -6,8 +6,10 @@
 //! Each write checks its input in `validate` and checks it again in `execute`, inside the same
 //! transaction, before it writes. An update or delete of a list writes only when the stored
 //! `version` still is the input's `base_version`. A list's markets and offered currencies are
-//! stored beside it and returned with it; its prices are a separate page.
+//! stored beside it and returned with it; its prices are a separate page. Who may write a list
+//! and its prices is checked against its markets' sites ([`access`]).
 
+mod access;
 pub(crate) mod lists;
 pub(crate) mod loader;
 pub(crate) mod reads;

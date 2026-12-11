@@ -179,3 +179,13 @@ async fn the_extension_registers_the_message_keys_of_its_problems() {
         ])
     );
 }
+
+#[laravel::test]
+async fn the_rate_import_command_is_registered_in_a_site() {
+    let app = kit_app().await;
+
+    assert!(
+        app.command_names()
+            .contains(&"commerce:exchange-rates-import".to_owned())
+    );
+}

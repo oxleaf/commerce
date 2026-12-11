@@ -10,7 +10,7 @@ use oxleaf_commerce_pricing::{PriceListId, Quantity, VariantId};
 use oxleaf_money::Currency;
 use serde::{Deserialize, Serialize};
 
-use super::{PriceListView, find_list, list_view, stored_currency};
+use super::{PriceListView, find_list, list_view, markets_of, stored_currency};
 use crate::catalog::db_failed;
 use crate::models::{Price, PriceList, PriceListKind, PriceListStatus};
 use crate::ops::errors;
@@ -24,6 +24,15 @@ pub(crate) struct PriceListGet {
 }
 
 impl PriceListGet {
+    /// The markets of the list, whose sites the read is authorized on.
+    ///
+    /// # Errors
+    ///
+    /// `NotFound` for a list that does not exist; `Internal` when the database fails.
+    pub(crate) async fn markets(&self) -> Result<Vec<String>, Error> {
+        list_markets(self.price_list).await
+    }
+
     /// The list with its markets, currencies and `version`.
     ///
     /// # Errors
@@ -71,19 +80,22 @@ pub(crate) struct PriceListList {
 }
 
 impl PriceListList {
-    /// The page of matching lists, each with its markets and currencies.
+    /// The page of matching lists on at least one of the `visible` markets, each with its markets
+    /// and currencies: the lists the principal may view (spec 10, rule 1). `total` counts only
+    /// those.
     ///
     /// # Errors
     ///
     /// `InvalidInput` for a page or page size out of range; `Internal` when the database fails.
-    pub(crate) async fn run(self) -> Result<Page<PriceListView>, Error> {
+    pub(crate) async fn run(self, visible: &[String]) -> Result<Page<PriceListView>, Error> {
         let paging = Paging::checked(self.page, self.per_page)?;
-        let total = self.matching().count().await.map_err(db_failed)?;
+        let total = self.matching(visible).count().await.map_err(db_failed)?;
+        let matching = self.matching(visible);
         let ordered = match self.sort {
-            PriceListSort::Handle => self.matching(),
-            PriceListSort::Name => self.matching().order_by(PriceList::name.asc()),
-            PriceListSort::PriorityDesc => self.matching().order_by(PriceList::priority.desc()),
-            PriceListSort::UpdatedAtDesc => self.matching().order_by(PriceList::updated_at.desc()),
+            PriceListSort::Handle => matching,
+            PriceListSort::Name => matching.order_by(PriceList::name.asc()),
+            PriceListSort::PriorityDesc => matching.order_by(PriceList::priority.desc()),
+            PriceListSort::UpdatedAtDesc => matching.order_by(PriceList::updated_at.desc()),
         };
         let lists = ordered
             .order_by(PriceList::handle.asc())
@@ -99,9 +111,15 @@ impl PriceListList {
         Ok(paging.page(items, total))
     }
 
-    /// The lists that match the filters.
-    fn matching(&self) -> db::Builder<PriceList> {
-        let mut query = PriceList::query().use_write_connection();
+    /// The lists on at least one of the `visible` markets that match the filters.
+    fn matching(&self, visible: &[String]) -> db::Builder<PriceList> {
+        let on_visible = db::table("commerce_price_list_markets")
+            .use_write_connection()
+            .select(["price_list_id"])
+            .filter(col("market").is_in(visible));
+        let mut query = PriceList::query()
+            .use_write_connection()
+            .filter(PriceList::id.is_in(on_visible));
         if let Some(kind) = self.kind {
             query = query.filter(PriceList::kind.eq(kind));
         }
@@ -177,6 +195,15 @@ pub(crate) struct PriceListPrices {
 }
 
 impl PriceListPrices {
+    /// The markets of the list, whose sites the read is authorized on.
+    ///
+    /// # Errors
+    ///
+    /// `NotFound` for a list that does not exist; `Internal` when the database fails.
+    pub(crate) async fn markets(&self) -> Result<Vec<String>, Error> {
+        list_markets(self.price_list).await
+    }
+
     /// The page of the list's matching prices.
     ///
     /// # Errors
@@ -237,6 +264,12 @@ impl PriceListPrices {
         }
         query
     }
+}
+
+/// The markets of the list `id`.
+async fn list_markets(id: PriceListId) -> Result<Vec<String>, Error> {
+    let list = find_list(id.0).await?;
+    markets_of(list.id).await
 }
 
 /// The view of a stored price.

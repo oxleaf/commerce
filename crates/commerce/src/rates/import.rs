@@ -3,17 +3,20 @@
 //! `ImportExchangeRates`, which takes them as its input.
 //!
 //! The fetch is a separate step so that no database transaction stays open while the provider
-//! answers (decided 2026-12-10). C-05's daily task and command fetch first and then dispatch the
-//! import with the result.
+//! answers (decided 2026-12-10). [`import_now`], which the daily task and the command
+//! `commerce:exchange-rates-import` run, fetches first and then dispatches the import with the
+//! result.
 
 use laravel::time::Timestamp;
 use oxleaf::Error;
-use oxleaf::action::Outcome;
+use oxleaf::action::{Dispatcher, Outcome, Principal};
 use oxleaf_money::{Currency, Rate};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::{is_valid_rate, store_provider_rates};
+use crate::Commerce;
+use crate::events::ExchangeRatesImported;
 use crate::fx::ObservedRate;
 use crate::markets::CommerceSettings;
 use crate::messages;
@@ -106,6 +109,28 @@ pub(crate) async fn fetch_provider_rates(
     Ok(ImportExchangeRates { rates })
 }
 
+/// Imports the latest rates of the site's provider now: fetches them with
+/// [`fetch_provider_rates`], outside any transaction, then dispatches `ImportExchangeRates` with
+/// them as commerce itself (`Principal::extension::<Commerce>()`), so the audit entry's actor is
+/// `{ "kind": "extension", "namespace": "commerce" }` and its source `extension`.
+///
+/// It needs the app's context, which the console commands and the scheduler give.
+///
+/// # Errors
+///
+/// The `Unavailable` of [`fetch_provider_rates`], whose cause is already reported, then the errors
+/// of the dispatch; `Internal` when the settings or the dispatcher cannot be resolved.
+pub(crate) async fn import_now() -> Result<ImportedRates, Error> {
+    let settings = crate::reads::settings().await?;
+    let dispatcher = laravel::resolve::<Dispatcher>()
+        .await
+        .map_err(errors::internal)?;
+    let import = fetch_provider_rates(&settings).await?;
+    dispatcher
+        .dispatch(&Principal::extension::<Commerce>(), import)
+        .await
+}
+
 impl ImportExchangeRates {
     /// Checks every rate against the site's provider.
     ///
@@ -134,7 +159,8 @@ impl ImportExchangeRates {
     }
 
     /// Stores the rates with [`store_provider_rates`]. The audit target is the provider by name,
-    /// with no id, and its details the provider and the count: `{ "provider": "ecb", "count": 29 }`.
+    /// with no id, and its details the provider and the count:
+    /// `{ "provider": "ecb", "count": 29 }`.
     /// Without rates the import changes nothing, so it is then unchanged, with no audit entry.
     ///
     /// # Errors
@@ -164,12 +190,18 @@ impl ImportExchangeRates {
         if count == 0 {
             return Ok(Outcome::unchanged(imported));
         }
+        let event = ExchangeRatesImported {
+            meta: cx.event_meta(),
+            provider: name.to_owned(),
+            count,
+        };
         Ok(changed(
             imported,
             Target::ExchangeRate,
             None,
             name,
             json!({ "provider": name, "count": count }),
+            event,
         ))
     }
 }

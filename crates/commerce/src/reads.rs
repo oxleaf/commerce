@@ -1,0 +1,294 @@
+//! The reads of commerce as Oxleaf reads (spec `catalog.md` 12): each authorizes its principal
+//! (spec 10) and then runs the lookup of its module, which knows nothing of principals.
+//!
+//! The catalog and customer reads need an install-wide capability. A price list's reads need
+//! `commerce.prices.view` on at least one site of its markets, and the list read leaves out the
+//! lists of the markets the principal may not view (rule 10.1). The exchange rates are readable
+//! with `commerce.rates.manage` or with `commerce.prices.view` on any site (rule 10.2). The markets
+//! describe the site's code, so any principal may list them.
+
+use laravel::container::Inject;
+use oxleaf::Error;
+use oxleaf::action::{ErrorKind, ExtensionBuilder, Permission, Read, ReadCx, ReadMeta};
+use oxleaf::auth::{Capability, ExtensionCapability};
+use oxleaf::query::Page;
+use oxleaf::site::Site;
+use oxleaf_commerce_pricing::ResolvedPrice;
+
+use crate::access::{holds_on_any_site, require, sites_of_markets, viewable_markets};
+use crate::capabilities::{CATALOG_VIEW, CUSTOMERS_VIEW, PRICES_VIEW, RATES_MANAGE};
+use crate::catalog::reads::{OptionList, OptionListView, VariantGet, VariantList, VariantView};
+use crate::customers::reads::{
+    CompanyGet, CompanyList, CompanyView, CustomerGroupGet, CustomerGroupList, CustomerGroupView,
+};
+use crate::markets::{CommerceSettings, MarketList, MarketListView};
+use crate::ops::{OpCx, errors};
+use crate::prices::PriceListView;
+use crate::prices::reads::{PriceListGet, PriceListList, PriceListPrices, PriceView};
+use crate::prices::resolve::PriceResolve;
+use crate::rates::reads::{EffectiveRateView, ExchangeRateList};
+
+/// Registers every read of commerce with the extension.
+pub(crate) fn register(ext: &mut ExtensionBuilder) {
+    ext.read::<MarketList>()
+        .read::<OptionList>()
+        .read::<VariantList>()
+        .read::<VariantGet>()
+        .read::<CustomerGroupList>()
+        .read::<CustomerGroupGet>()
+        .read::<CompanyList>()
+        .read::<CompanyGet>()
+        .read::<PriceListList>()
+        .read::<PriceListGet>()
+        .read::<PriceListPrices>()
+        .read::<PriceResolve>()
+        .read::<ExchangeRateList>();
+}
+
+/// The permission of `capability`, for a read's `needs`.
+const fn needs(capability: ExtensionCapability) -> Permission {
+    Permission::Capability(Capability::Extension(capability))
+}
+
+/// Implements [`Read`] for the input `$input`: the `META` of the wire name, title, description and
+/// `needs`, with `user_only: false` and both transports (spec 10, rule 3, and 12), and `run` as
+/// `$body`, which sees the input as `$read` and the read's context as `$cx`.
+macro_rules! read {
+    (
+        $input:ident -> $output:ty,
+        $name:literal,
+        $title:literal,
+        $description:literal,
+        needs: [$($needs:expr),*],
+        |$read:ident, $cx:ident| $body:block
+    ) => {
+        impl Read for $input {
+            type Output = $output;
+            const META: ReadMeta = ReadMeta {
+                name: $name,
+                struct_name: stringify!($input),
+                title: $title,
+                description: $description,
+                needs: &[$(needs($needs)),*],
+                user_only: false,
+                cli: true,
+                mcp: true,
+            };
+
+            async fn run(self, $cx: &ReadCx<'_>) -> Result<$output, Error> {
+                let $read = self;
+                $body
+            }
+        }
+    };
+}
+
+read!(
+    MarketList -> MarketListView,
+    "commerce_market_list",
+    "List the markets",
+    "The markets of the site's commerce configuration, with their sites and currencies. Any \
+     principal may list them.",
+    needs: [],
+    |read, _cx| {
+        Ok(read.run(&*settings().await?))
+    }
+);
+
+read!(
+    OptionList -> OptionListView,
+    "commerce_option_list",
+    "List a leaf's options",
+    "The options of a purchasable leaf with their values, by position.",
+    needs: [CATALOG_VIEW],
+    |read, cx| {
+        require(cx, CATALOG_VIEW).await?;
+        read.run().await
+    }
+);
+
+read!(
+    VariantList -> Page<VariantView>,
+    "commerce_variant_list",
+    "List variants",
+    "A page of variants, filtered by leaf, status, sellability and a SKU prefix.",
+    needs: [CATALOG_VIEW],
+    |read, cx| {
+        require(cx, CATALOG_VIEW).await?;
+        read.run().await
+    }
+);
+
+read!(
+    VariantGet -> VariantView,
+    "commerce_variant_get",
+    "Get a variant",
+    "A variant with its option values and its version.",
+    needs: [CATALOG_VIEW],
+    |read, cx| {
+        require(cx, CATALOG_VIEW).await?;
+        read.run().await
+    }
+);
+
+read!(
+    CustomerGroupList -> Page<CustomerGroupView>,
+    "commerce_customer_group_list",
+    "List customer groups",
+    "A page of customer groups.",
+    needs: [CUSTOMERS_VIEW],
+    |read, cx| {
+        require(cx, CUSTOMERS_VIEW).await?;
+        read.run().await
+    }
+);
+
+read!(
+    CustomerGroupGet -> CustomerGroupView,
+    "commerce_customer_group_get",
+    "Get a customer group",
+    "A customer group with its version.",
+    needs: [CUSTOMERS_VIEW],
+    |read, cx| {
+        require(cx, CUSTOMERS_VIEW).await?;
+        read.run().await
+    }
+);
+
+read!(
+    CompanyList -> Page<CompanyView>,
+    "commerce_company_list",
+    "List companies",
+    "A page of companies, filtered by customer group.",
+    needs: [CUSTOMERS_VIEW],
+    |read, cx| {
+        require(cx, CUSTOMERS_VIEW).await?;
+        read.run().await
+    }
+);
+
+read!(
+    CompanyGet -> CompanyView,
+    "commerce_company_get",
+    "Get a company",
+    "A company with its customer group and its version.",
+    needs: [CUSTOMERS_VIEW],
+    |read, cx| {
+        require(cx, CUSTOMERS_VIEW).await?;
+        read.run().await
+    }
+);
+
+read!(
+    PriceListList -> Page<PriceListView>,
+    "commerce_price_list_list",
+    "List price lists",
+    "A page of the price lists the principal may view, filtered by kind, market, status and the \
+     moment they are in effect at.",
+    needs: [PRICES_VIEW],
+    |read, cx| {
+        let settings = settings().await?;
+        let visible = viewable_markets(cx.access(), cx.principal(), &settings).await?;
+        read.run(&visible).await
+    }
+);
+
+read!(
+    PriceListGet -> PriceListView,
+    "commerce_price_list_get",
+    "Get a price list",
+    "A price list with its markets, its offered currencies and its version.",
+    needs: [PRICES_VIEW],
+    |read, cx| {
+        let markets = read.markets().await?;
+        require_prices_view_on_any(cx, &sites_of_markets(&*settings().await?, &markets)).await?;
+        read.run().await
+    }
+);
+
+read!(
+    PriceListPrices -> Page<PriceView>,
+    "commerce_price_list_prices",
+    "List a price list's prices",
+    "A page of the stored prices of a price list, filtered by variant, currency and a SKU \
+     prefix.",
+    needs: [PRICES_VIEW],
+    |read, cx| {
+        let markets = read.markets().await?;
+        require_prices_view_on_any(cx, &sites_of_markets(&*settings().await?, &markets)).await?;
+        read.run().await
+    }
+);
+
+read!(
+    PriceResolve -> ResolvedPrice,
+    "commerce_price_resolve",
+    "Resolve a price",
+    "The unit price of a variant for a quantity, a currency, a market or site and a customer \
+     group or company, with how it was found.",
+    needs: [PRICES_VIEW],
+    |read, cx| {
+        let settings = settings().await?;
+        let market = read.market(&settings)?;
+        let sites: Vec<&str> = market.sites.iter().map(String::as_str).collect();
+        require_prices_view_on_any(cx, &sites).await?;
+        read.run(&op_cx(cx, &settings, PriceResolve::META.struct_name)).await
+    }
+);
+
+read!(
+    ExchangeRateList -> Page<EffectiveRateView>,
+    "commerce_exchange_rate_list",
+    "List exchange rates",
+    "The effective exchange rate of every stored pair, with its source, when it was observed, \
+     whether it is pinned and whether it is stale.",
+    needs: [PRICES_VIEW, RATES_MANAGE],
+    |read, cx| {
+        match require(cx, RATES_MANAGE).await {
+            Ok(()) => {}
+            Err(error) if error.kind == ErrorKind::PermissionDenied => {
+                let sites: Vec<&str> = cx.sites().sites().map(Site::handle).collect();
+                require_prices_view_on_any(cx, &sites).await?;
+            }
+            Err(error) => return Err(error),
+        }
+        let settings = settings().await?;
+        read.run(&op_cx(cx, &settings, ExchangeRateList::META.struct_name)).await
+    }
+);
+
+/// Checks that the principal of `cx` holds `commerce.prices.view` on at least one of `sites`.
+///
+/// # Errors
+///
+/// `PermissionDenied` with the permission `commerce.prices.view` and the site `null`, as no one
+/// site would be the right one to name; `Internal` or `Unavailable` when the database fails.
+async fn require_prices_view_on_any(cx: &ReadCx<'_>, sites: &[&str]) -> Result<(), Error> {
+    if holds_on_any_site(cx.access(), cx.principal(), PRICES_VIEW, sites).await? {
+        return Ok(());
+    }
+    // A per-site capability checked without a site is never held: core's own denial, site null...
+    cx.access()
+        .capability(cx.principal(), PRICES_VIEW.into(), None)
+        .await
+}
+
+/// The checked configuration, the container's singleton since boot.
+pub(crate) async fn settings() -> Result<Inject<CommerceSettings>, Error> {
+    laravel::resolve::<CommerceSettings>()
+        .await
+        .map_err(errors::internal)
+}
+
+/// The context of an operation that a read runs, for the read `action`: the read's now, its
+/// principal's actor and source, and its committed storage.
+fn op_cx<'a>(cx: &'a ReadCx<'_>, settings: &'a CommerceSettings, action: &'static str) -> OpCx<'a> {
+    OpCx {
+        now: cx.now(),
+        actor: *cx.principal().actor(),
+        source: cx.principal().source(),
+        action,
+        storage: cx.storage(),
+        settings,
+    }
+}
