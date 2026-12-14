@@ -34,6 +34,15 @@ Issues are not for feature requests or support questions.
   closed.
 - Keep one change per pull request. A refactor goes in a pull request of its own.
 
+## Branches and releases
+
+- `main` is the only long-lived branch. Fork the repository, work on a short-lived branch
+  (`fix/…`, `feature/…` or `chore/…`), and open your pull request against `main`.
+- A pull request lands with a merge commit once CI is green and a maintainer has approved it. Only
+  the maintainers merge.
+- Releases are [SemVer](https://semver.org) tags on `main`: `v0.1.0-alpha.1`, then `-beta.1`, then
+  `v0.1.0`.
+
 ## Set up
 
 The repository pins its tools: Rust in `rust-toolchain.toml` ([rustup](https://rustup.rs)
