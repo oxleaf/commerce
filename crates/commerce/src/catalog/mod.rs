@@ -1,13 +1,15 @@
 //! Options and variants (spec `catalog.md` 5): the writes `CreateOption`, `UpdateOption`,
 //! `DeleteOption` ([`options`]), `CreateVariant`, `UpdateVariant`, `ReorderVariants`,
 //! `ArchiveVariant`, `UnarchiveVariant` ([`variants`]) and the reads `commerce_option_list`,
-//! `commerce_variant_list` and `commerce_variant_get` ([`reads`]).
+//! `commerce_variant_list` and `commerce_variant_get` ([`reads`]); and `SyncLeafVariants`
+//! ([`lifecycle`]), with which variants follow their leaf through the trash (spec 13).
 //!
 //! Each write checks its input in `validate` and checks it again in `execute`, inside the same
 //! transaction, before it writes: `validate` writes nothing, and `execute` never trusts that it
 //! ran. An update writes only when the stored `version` still is the input's `base_version`, so of
 //! two concurrent writers the second gets `StaleVersion` (spec 5.2, rule 7).
 
+pub(crate) mod lifecycle;
 pub(crate) mod options;
 pub(crate) mod reads;
 pub(crate) mod variants;
@@ -20,7 +22,7 @@ use oxleaf::Error;
 use oxleaf::id::LeafId;
 use oxleaf::storage::Version;
 
-use crate::models::{OptionValue, ProductOption, Variant, VariantStatus};
+use crate::models::{LeafState, OptionValue, ProductOption, Variant, VariantStatus};
 use crate::ops::errors;
 use crate::ops::input::{check_base, stored_version};
 
@@ -168,6 +170,17 @@ pub(crate) async fn variants_of(leaf: Uuid) -> Result<Vec<Variant>, Error> {
         .get()
         .await
         .map_err(db_failed)
+}
+
+/// The leaves that have a variant whose stored `leaf_state` is `state`.
+pub(crate) async fn leaves_with(state: LeafState) -> Result<BTreeSet<Uuid>, Error> {
+    let leaves: Vec<Uuid> = Variant::query()
+        .use_write_connection()
+        .filter(Variant::leaf_state.eq(state))
+        .pluck(Variant::leaf_id)
+        .await
+        .map_err(db_failed)?;
+    Ok(leaves.into_iter().collect())
 }
 
 /// The option values of each of the variants `ids`.

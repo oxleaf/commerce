@@ -10,6 +10,8 @@ pub(crate) const OPTION_DELETED: &str = "commerce.option_deleted";
 pub(crate) const VARIANT_ARCHIVED: &str = "commerce.variant_archived";
 /// `UnarchiveVariant`.
 pub(crate) const VARIANT_UNARCHIVED: &str = "commerce.variant_unarchived";
+/// `SyncLeafVariants`.
+pub(crate) const LEAF_VARIANTS_SYNCED: &str = "commerce.leaf_variants_synced";
 /// `DeleteCustomerGroup`.
 pub(crate) const CUSTOMER_GROUP_DELETED: &str = "commerce.customer_group_deleted";
 /// `DeleteCompany`.
@@ -28,13 +30,18 @@ pub(crate) const EXCHANGE_RATES_IMPORTED: &str = "commerce.exchange_rates_import
 pub(crate) const MARKETS_PRUNED: &str = "commerce.markets_pruned";
 
 /// Every code with its English and Dutch text.
-const CODES: [(&str, &str, &str); 11] = [
+const CODES: [(&str, &str, &str); 12] = [
     (OPTION_DELETED, "Option deleted", "Optie verwijderd"),
     (VARIANT_ARCHIVED, "Variant archived", "Variant gearchiveerd"),
     (
         VARIANT_UNARCHIVED,
         "Variant unarchived",
         "Variant uit het archief gehaald",
+    ),
+    (
+        LEAF_VARIANTS_SYNCED,
+        "Variants followed their leaf",
+        "Varianten volgden hun leaf",
     ),
     (
         CUSTOMER_GROUP_DELETED,

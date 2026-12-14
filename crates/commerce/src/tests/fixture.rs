@@ -178,7 +178,7 @@ pub(crate) async fn commerce_access() -> (TestApp, [PriceListView; 4]) {
 }
 
 /// The names of commerce's events (spec 11), which [`listen`] records.
-pub(crate) const COMMERCE_EVENTS: [&str; 21] = [
+pub(crate) const COMMERCE_EVENTS: [&str; 22] = [
     "OptionCreated",
     "OptionUpdated",
     "OptionDeleted",
@@ -200,6 +200,7 @@ pub(crate) const COMMERCE_EVENTS: [&str; 21] = [
     "ExchangeRateSet",
     "ExchangeRateCleared",
     "ExchangeRatesImported",
+    "LeafVariantsSynced",
 ];
 
 /// The commerce events an app emitted after its commits, in emission order, by name with their
@@ -376,11 +377,16 @@ pub(crate) async fn fake_ecb(
 
 /// Seeds `product.hoodie`, the purchasable leaf of spec 15, on `demo-en` under the data root.
 pub(crate) async fn hoodie(app: &TestApp) {
+    hoodie_under(app, None).await;
+}
+
+/// Seeds `product.hoodie` on `demo-en` under `parent`, or under the data root when `None`.
+async fn hoodie_under(app: &TestApp, parent: Option<&str>) {
     app.seed()
         .leaf(
             "product.hoodie",
             "product",
-            None,
+            parent,
             "demo-en",
             "hoodie",
             json!({ "title": "Hoodie" }),
@@ -397,6 +403,34 @@ pub(crate) async fn hoodie(app: &TestApp) {
 /// Panics when an operation fails.
 pub(crate) async fn hoodie_with_variants(app: &TestApp) {
     hoodie(app).await;
+    hoodie_variants(app).await;
+}
+
+/// Seeds the leaf `product.range` on `demo-en` under the data root, a `Product` without variants,
+/// with `product.hoodie` and its variants of [`hoodie_with_variants`] under it.
+///
+/// # Panics
+///
+/// Panics when an operation fails.
+pub(crate) async fn hoodie_in_range(app: &TestApp) {
+    app.seed()
+        .leaf(
+            "product.range",
+            "product",
+            None,
+            "demo-en",
+            "range",
+            json!({ "title": "Range" }),
+            By::User("user.ada"),
+        )
+        .await;
+    hoodie_under(app, Some("product.range")).await;
+    hoodie_variants(app).await;
+}
+
+/// The option `colour` and the variants `HO-RED` and `HO-BLUE` of [`hoodie_with_variants`] on the
+/// seeded `product.hoodie`.
+async fn hoodie_variants(app: &TestApp) {
     let leaf = app.id("product.hoodie");
     dispatch!(
         app,

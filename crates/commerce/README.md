@@ -108,6 +108,31 @@ stored with the source `provider:<name>`. A failed fetch stores nothing, keeps t
 rates as they were and is reported once through the framework's error reporting; the command
 then exits 1, and the scheduler marks the task failed with its own report on top.
 
+### Following the leaf lifecycle
+
+The variants of a purchasable leaf follow it through core's trash (spec 13). Commerce listens to
+core's `LeafTrashed`, `LeafRestored`, `LeafPurged` and `TrashEmptied` and dispatches
+`commerce_leaf_variants_sync` as commerce itself, for the leaf and every descendant that moved
+with it, except on a purge:
+
+| Core event | Effect on the variants |
+|---|---|
+| `LeafTrashed` | `leaf_state: trashed`; they stop being sellable |
+| `LeafRestored` | `leaf_state: present`; sellable again when active |
+| `LeafPurged`, each leaf item of `TrashEmptied` | `status: archived`, `leaf_state: trashed`; their prices stay |
+
+A purge archives only the variants of the leaves its event names. Core's events name only the
+root of what moved, and an empty answer from core's storage can also mean that a leaf's site group
+is no longer configured, so the variants of a purged leaf's descendants stay trashed, and so
+unsellable, rather than archived on a guess.
+
+The listeners run inline after core's commit, so the variants are in step when core's action
+returns. Each change is audited as `commerce.leaf_variants_synced` and emits `LeafVariantsSynced`;
+an event that touches no variant leaves no trace. The sync action is no command and no MCP tool,
+and only commerce's own principal may run it. A failed sync is reported through the framework's
+error reporting and not returned to the event bus: core's action stays as it was, and the event's
+later listeners, the site's and other extensions', still run.
+
 ### Events
 
 Each action emits one event after its commit, a public struct of `oxleaf_commerce::events` named
