@@ -2592,6 +2592,8 @@ checksum = "7e036b411754132fd6b74e94b74e9a13c5cf606fa93d1885c35860d3060820b1"
 [[package]]
 name = "oxleaf"
 version = "0.1.0-alpha.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "023bb31587bf9805b89d1a693a03f18bf77dd69c5e4f3011cee53c87033251ee"
 dependencies = [
  "argon2",
  "async-trait",
@@ -2622,7 +2624,7 @@ dependencies = [
 
 [[package]]
 name = "oxleaf-commerce"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "async-trait",
  "laravel-rust",
@@ -2640,7 +2642,7 @@ dependencies = [
 
 [[package]]
 name = "oxleaf-commerce-pricing"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "jiff 1.1.0",
  "oxleaf-money",
@@ -2655,6 +2657,8 @@ dependencies = [
 [[package]]
 name = "oxleaf-macros"
 version = "0.1.0-alpha.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cb9f2d86de64183deee03821a1077751c7421673b40274dd552f6e0686fee5fa"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2663,12 +2667,12 @@ dependencies = [
 
 [[package]]
 name = "oxleaf-money"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
+source = "git+https://github.com/oxleaf/money?tag=v0.1.0-alpha.1#00931c4c1ea126a95f4f43b6d541f56f0b41e553"
 dependencies = [
  "rust_decimal",
  "schemars",
  "serde",
- "serde_json",
  "thiserror",
 ]
 

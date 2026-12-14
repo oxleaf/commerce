@@ -55,9 +55,18 @@ Claude Code sessions run it automatically through the SessionStart hook in
 
 | Crate | Path | Rule |
 |---|---|---|
-| `oxleaf-money` | `crates/money` | Money, currencies, rates, rounding. No IO, no framework, no dependency on another crate of this workspace and no workspace inheritance, so it can move to its own repository (`oxleaf/money`) unchanged |
 | `oxleaf-commerce-pricing` | `crates/commerce-pricing` | Pure calculations: price resolution, rate selection, later tax and discounts. No IO: no `oxleaf`, `laravel`, `tokio`, HTTP client or clock |
 | `oxleaf-commerce` | `crates/commerce` | The Laravel Rust package that plugs commerce into Oxleaf |
+
+Money, currencies and rounding are `oxleaf-money` in its own repository
+([`oxleaf/money`](https://github.com/oxleaf/money), its own version line), a git dependency at its
+tag. A change there is made and tagged in that repository first.
+
+**Versions (R-01):** `oxleaf` is the published crate (`oxleaf = "0.1.0-alpha.2"`), and
+`Cargo.lock`, committed, holds what a site installs. Dependency requirements are carets of the
+locked version written in full (`1.43.0`), as core's `harness.md` 2 rule 2; the workspace's own
+crates are `=x.y.z` with a `path`. `sh scripts/check-core-main.sh` and CI's `core-main` job build
+against core's `main` in `../oxleaf`: a break there is followed, never hidden.
 
 ## The package crate
 
@@ -96,6 +105,7 @@ Before you finish a change, run these and fix what they report (CI runs the same
 
 ```shell
 cargo fmt --all
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+sh scripts/check-core-main.sh
 ```

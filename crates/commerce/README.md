@@ -6,7 +6,15 @@ tables, configuration, actions, reads, capabilities, events and the daily rate i
 
 ## Installing
 
-Add the crate next to `oxleaf`, then install commerce with two lines:
+Add the crate next to `oxleaf` (the first alpha installs from its git tag):
+
+```toml
+[dependencies]
+oxleaf = "0.1.0-alpha.2"
+oxleaf-commerce = { git = "https://github.com/oxleaf/commerce", tag = "v0.1.0-alpha.1" }
+```
+
+Then install commerce with two lines:
 
 ```rust
 // src/oxleaf.rs, in configure
@@ -29,15 +37,29 @@ providers.add(oxleaf_commerce::CommerceServiceProvider::new(|c| {
 `Market` is `oxleaf_commerce::Market`, `EcbProvider` is `oxleaf_commerce::fx::EcbProvider` and
 `Label` is `oxleaf::schema::Label`.
 
+A purchasable type is one of the site's own content types, and it needs a place in the tree: a
+content type that may hold it as a child (`#[content_type(children(Page, Product))]` on `Page`),
+or leaves of it cannot be created.
+
+A site that checks its sources with `cargo deny` (the starter kit does, with `unknown-git =
+"deny"`) allows the two git repositories of the alpha in `deny.toml`:
+
+```toml
+[sources]
+allow-git = ["https://github.com/oxleaf/commerce", "https://github.com/oxleaf/money"]
+```
+
 Commerce's migrations run with the site's own: `migrate` creates the `commerce_` tables.
 
 ## What commerce registers
 
 `Commerce` registers everything under the namespace `commerce`; `extension_list` shows it.
 
-- **Actions** (spec 11): 21 writes, such as `commerce_variant_create` and `commerce_prices_set`.
-  Each is a generated command (`oxleaf:commerce-variant:create`) and an MCP tool of the same
-  name, and none is user only, so agent tokens may write. The four deletes are destructive.
+- **Actions** (spec 11): 23 writes, such as `commerce_variant_create` and `commerce_prices_set`.
+  Each but one is a generated command (`oxleaf:commerce-variant:create`) and an MCP tool of the
+  same name, and none is user only, so agent tokens may write. The four deletes and
+  `commerce_markets_prune` are destructive. `commerce_leaf_variants_sync` is neither a command nor
+  a tool: only commerce itself runs it, from its listeners.
 - **Reads** (spec 12): 13 reads, such as `commerce_variant_list` and `commerce_price_resolve`,
   each a command and an MCP tool too.
 - **Capabilities, audit codes and target kinds**: see below; the audit log names commerce's
@@ -208,4 +230,5 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-`oxleaf` is a path dependency on the cms checkout next to this repository (`../oxleaf`).
+`oxleaf` is the published crate; `sh scripts/check-core-main.sh` in the repository runs the same
+checks against core's `main` in the cms checkout next to it (`../oxleaf`).

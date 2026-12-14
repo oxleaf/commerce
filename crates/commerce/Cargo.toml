@@ -6,6 +6,7 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 repository.workspace = true
+license.workspace = true
 readme = "README.md"
 # Every file a site compiles: `migrations!` reads database/migrations when the site builds.
 include = ["src/**", "database/migrations/**", "build.rs", "Cargo.toml", "README.md"]
