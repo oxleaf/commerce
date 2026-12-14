@@ -32,10 +32,10 @@ Claude Code sessions run it automatically through the SessionStart hook in
 ## Sessions and workflows
 
 - Start Claude Code in this repository with `claude --add-dir ../oxleaf`, which gives access to
-  the workbench and core files. The Laravel Rust skills of core are symlinked into
-  `.agents/skills/` (`../../../oxleaf/.agents/skills/<name>`), so Claude Code and Codex load them
-  here too, from the one copy core keeps up to date; never copy them. The links need the
-  sibling layout of the README.
+  the workbench and core files. The Laravel Rust skills come from `laravel/rust` at the tag of
+  the `laravel-rust` version (`skills-lock.json`), the same tag core uses; on a framework bump,
+  run `npx skills add laravel/rust#vX.Y.Z -p -s '*' --no-telemetry` here and in core. The
+  standard set of every Oxleaf repository is in the README of `oxleaf/skills`.
 - `rust-best-practices` (Apollo GraphQL, `.agents/skills/`, pinned in `skills-lock.json`; update
   with `npx skills update`) applies to all Rust code here. Where it differs from the framework
   docs, the specs or an AC convention (one test per AC with the spec's exact values), those win,
@@ -87,8 +87,9 @@ core renders.
   application built with `for_testing` and in-memory SQLite. The operation and AC tests live in
   `crates/commerce/src/tests/`, because the operations are crate-private, on
   `oxleaf::testing::TestApp` (SQLite, or Postgres through `OXLEAF_TEST_DB`).
-- **Skills:** `.agents/skills/` (linked from `.claude/skills/`) holds `adding-migrations`,
-  `adding-commands` and `adding-configuration` for this crate.
+- **Skills:** `.agents/skills/` holds `adding-migrations`, `adding-commands` and
+  `adding-configuration` for this crate, beside the pinned ones; `.claude/skills/` links each skill.
+  Follow `git-conventions` (from `oxleaf/skills`) for branches, commits and pull requests.
 
 ## Checks
 
