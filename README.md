@@ -8,8 +8,15 @@
 <h3 align="center">Commerce for Oxleaf.</h3>
 
 <p align="center">
+  <a href="https://oxleaf.dev">Website</a> ·
   <a href="https://github.com/oxleaf/cms">Oxleaf CMS</a> ·
-  <a href="https://github.com/oxleaf/commerce/issues/new">Report an issue</a>
+  <a href="CONTRIBUTING.md">Contributing</a> ·
+  <a href="https://github.com/oxleaf/commerce/issues/new/choose">Report an issue</a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/oxleaf/commerce/actions/workflows/tests.yml"><img src="https://github.com/oxleaf/commerce/actions/workflows/tests.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-4A2416" alt="MIT license"></a>
 </p>
 
 ## About Oxleaf Commerce

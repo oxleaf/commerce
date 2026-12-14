@@ -1,0 +1,17 @@
+# Keeps the pinned GitHub Actions up to date: one grouped pull request a week, for releases that
+# are at least a week old.
+
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      github-actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci
+      include: scope
