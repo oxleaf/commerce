@@ -40,9 +40,8 @@ Claude Code sessions run it automatically through the SessionStart hook in
   with `npx skills update`) applies to all Rust code here. Where it differs from the framework
   docs, the specs or an AC convention (one test per AC with the spec's exact values), those win,
   as in core.
-- `docs-path.mjs` of `writing-laravel-rust-apps` reads `cargo metadata` of the directory it runs
-  in. Until `oxleaf-commerce` depends on laravel-rust, run it from core:
-  `(cd ../oxleaf && node .agents/skills/writing-laravel-rust-apps/scripts/docs-path.mjs)`.
+- `docs-path.mjs` of `writing-laravel-rust-apps` prints the docs of the laravel-rust version in this
+  repository's `Cargo.lock`: `node .agents/skills/writing-laravel-rust-apps/scripts/docs-path.mjs`.
 - Workflows load only from `.claude/workflows/` of the directory a session starts in, so
   `../oxleaf`'s `oxleaf-*` workflows are not available here, and must never be run for commerce:
   they build core and commit on `main` of `oxleaf/cms`.
@@ -62,7 +61,7 @@ Money, currencies and rounding are `oxleaf-money` in its own repository
 ([`oxleaf/money`](https://github.com/oxleaf/money), its own version line), a git dependency at its
 tag. A change there is made and tagged in that repository first.
 
-**Versions (R-01):** `oxleaf` is the published crate (`oxleaf = "0.1.0-alpha.2"`), and
+**Versions (R-01):** `oxleaf` is the published crate (`oxleaf = "0.1.0-alpha.3"`), and
 `Cargo.lock`, committed, holds what a site installs. Dependency requirements are carets of the
 locked version written in full (`1.43.0`), as core's `harness.md` 2 rule 2; the workspace's own
 crates are `=x.y.z` with a `path`. `sh scripts/check-core-main.sh` and CI's `core-main` job build
