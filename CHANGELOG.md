@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.0-alpha.2
+
+- On crates.io: `oxleaf-commerce = "0.1.0-alpha.2"`, with `oxleaf-commerce-pricing` and `oxleaf-money`
+  from crates.io too, so a site that checks its sources with `cargo deny` needs no git exception.
+  The code is that of `0.1.0-alpha.1`.
+- `serde_json` 1.0.157, past its advisories.
+
 ## 0.1.0-alpha.1
 
 The first alpha: block 1, the catalogue and its prices, headless, through Oxleaf's CLI and MCP.
