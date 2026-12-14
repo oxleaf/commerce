@@ -22,7 +22,7 @@ oxleaf-money = { git = "https://github.com/oxleaf/money", tag = "v0.1.0-alpha.1"
 # commerce forces none on it. Without a driver `oxleaf` does not compile, so the workspace builds
 # through its test targets (which enable `testing`): `cargo clippy --all-targets` and `cargo test`,
 # never a plain `cargo build` or `check`.
-oxleaf = { version = "0.1.0-alpha.2", default-features = false }
+oxleaf = { version = "0.1.0-alpha.3", default-features = false }
 # The framework, at the version core pins (=0.3.0). Each crate enables only the features it uses.
 laravel-rust = { version = "0.3.0", default-features = false }
 # Instants (`at`, `observed_at`): the type `laravel::time::Timestamp` re-exports (laravel-rust 0.3.0

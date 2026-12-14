@@ -10,7 +10,7 @@ Add the crate next to `oxleaf` (the first alpha installs from its git tag):
 
 ```toml
 [dependencies]
-oxleaf = "0.1.0-alpha.2"
+oxleaf = "0.1.0-alpha.3"
 oxleaf-commerce = { git = "https://github.com/oxleaf/commerce", tag = "v0.1.0-alpha.1" }
 ```
 

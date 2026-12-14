@@ -2591,9 +2591,9 @@ checksum = "7e036b411754132fd6b74e94b74e9a13c5cf606fa93d1885c35860d3060820b1"
 
 [[package]]
 name = "oxleaf"
-version = "0.1.0-alpha.2"
+version = "0.1.0-alpha.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "023bb31587bf9805b89d1a693a03f18bf77dd69c5e4f3011cee53c87033251ee"
+checksum = "137c3c7a1fc86802de150a6a33562f892268695a3b83232a44817324441b3499"
 dependencies = [
  "argon2",
  "async-trait",
@@ -2656,9 +2656,9 @@ dependencies = [
 
 [[package]]
 name = "oxleaf-macros"
-version = "0.1.0-alpha.2"
+version = "0.1.0-alpha.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cb9f2d86de64183deee03821a1077751c7421673b40274dd552f6e0686fee5fa"
+checksum = "5680c609284912a4536981b137c3fa316a0035d56f7fbafa5a465b550f916e66"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2668,7 +2668,7 @@ dependencies = [
 [[package]]
 name = "oxleaf-money"
 version = "0.1.0-alpha.1"
-source = "git+https://github.com/oxleaf/money?tag=v0.1.0-alpha.1#00931c4c1ea126a95f4f43b6d541f56f0b41e553"
+source = "git+https://github.com/oxleaf/money?tag=v0.1.0-alpha.1#34549b3457c5d7b444403f47fbf05b8dbc39a5c4"
 dependencies = [
  "rust_decimal",
  "schemars",
