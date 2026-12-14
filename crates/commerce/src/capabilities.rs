@@ -1,4 +1,4 @@
-//! The capabilities of commerce (spec `catalog.md` 10).
+//! The capabilities of commerce.
 //!
 //! A site's own roles hold them, as every key Oxleaf knows: commerce declares no roles, and by
 //! default only the administrator holds them. Catalog, customers and rates are install-wide;
@@ -46,8 +46,7 @@ pub const CUSTOMERS_VIEW: ExtensionCapability =
 pub const CUSTOMERS_MANAGE: ExtensionCapability =
     ExtensionCapability::install("commerce.customers.manage").token_with(LeafAction::Edit);
 
-/// Every capability of commerce, in the order of spec 10: a role that holds all of them manages
-/// the whole shop.
+/// Every capability of commerce: a role that holds all of them manages the whole shop.
 pub const ALL: [ExtensionCapability; 7] = [
     CATALOG_VIEW,
     CATALOG_MANAGE,
@@ -58,7 +57,7 @@ pub const ALL: [ExtensionCapability; 7] = [
     CUSTOMERS_MANAGE,
 ];
 
-/// The English and Dutch label of each capability of [`ALL`], in its order (spec 10, rule 4).
+/// The English and Dutch label of each capability of [`ALL`], in its order.
 const LABELS: [(&str, &str); 7] = [
     ("View the catalog", "Catalogus bekijken"),
     ("Manage the catalog", "Catalogus beheren"),
@@ -86,7 +85,7 @@ pub(crate) fn labelled() -> impl Iterator<Item = (ExtensionCapability, Label)> {
 mod tests {
     use super::*;
 
-    /// A capability as spec 10's table has it: key, `site` or `install`, and the token scope.
+    /// A capability as a table row: key, `site` or `install`, and the token scope.
     fn row(capability: ExtensionCapability) -> (&'static str, &'static str, Option<LeafAction>) {
         let scope = if capability.is_scoped() {
             "site"

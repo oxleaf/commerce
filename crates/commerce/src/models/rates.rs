@@ -1,4 +1,4 @@
-//! Exchange rates (spec catalog.md 8.1).
+//! Exchange rates.
 
 use laravel::model::model;
 use laravel::str::Uuid;
@@ -10,7 +10,7 @@ use laravel::time::Timestamp;
 pub(crate) struct ExchangeRate {
     pub(crate) id: Uuid,
     /// The insertion order, assigned by the database: of two rates observed at once, the one with
-    /// the higher `seq` was stored last and wins (spec 8.1, rule 4).
+    /// the higher `seq` was stored last and wins.
     #[default]
     pub(crate) seq: i64,
     pub(crate) base: String,

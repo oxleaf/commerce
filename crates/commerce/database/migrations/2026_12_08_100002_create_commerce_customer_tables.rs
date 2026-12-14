@@ -1,4 +1,4 @@
-//! `commerce_customer_groups` and `commerce_companies` (spec catalog.md 6).
+//! `commerce_customer_groups` and `commerce_companies`.
 //!
 //! A group that a company uses cannot be deleted (`InUse`); the foreign key refuses it as well.
 

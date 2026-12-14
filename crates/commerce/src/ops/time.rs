@@ -1,6 +1,6 @@
-//! The JSON form of a time, as core writes and reads it (core `architecture.md`, Time; spec
-//! `catalog.md` 9.2): an RFC 3339 string in UTC with the `Z` suffix, without a fraction for a whole
-//! second and with exactly three fraction digits otherwise. Any RFC 3339 offset reads, as UTC.
+//! The JSON form of a time, as core writes and reads it: an RFC 3339 string in UTC with the `Z`
+//! suffix, without a fraction for a whole second and with exactly three fraction digits otherwise.
+//! Any RFC 3339 offset reads, as UTC.
 //!
 //! Core keeps its own helpers (`oxleaf::time`) crate-private, so these repeat them for the views
 //! and inputs of commerce: `#[serde(serialize_with = "crate::ops::time::serialize")]` and the

@@ -1,5 +1,5 @@
-//! The option writes (spec `catalog.md` 5.2 and 11): `CreateOption`, `UpdateOption` and
-//! `DeleteOption`. An option's values are managed inside `CreateOption` and `UpdateOption`.
+//! The option writes: `CreateOption`, `UpdateOption` and `DeleteOption`. An option's values are
+//! managed inside `CreateOption` and `UpdateOption`.
 
 use std::collections::BTreeSet;
 
@@ -40,7 +40,7 @@ pub(crate) struct ValueInput {
 /// with its values in order. It comes after the leaf's other options.
 ///
 /// Every variant the leaf already has gets the option's first value, so each variant keeps one
-/// value of every option and no two get the same combination (spec 5.2, rule 3).
+/// value of every option and no two get the same combination.
 #[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct CreateOption {
@@ -65,7 +65,7 @@ pub(crate) struct UpdateOption {
 }
 
 /// The input of `commerce_option_delete`. Allowed only while the option's leaf has at most one
-/// variant that is not archived; the variants lose their value of it (spec 5.2, rule 4).
+/// variant that is not archived; the variants lose their value of it.
 #[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DeleteOption {
@@ -292,7 +292,8 @@ impl UpdateOption {
 }
 
 impl DeleteOption {
-    /// Checks the option, its version and rule 4 of spec 5.2.
+    /// Checks the option, its version, and that its leaf has at most one variant that is not
+    /// archived.
     ///
     /// # Errors
     ///

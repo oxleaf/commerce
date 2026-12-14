@@ -1,4 +1,4 @@
-//! The acceptance tests of spec `catalog.md` 13 on the `catalog` fixture: core trashes, restores
+//! The acceptance tests of the leaf lifecycle on the `catalog` fixture: core trashes, restores
 //! and purges a leaf through its own actions, and commerce's listeners make the leaf's variants
 //! follow it before core's dispatch returns.
 

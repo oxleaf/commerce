@@ -1,6 +1,6 @@
-//! The read `commerce_price_resolve` (spec `catalog.md` 9 and 12): loads the price lists with the
-//! variant's prices and the exchange rates, and lets
-//! [`oxleaf_commerce_pricing::resolve_price`] choose and explain the price.
+//! The read `commerce_price_resolve`: loads the price lists with the variant's prices and the
+//! exchange rates, and lets [`oxleaf_commerce_pricing::resolve_price`] choose and explain the
+//! price.
 
 use laravel::time::Timestamp;
 use oxleaf::Error;
@@ -50,8 +50,8 @@ fn one() -> Quantity {
 }
 
 impl PriceResolve {
-    /// The resolved price with its explanation (spec 9.2), from the lists of `scope`: those the
-    /// caller may view.
+    /// The resolved price with its explanation, from the lists of `scope`: those the caller may
+    /// view.
     ///
     /// # Errors
     ///
@@ -140,9 +140,9 @@ impl PriceResolve {
     }
 }
 
-/// `NotFound` with the resource `price` when no list gives a price (spec 9.1, rule 5). Core's
-/// `not_found` payload has no `details` yet, so the lists passed over and their reasons are in the
-/// message: `There is no price. The lists passed over: retail (default): no_rate.`.
+/// `NotFound` with the resource `price` when no list gives a price. Core's `not_found` payload has
+/// no `details` yet, so the lists passed over and their reasons are in the message:
+/// `There is no price. The lists passed over: retail (default): no_rate.`.
 fn no_price_found(no_price: &NoPrice) -> Error {
     let mut message = "There is no price.".to_owned();
     let passed_over: Vec<String> = no_price

@@ -1,8 +1,8 @@
-//! `SyncLeafVariants` (spec `catalog.md` 13) on the `catalog` fixture, run as commerce's own
-//! principal after core moved a leaf into the trash, out of it or purged it: its state changes,
-//! audit, idempotence, and the reconcile of descendants. Core's lifecycle events are faked here,
-//! so commerce's listeners stay out of the way and each test runs the sync itself; the
-//! acceptance tests through the listeners are in `ac_lifecycle`.
+//! `SyncLeafVariants` on the `catalog` fixture, run as commerce's own principal after core moved a
+//! leaf into the trash, out of it or purged it: its state changes, audit, idempotence, and the
+//! reconcile of descendants. Core's lifecycle events are faked here, so commerce's listeners stay
+//! out of the way and each test runs the sync itself; the acceptance tests through the listeners
+//! are in `ac_lifecycle`.
 
 use std::time::Duration;
 
@@ -332,7 +332,7 @@ async fn the_variants_of_a_restored_leaf_become_present_and_sellable_again() {
 }
 
 /// A restore that brought back no descendants (`child_count` 0) syncs only its own leaf: it does
-/// not scan the other trashed variants (decided 2026-12-14).
+/// not scan the other trashed variants.
 #[laravel::test]
 async fn a_restore_without_descendants_syncs_only_its_own_leaf() {
     let (app, _events) = catalog().await;

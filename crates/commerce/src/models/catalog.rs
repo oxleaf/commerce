@@ -1,4 +1,4 @@
-//! Options and variants (spec catalog.md 5.1).
+//! Options and variants.
 
 use laravel::db;
 use laravel::model::model;
@@ -56,7 +56,7 @@ pub(crate) struct Variant {
     pub(crate) updated_at: Timestamp,
 }
 
-/// Whether a variant is for sale. A variant is never deleted: it is archived (spec 5.2, rule 5).
+/// Whether a variant is for sale. A variant is never deleted: it is archived.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum VariantStatus {
@@ -65,7 +65,7 @@ pub(crate) enum VariantStatus {
     Archived,
 }
 
-/// Whether a variant's leaf is in the trash, which commerce follows from core's events (spec 13).
+/// Whether a variant's leaf is in the trash, which commerce follows from core's events.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum LeafState {

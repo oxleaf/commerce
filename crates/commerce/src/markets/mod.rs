@@ -1,5 +1,4 @@
-//! What a site configures in code: its purchasable content types and its markets (spec
-//! `catalog.md` 4).
+//! What a site configures in code: its purchasable content types and its markets.
 //!
 //! A site describes them with a [`CommerceBuilder`] in the closure of
 //! [`crate::CommerceServiceProvider::new`]. At boot, [`check`] turns the builder into the
@@ -130,7 +129,7 @@ impl CommerceBuilder {
     }
 
     /// Picks the provider whose rates are imported and are the legs of cross rates. Without this
-    /// call it is [`EcbProvider`] (spec 8.2, TC-CAT-04). Its name must match `^[a-z][a-z0-9_]*$`.
+    /// call it is [`EcbProvider`]. Its name must match `^[a-z][a-z0-9_]*$`.
     pub fn rate_provider(&mut self, provider: impl RateProvider) -> &mut Self {
         self.rate_provider = SharedProvider(Arc::new(provider));
         self

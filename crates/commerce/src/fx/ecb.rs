@@ -1,4 +1,4 @@
-//! The European Central Bank's daily reference rates (spec `catalog.md` 8.2).
+//! The European Central Bank's daily reference rates.
 
 use super::{ObservedRate, ProviderError, RateProvider};
 use laravel::http::client;
@@ -13,7 +13,7 @@ use serde::de::value::StrDeserializer;
 use std::time::Duration;
 
 /// The European Central Bank's daily reference rates, with base EUR: commerce's provider unless a
-/// site picks another (spec 8.2, TC-CAT-04).
+/// site picks another.
 #[derive(Clone, Debug, Default)]
 #[non_exhaustive]
 pub struct EcbProvider {}

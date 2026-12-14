@@ -1,7 +1,7 @@
-//! Customer groups and companies (spec `catalog.md` 6): the writes `CreateCustomerGroup`,
-//! `UpdateCustomerGroup`, `DeleteCustomerGroup` ([`groups`]), `CreateCompany`, `UpdateCompany`,
-//! `DeleteCompany` ([`companies`]) and the reads `commerce_customer_group_list`,
-//! `commerce_customer_group_get`, `commerce_company_list` and `commerce_company_get` ([`reads`]).
+//! Customer groups and companies: the writes `CreateCustomerGroup`, `UpdateCustomerGroup`,
+//! `DeleteCustomerGroup` ([`groups`]), `CreateCompany`, `UpdateCompany`, `DeleteCompany`
+//! ([`companies`]) and the reads `commerce_customer_group_list`, `commerce_customer_group_get`,
+//! `commerce_company_list` and `commerce_company_get` ([`reads`]).
 //!
 //! Each write checks its input in `validate` and checks it again in `execute`, inside the same
 //! transaction, before it writes. An update or delete writes only when the stored `version` still

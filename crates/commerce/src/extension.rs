@@ -62,7 +62,7 @@ mod tests {
 
     use crate::tests::fixture;
 
-    /// Commerce's audit codes, which AC-CREG-01 leaves out: the twelve extension codes of spec 11.
+    /// Commerce's audit codes, which AC-CREG-01 leaves out: its twelve extension codes.
     #[laravel::test]
     async fn commerce_registers_the_audit_codes_of_spec_11() {
         let app = fixture::catalog().await;

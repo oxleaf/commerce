@@ -1,4 +1,4 @@
-//! Effective-rate rules of spec `catalog.md` 8.1 beyond AC-FX-01..04.
+//! Effective-rate rules beyond AC-FX-01..04.
 
 mod common;
 

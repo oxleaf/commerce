@@ -1,5 +1,4 @@
-//! The company writes (spec `catalog.md` 6 and 11): `CreateCompany`, `UpdateCompany` and
-//! `DeleteCompany`.
+//! The company writes: `CreateCompany`, `UpdateCompany` and `DeleteCompany`.
 
 use laravel::db::{self, col, values};
 use oxleaf::Error;

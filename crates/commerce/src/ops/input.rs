@@ -1,6 +1,6 @@
 //! The input types many operations share: a commerce [`Handle`], a [`Sku`], a [`BoundedVec`] of
 //! rows, the paging of list reads ([`Paging`]) and the `base_version` of updates, which is core's
-//! [`Version`] (spec `catalog.md` 2.1, 5.2, 7.2 and 12).
+//! [`Version`].
 //!
 //! A value of the wrong form is refused while the input decodes, as core refuses its own
 //! `Handle`: `InvalidInput` with the code `format` (`range` for too many rows), and the input
@@ -22,9 +22,9 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use super::errors;
 
-/// The rows of a page when the input names none (spec 12).
+/// The rows of a page when the input names none.
 pub(crate) const PER_PAGE: u32 = 50;
-/// The most rows a page has (spec 12).
+/// The most rows a page has.
 pub(crate) const MAX_PER_PAGE: u32 = 200;
 
 /// Whether `text` is a commerce handle: `^[a-z][a-z0-9-]{0,31}$`. Markets, options, option
@@ -36,7 +36,7 @@ pub(crate) fn is_handle(text: &str) -> bool {
         && bytes.all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
 }
 
-/// Whether `text` is a SKU: 1 to 64 characters of `[A-Za-z0-9._-]` (spec 5.2, rule 2).
+/// Whether `text` is a SKU: 1 to 64 characters of `[A-Za-z0-9._-]`.
 pub(crate) fn is_sku(text: &str) -> bool {
     (1..=64).contains(&text.len())
         && text
@@ -211,7 +211,7 @@ impl JsonSchema for WireTime {
     }
 }
 
-/// The rows of an input, at most `MAX` of them: `SetPrices` takes at most 500 (spec 7.2, rule 5).
+/// The rows of an input, at most `MAX` of them: `SetPrices` takes at most 500.
 /// More is `InvalidInput` with the code `range` at the field.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
@@ -375,7 +375,7 @@ versioned!(
     crate::models::PriceList,
 );
 
-/// The record's version when the input's `base_version` is it (spec 5.2, rule 7).
+/// The record's version when the input's `base_version` is it.
 ///
 /// # Errors
 ///
@@ -412,7 +412,7 @@ struct Stamp {
 
 /// The error of a write guarded by `version = read` that changed no row of `table`: another
 /// transaction deleted the record `id` of `resource` or wrote it since it was read at version
-/// `read` (spec 5.2, rule 7, and 14, rule 2).
+/// `read`.
 ///
 /// `NotFound` when the row is gone; `StaleVersion` with its version now when that moved;
 /// `Internal` when neither, or when the database fails.

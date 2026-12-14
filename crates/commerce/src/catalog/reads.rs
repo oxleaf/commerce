@@ -1,5 +1,5 @@
-//! The reads of options and variants (spec `catalog.md` 12): `commerce_option_list`,
-//! `commerce_variant_list` and `commerce_variant_get`.
+//! The reads of options and variants: `commerce_option_list`, `commerce_variant_list` and
+//! `commerce_variant_get`.
 
 use std::collections::BTreeMap;
 
@@ -26,7 +26,7 @@ pub(crate) struct VariantView {
     pub(crate) sku: String,
     pub(crate) status: VariantStatus,
     pub(crate) leaf_state: LeafState,
-    /// `status` is `active` and `leaf_state` is `present` (spec 5.2, rule 6).
+    /// `status` is `active` and `leaf_state` is `present`.
     pub(crate) sellable: bool,
     /// The value of each option: option handle to value handle.
     pub(crate) option_values: BTreeMap<String, String>,
@@ -211,7 +211,7 @@ pub(crate) enum VariantSort {
 pub(crate) struct VariantList {
     pub(crate) leaf: Option<LeafId>,
     pub(crate) status: Option<VariantStatus>,
-    /// `true`: only variants that are sellable (spec 5.2, rule 6); `false`: only the others.
+    /// `true`: only variants that are sellable; `false`: only the others.
     pub(crate) sellable: Option<bool>,
     /// The start of the SKU, case sensitive.
     pub(crate) q: Option<String>,

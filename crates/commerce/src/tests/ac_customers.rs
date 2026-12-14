@@ -1,5 +1,4 @@
-//! The acceptance tests of customer groups and companies (spec `catalog.md` 6), on the `catalog`
-//! fixture.
+//! The acceptance tests of customer groups and companies, on the `catalog` fixture.
 
 use std::time::Duration;
 

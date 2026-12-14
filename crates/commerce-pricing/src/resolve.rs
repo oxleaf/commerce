@@ -1,5 +1,5 @@
 //! Price resolution: the first list that gives a price wins, and the result explains
-//! itself (spec `catalog.md` 9).
+//! itself.
 
 use std::cmp::Reverse;
 
@@ -14,7 +14,7 @@ use crate::snapshot::{
 };
 use crate::wire::{WireDecimal, WireTime};
 
-/// A resolved unit price and how it was found (spec `catalog.md` 9.2).
+/// A resolved unit price and how it was found.
 #[derive(
     Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
 )]
@@ -155,7 +155,7 @@ pub enum PriceError {
     NoPrice(#[from] NoPrice),
     /// A derived price could not be calculated from a list's stored data. Resolution
     /// stops here instead of falling through to a list of lower precedence, which could
-    /// silently charge another price (spec `catalog.md` 9.1 rule 5).
+    /// silently charge another price.
     #[error("the price of list {handle} cannot be calculated: {cause}")]
     CalculationFailed {
         /// The list whose derivation failed.
@@ -254,7 +254,7 @@ fn exclusion(list: &PriceListSnapshot, query: &PriceQuery) -> Result<Offer, Skip
     offer(list, query.currency).ok_or(SkipReason::CurrencyNotOffered)
 }
 
-/// Whether `list` is active and `at` lies within its dates (spec `catalog.md` 7.2 rule 6).
+/// Whether `list` is active and `at` lies within its dates.
 fn is_in_effect(list: &PriceListSnapshot, at: Timestamp) -> bool {
     list.status == PriceListStatus::Active
         && list.starts_at.is_none_or(|starts_at| starts_at <= at)

@@ -6,7 +6,7 @@ use oxleaf_money::{Currency, Money, Rate, RoundingRule};
 use crate::ids::{CompanyId, CustomerGroupId, MarketHandle, PriceListId, VariantId};
 use crate::query::Quantity;
 
-/// One price list with everything price resolution needs (spec `catalog.md` 7).
+/// One price list with everything price resolution needs.
 ///
 /// The loader of `oxleaf-commerce` builds it from `commerce_price_lists` and its
 /// markets, currencies and prices. A snapshot may hold the prices of every variant or
@@ -102,7 +102,7 @@ pub struct CurrencyOffer {
     pub mode: CurrencyMode,
 }
 
-/// Where the prices of an offered currency come from (spec `catalog.md` 7.2 rule 2).
+/// Where the prices of an offered currency come from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CurrencyMode {
     /// Stored prices in that currency.

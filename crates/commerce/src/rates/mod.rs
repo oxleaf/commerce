@@ -1,6 +1,6 @@
-//! Exchange rates (spec `catalog.md` 8): the writes `SetExchangeRate` and `ClearExchangeRate`
-//! ([`actions`]), the provider import `ImportExchangeRates` ([`import`]) with
-//! [`store_provider_rates`], and the read `commerce_exchange_rate_list` ([`reads`]).
+//! Exchange rates: the writes `SetExchangeRate` and `ClearExchangeRate` ([`actions`]), the provider
+//! import `ImportExchangeRates` ([`import`]) with [`store_provider_rates`], and the read
+//! `commerce_exchange_rate_list` ([`reads`]).
 //!
 //! Every rate is a row of `commerce_exchange_rates`: units of `quote` per unit of `base`, with its
 //! source (`manual` or `provider:<name>`) and the moment it was observed. Rows are only added and,
@@ -56,12 +56,12 @@ pub(crate) struct ExchangeRateView {
     pub(crate) created_at: Timestamp,
 }
 
-/// The audit label and record key of a pair: `EUR/USD` (spec 11).
+/// The audit label and record key of a pair: `EUR/USD`.
 pub(crate) fn pair(base: Currency, quote: Currency) -> String {
     format!("{base}/{quote}")
 }
 
-/// Whether `rate` can convert: a decimal above zero (spec 3, rule 4).
+/// Whether `rate` can convert: a decimal above zero.
 pub(crate) fn is_valid_rate(rate: Rate) -> bool {
     rate.value().is_sign_positive() && !rate.value().is_zero()
 }
@@ -88,7 +88,7 @@ pub(crate) fn rate_view(row: &ExchangeRate) -> Result<ExchangeRateView, Error> {
 /// `provider:<name>` and `created_at` the operation's now, in the order given.
 /// [`import::ImportExchangeRates`] calls it inside its `execute`; it writes nothing else and no
 /// audit entry. A rate observed at the same moment as a stored one is stored too: the newer row
-/// wins (spec 8.1, rule 4).
+/// wins.
 ///
 /// The import checks the rates in its `validate` first: each is above zero and quotes another
 /// currency than `base`.

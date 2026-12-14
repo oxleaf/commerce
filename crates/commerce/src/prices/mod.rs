@@ -1,7 +1,6 @@
-//! Price lists and their prices (spec `catalog.md` 7): the writes `CreatePriceList`,
-//! `UpdatePriceList`, `DeletePriceList` ([`lists`]) and `SetPrices` ([`set_prices`]), and the reads
-//! `commerce_price_list_list`, `commerce_price_list_get` and `commerce_price_list_prices`
-//! ([`reads`]).
+//! Price lists and their prices: the writes `CreatePriceList`, `UpdatePriceList`, `DeletePriceList`
+//! ([`lists`]) and `SetPrices` ([`set_prices`]), and the reads `commerce_price_list_list`,
+//! `commerce_price_list_get` and `commerce_price_list_prices` ([`reads`]).
 //!
 //! Each write checks its input in `validate` and checks it again in `execute`, inside the same
 //! transaction, before it writes. An update or delete of a list writes only when the stored
@@ -40,8 +39,8 @@ use crate::ops::errors::{self, Problems};
 use crate::ops::input::{WireTime, stored_version};
 
 /// A currency a list offers beside its base currency, as the inputs and the views carry it: its
-/// mode, the margin of `derived_margin`, and the rule that rounds a derived price (spec 7.2,
-/// rule 2). `rounding` is `{ "kind": "minor" }` when it is left out.
+/// mode, the margin of `derived_margin`, and the rule that rounds a derived price. `rounding` is
+/// `{ "kind": "minor" }` when it is left out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct OfferedCurrency {
@@ -110,8 +109,8 @@ pub(crate) async fn find_list(id: Uuid) -> Result<PriceList, Error> {
 /// single writer already serializes writes).
 ///
 /// Every write to a list or its prices takes this lock first, so the checks that span several of
-/// its rows (spec 7.2, rule 4: a tier from 1, no stored price in a derived currency) still hold
-/// when the write commits, also against a concurrent `SetPrices` or `UpdatePriceList`.
+/// its rows (a tier from 1, no stored price in a derived currency) still hold when the write
+/// commits, also against a concurrent `SetPrices` or `UpdatePriceList`.
 ///
 /// # Errors
 ///
@@ -150,7 +149,7 @@ pub(crate) async fn markets_of(id: Uuid) -> Result<Vec<String>, Error> {
 }
 
 /// `query` restricted to the lists of `scope`: those on at least one viewable market and on no
-/// market the configuration no longer has (rules 10.1 and 10.7).
+/// market the configuration no longer has.
 pub(crate) fn within_scope(
     query: db::Builder<PriceList>,
     scope: &crate::access::ListScope,
@@ -223,7 +222,7 @@ pub(crate) fn stored_currency(code: &str) -> Result<Currency, Error> {
     Currency::from_code(code).map_err(errors::internal)
 }
 
-/// The canonical decimal string of a margin (spec 3, rule 8): `0.050` is stored as `0.05`.
+/// The canonical decimal string of a margin: `0.050` is stored as `0.05`.
 pub(crate) fn canonical(rate: Rate) -> String {
     rate.value().normalize().to_string()
 }
@@ -278,7 +277,7 @@ pub(crate) struct Offer<'a> {
     pub(crate) ends_at: Option<Timestamp>,
 }
 
-/// Spec 7.2, rules 1, 2 and 6, and spec 3, rule 6, on `offer`:
+/// Checks a list's markets, currencies and dates on `offer`:
 ///
 /// - `markets`: at least one (`validation.required`), each configured
 ///   (`markets.<i>` / `commerce.market.unknown`) and named once (`validation.duplicate`);
@@ -344,7 +343,7 @@ pub(crate) fn check_offer(problems: &mut Problems, settings: &CommerceSettings, 
     }
 }
 
-/// Spec 7.2, rule 2: a margin is from `-0.99` to `10`, both included.
+/// Whether `margin` is from `-0.99` to `10`, both included.
 fn margin_in_range(margin: Rate) -> bool {
     (Decimal::new(-99, 2)..=Decimal::TEN).contains(&margin.value())
 }

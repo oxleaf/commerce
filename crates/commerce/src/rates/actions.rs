@@ -1,5 +1,4 @@
-//! The exchange-rate writes (spec `catalog.md` 8 and 11): `SetExchangeRate` and
-//! `ClearExchangeRate`.
+//! The exchange-rate writes: `SetExchangeRate` and `ClearExchangeRate`.
 
 use laravel::db::{self, col};
 use laravel::model::create;
@@ -24,7 +23,7 @@ use crate::prices::canonical;
 
 /// The input of `commerce_exchange_rate_set`: a manual rate for one pair, units of `quote` per
 /// unit of `base`. A pinned rate is the pair's effective rate from `observed_at` on until the pair
-/// is cleared; an unpinned one competes with the provider rate by `observed_at` (spec 8.1).
+/// is cleared; an unpinned one competes with the provider rate by `observed_at`.
 /// `observed_at` is the operation's now when it is left out. The rate counts only for its own
 /// pair: its inverse is not derived.
 #[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
@@ -51,7 +50,7 @@ impl SetExchangeRate {
     #[expect(
         clippy::unused_async,
         clippy::unused_async_trait_impl,
-        reason = "every validate is async, as C-05's actions call it"
+        reason = "every validate is async, as the actions call it"
     )]
     pub(crate) async fn validate(&self, _cx: &OpCx<'_>) -> Result<(), Error> {
         let mut problems = Problems::default();

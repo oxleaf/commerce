@@ -1,14 +1,14 @@
-//! The writes of commerce as Oxleaf actions (spec `catalog.md` 11): each authorizes its principal
-//! (spec 10) and then hands `validate` and `execute` to the operation of its module, which knows
-//! nothing of principals and runs in the dispatch's transaction.
+//! The writes of commerce as Oxleaf actions: each authorizes its principal and then hands
+//! `validate` and `execute` to the operation of its module, which knows nothing of principals and
+//! runs in the dispatch's transaction.
 //!
-//! The catalog, customer and rate actions need an install-wide capability, so a denial carries
-//! the site `null`. The price list actions need `commerce.prices.manage` on every site of the
-//! list's markets (rule 10.1), so a denial names the first site where it is not held. Every action
-//! has `user_only: false` (rule 10.3) and both transports; only the deletes are `destructive`.
+//! The catalog, customer and rate actions need an install-wide capability, so a denial carries the
+//! site `null`. The price list actions need `commerce.prices.manage` on every site of the list's
+//! markets, so a denial names the first site where it is not held. Every action has
+//! `user_only: false` and both transports; only the deletes are `destructive`.
 //!
-//! `SyncLeafVariants` is the exception: commerce dispatches it from core's leaf events (spec 13) as
-//! its own principal, so it needs no capability, has no transport and refuses everyone else.
+//! `SyncLeafVariants` is the exception: commerce dispatches it from core's leaf events as its own
+//! principal, so it needs no capability, has no transport and refuses everyone else.
 
 use oxleaf::Error;
 use oxleaf::action::{
@@ -79,9 +79,9 @@ const fn needs(capability: ExtensionCapability) -> Permission {
 
 /// Implements [`Action`] for the input `$input` that needs `$needs`: the `META` of the wire name,
 /// audit code, event, title, description and `destructive`, with `user_only: false` and both
-/// transports (spec 10, rule 3, and 11); `authorize` as the check of the install-wide `$needs`,
-/// or as the `authorize` body given, which checks the input's own target; `validate` and
-/// `execute` as the operation's own, with the [`OpCx`] of the dispatch.
+/// transports; `authorize` as the check of the install-wide `$needs`, or as the `authorize` body
+/// given, which checks the input's own target; `validate` and `execute` as the operation's own,
+/// with the [`OpCx`] of the dispatch.
 macro_rules! action {
     (
         $input:ident -> $output:ty,
@@ -438,7 +438,7 @@ action!(
     destructive: true,
     authorize: |_input, cx| {
         // Pruning touches lists on every site, so it needs prices.manage on all of them; with
-        // no configured site at all, only commerce itself (spec 10, rule 7).
+        // no configured site at all, only commerce itself.
         let settings = settings().await?;
         let sites = all_sites(&settings);
         if sites.is_empty() && !is_commerce(cx.principal()) {
@@ -489,7 +489,7 @@ impl Action for SyncLeafVariants {
 
 /// The refusal of `action`, which only commerce itself may run, to any other principal: a
 /// `PermissionDenied` with no permission, since no grant lets another principal run it, and the
-/// reason `extension_only` (spec 11).
+/// reason `extension_only`.
 fn only_commerce(action: &str) -> Error {
     Error::new(
         ErrorKind::PermissionDenied,

@@ -1,11 +1,10 @@
 //! `commerce_price_lists`, `commerce_price_list_markets`, `commerce_price_list_currencies` and
-//! `commerce_prices` (spec catalog.md 7.1).
+//! `commerce_prices`.
 //!
 //! A list has a customer group exactly when its kind is `group` and a company exactly when it is
 //! `company`; a check constraint keeps it so. A list's markets, currencies and prices go with it. A group, company or variant that a list
 //! uses cannot be deleted; the foreign keys refuse it as well. `margin` is a canonical decimal
-//! string and `amount` minor units (spec catalog.md 3, rule 8); `rounding` is a rounding rule's
-//! wire form.
+//! string and `amount` minor units; `rounding` is a rounding rule's wire form.
 
 use laravel::db::{Transaction, col};
 

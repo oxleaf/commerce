@@ -1,4 +1,4 @@
-//! Customer groups and companies (spec catalog.md 6).
+//! Customer groups and companies.
 
 use laravel::model::model;
 use laravel::str::Uuid;

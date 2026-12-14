@@ -6,10 +6,9 @@
 //! writes those rows with `db::table(..).insert(values! {..})` and deletes them by filter.
 //!
 //! Reads chain `.use_write_connection()`, as core's stores do, so an operation sees the writes of
-//! its own transaction. Ids are [`laravel::str::Uuid`], the `uuid` crate's type, which an
-//! operation turns into the pricing crate's ids at the edge (`VariantId::from(variant.id)`).
-//! Decimals (a margin, a rate) are canonical decimal strings (spec catalog.md 3, rule 8): an
-//! operation parses them with the money crate.
+//! its own transaction. Ids are [`laravel::str::Uuid`], the `uuid` crate's type, which an operation
+//! turns into the pricing crate's ids at the edge (`VariantId::from(variant.id)`). Decimals (a
+//! margin, a rate) are canonical decimal strings: an operation parses them with the money crate.
 
 mod catalog;
 mod customers;

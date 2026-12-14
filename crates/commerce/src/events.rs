@@ -1,4 +1,4 @@
-//! The events of commerce's actions (spec `catalog.md` 11).
+//! The events of commerce's actions.
 //!
 //! Each action emits one event after its commit, a public struct named after what happened with
 //! core's [`EventMeta`] as `meta` and only the identifiers of what changed as payload. An event
@@ -155,7 +155,7 @@ event! {
 
 event! {
     /// `SyncLeafVariants` made variants follow their leaf into the trash, out of it or through its
-    /// purge (spec 13).
+    /// purge.
     LeafVariantsSynced {
         /// The leaves whose variants changed, sorted.
         leaves: Vec<LeafId>,

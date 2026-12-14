@@ -1,8 +1,7 @@
-//! Who may write a price list and its prices (spec `catalog.md` 10, rule 1): a list's sites are
-//! the sites of its markets, and writing it needs `commerce.prices.manage` on every one of them,
-//! before and after the change. A stored market the configuration no longer has counts as every
-//! configured site (rule 7), so only a principal who manages prices everywhere changes such a
-//! list.
+//! Who may write a price list and its prices: a list's sites are the sites of its markets, and
+//! writing it needs `commerce.prices.manage` on every one of them, before and after the change. A
+//! stored market the configuration no longer has counts as every configured site, so only a
+//! principal who manages prices everywhere changes such a list.
 //!
 //! A write that names a stored list loads it first, so a list that does not exist is `NotFound`
 //! before any capability is checked. The first site where the capability is not held is named in

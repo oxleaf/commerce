@@ -8,7 +8,7 @@ publish.workspace = true
 repository.workspace = true
 license.workspace = true
 
-# This crate does no IO: no oxleaf, laravel, tokio, HTTP client or clock (spec/catalog.md 2).
+# This crate does no IO: no oxleaf, laravel, tokio, HTTP client or clock.
 [dependencies]
 jiff.workspace = true
 oxleaf-money.workspace = true

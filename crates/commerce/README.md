@@ -55,12 +55,12 @@ Commerce's migrations run with the site's own: `migrate` creates the `commerce_`
 
 `Commerce` registers everything under the namespace `commerce`; `extension_list` shows it.
 
-- **Actions** (spec 11): 23 writes, such as `commerce_variant_create` and `commerce_prices_set`.
+- **Actions**: 23 writes, such as `commerce_variant_create` and `commerce_prices_set`.
   Each but one is a generated command (`oxleaf:commerce-variant:create`) and an MCP tool of the
   same name, and none is user only, so agent tokens may write. The four deletes and
   `commerce_markets_prune` are destructive. `commerce_leaf_variants_sync` is neither a command nor
   a tool: only commerce itself runs it, from its listeners.
-- **Reads** (spec 12): 13 reads, such as `commerce_variant_list` and `commerce_price_resolve`,
+- **Reads**: 13 reads, such as `commerce_variant_list` and `commerce_price_resolve`,
   each a command and an MCP tool too.
 - **Capabilities, audit codes and target kinds**: see below; the audit log names commerce's
   changes with codes such as `commerce.prices_set` and targets such as `commerce.price_list`.
@@ -132,8 +132,8 @@ then exits 1, and the scheduler marks the task failed with its own report on top
 
 ### Following the leaf lifecycle
 
-The variants of a purchasable leaf follow it through core's trash (spec 13). Commerce listens to
-core's `LeafTrashed`, `LeafRestored`, `LeafPurged` and `TrashEmptied` and dispatches
+The variants of a purchasable leaf follow it through core's trash. Commerce listens to core's
+`LeafTrashed`, `LeafRestored`, `LeafPurged` and `TrashEmptied` and dispatches
 `commerce_leaf_variants_sync` as commerce itself, for the leaf and every descendant that moved
 with it, except on a purge:
 

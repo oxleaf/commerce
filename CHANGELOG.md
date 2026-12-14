@@ -15,5 +15,5 @@ The first alpha: block 1, the catalogue and its prices, headless, through Oxleaf
 - `oxleaf-money` moved to its own repository, `oxleaf/money`.
 
 Known limits: no admin screens yet, no stock, tax, carts or orders. Concurrent writes on one leaf
-are not serialized until core offers a leaf lock (core need N-14), and the variants of a purged
-leaf's descendants stay trashed instead of archived until core names them (N-21).
+are not serialized until core offers a leaf lock, and the variants of a purged leaf's descendants
+stay trashed instead of archived until core names them.

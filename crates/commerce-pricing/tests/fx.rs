@@ -1,4 +1,4 @@
-//! AC-FX-01..04 of spec `catalog.md` 8.1, on an in-memory rate set.
+//! AC-FX-01..04, the effective rate of a currency pair, on an in-memory rate set.
 
 mod common;
 

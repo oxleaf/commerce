@@ -1,11 +1,11 @@
-//! The reads of commerce as Oxleaf reads (spec `catalog.md` 12): each authorizes its principal
-//! (spec 10) and then runs the lookup of its module, which knows nothing of principals.
+//! The reads of commerce as Oxleaf reads: each authorizes its principal and then runs the lookup of
+//! its module, which knows nothing of principals.
 //!
 //! The catalog and customer reads need an install-wide capability. A price list's reads need
 //! `commerce.prices.view` on at least one site of its markets, and the list read leaves out the
-//! lists of the markets the principal may not view (rule 10.1). The exchange rates are readable
-//! with `commerce.rates.manage` or with `commerce.prices.view` on any site (rule 10.2). The markets
-//! describe the site's code, so any principal may list them.
+//! lists of the markets the principal may not view. The exchange rates are readable with
+//! `commerce.rates.manage` or with `commerce.prices.view` on any site. The markets describe the
+//! site's code, so any principal may list them.
 
 use laravel::container::Inject;
 use oxleaf::Error;
@@ -54,8 +54,8 @@ const fn needs(capability: ExtensionCapability) -> Permission {
 }
 
 /// Implements [`Read`] for the input `$input`: the `META` of the wire name, title, description and
-/// `needs`, with `user_only: false` and both transports (spec 10, rule 3, and 12), and `run` as
-/// `$body`, which sees the input as `$read` and the read's context as `$cx`.
+/// `needs`, with `user_only: false` and both transports, and `run` as `$body`, which sees the input
+/// as `$read` and the read's context as `$cx`.
 macro_rules! read {
     (
         $input:ident -> $output:ty,
@@ -194,7 +194,7 @@ read!(
         let scope = list_scope(cx.access(), cx.principal(), &settings).await?;
         if scope.is_empty() {
             // Not a page without items: a principal who views prices nowhere is refused, as by
-            // every other commerce read (rule 10.1).
+            // every other commerce read.
             require_prices_view_on_any(cx, &all_sites(&settings)).await?;
         }
         read.run(&scope).await
@@ -269,7 +269,7 @@ read!(
 
 /// Checks that the principal of `cx` may view a price list on `markets`: `commerce.prices.view`
 /// on at least one of their sites, or on every configured site when one of them is no longer
-/// configured (rule 10.7).
+/// configured.
 ///
 /// # Errors
 ///

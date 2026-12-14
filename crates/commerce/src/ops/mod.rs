@@ -1,9 +1,9 @@
-//! The shared shape of every operation (spec `catalog.md` 2.1).
+//! The shared shape of every operation.
 //!
 //! Each write is an input struct with `pub(crate)` methods `validate` and `execute`, and each
 //! lookup an input struct with `run`. They take an [`OpCx`] and return [`oxleaf::Error`] with
 //! core's kinds ([`errors`]); [`input`] holds the input types they share and [`leaves`] the
-//! purchasable-leaf check, so slice C-05's `Action` and `Read` implementations only delegate.
+//! purchasable-leaf check, so the `Action` and `Read` implementations only delegate.
 //! `execute` writes with the framework's query builder on the default connection, inside the
 //! framework transaction its caller runs it in, and returns an [`Outcome`] built by [`changed`],
 //! with the action's one event, or [`Outcome::unchanged`], with none.
@@ -34,8 +34,8 @@ use crate::markets::CommerceSettings;
 pub(crate) use run::run_in_transaction;
 
 /// What every operation runs with: the moment it runs at, who runs it through which source for
-/// which action, core's storage for reading leaves, and the checked configuration. C-05 builds it
-/// from the `ActionCx` or `ReadCx`; the tests from their app.
+/// which action, core's storage for reading leaves, and the checked configuration. Actions and
+/// reads build it from the `ActionCx` or `ReadCx`; the tests from their app.
 #[derive(Clone, Copy)]
 pub(crate) struct OpCx<'a> {
     /// The operation's now: every time it writes is this value.
@@ -83,8 +83,8 @@ impl OpCx<'_> {
     }
 }
 
-/// What an audit entry of commerce is about (spec 11): one target kind per table an action
-/// changes, registered under the extension's namespace.
+/// What an audit entry of commerce is about: one target kind per table an action changes,
+/// registered under the extension's namespace.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Target {
     Option,
@@ -138,10 +138,10 @@ impl Target {
 }
 
 /// The outcome of an `execute` that changed something: its output, the audit draft of its target
-/// with no site, and `event`, the action's one event (spec 11), which the dispatcher emits after
-/// the commit. `label` is what spec 11 names for the kind (an option's handle, a variant's SKU, a
-/// rate's pair `EUR/USD`); `id` is `None` only for a target that is no single record, such as a
-/// rate import; `details` is a JSON object.
+/// with no site, and `event`, the action's one event, which the dispatcher emits after the commit.
+/// `label` names the target by its kind (an option's handle, a variant's SKU, a rate's pair
+/// `EUR/USD`); `id` is `None` only for a target that is no single record, such as a rate import;
+/// `details` is a JSON object.
 pub(crate) fn changed<O>(
     output: O,
     target: Target,

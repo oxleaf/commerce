@@ -1,4 +1,4 @@
-//! Price lists, their markets and currencies, and their prices (spec catalog.md 7.1).
+//! Price lists, their markets and currencies, and their prices.
 
 use laravel::db;
 use laravel::model::model;
@@ -43,7 +43,7 @@ pub(crate) enum PriceListKind {
     Company,
 }
 
-/// Whether a price list can be in effect (spec 7.2, rule 6).
+/// Whether a price list can be in effect.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum PriceListStatus {
@@ -59,7 +59,7 @@ pub(crate) struct PriceListMarket {
 }
 
 /// A row of `commerce_price_list_currencies`: a currency a list offers beside its base currency,
-/// and how its prices come about (spec 7.2, rule 2).
+/// and how its prices come about.
 #[derive(Clone, Debug, PartialEq, Eq, db::FromRow)]
 pub(crate) struct PriceListCurrency {
     pub(crate) price_list_id: Uuid,
