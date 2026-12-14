@@ -37,34 +37,18 @@ oxleaf-commerce = { git = "https://github.com/oxleaf/commerce", tag = "v0.1.0-al
 | --- | --- |
 | The commerce code | this repository |
 | Money, currencies and rounding | [`oxleaf/money`](https://github.com/oxleaf/money) |
-| The commerce design: brainstorm, specs, research | `oxleaf/workbench` (private), under `docs/commerce/` |
-| What commerce needs from core | `oxleaf/workbench` (private), `docs/commerce/core-needs.md` |
-| The CMS core | `oxleaf/cms`, with the workbench laid over its checkout |
+| The CMS core, its [vision](https://github.com/oxleaf/cms/blob/main/VISION.md) and [roadmap](https://github.com/oxleaf/cms/blob/main/ROADMAP.md) | [`oxleaf/cms`](https://github.com/oxleaf/cms) |
 
-## Getting started
+## Contributing
 
-Commerce builds against `oxleaf` as published. To work on it with core and the workbench, set up
-the cms checkout with the workbench first (the workbench's `docs/README.md` describes it), then
-clone this repository next to it, so both share a parent directory:
-
-```text
-projects/
-  oxleaf/            oxleaf/cms with the workbench laid over it
-  oxleaf-commerce/   this repository
-```
-
-```sh
-git clone git@github.com:oxleaf/commerce.git oxleaf-commerce
-```
-
-`sh scripts/check-core-main.sh` runs the checks against core's `main` in `../oxleaf`, as CI's
-`core-main` job does.
+Bug fixes and performance improvements are welcome; a feature needs an accepted issue first. Read
+[CONTRIBUTING.md](CONTRIBUTING.md) for the setup and the checks a pull request needs.
 
 ## Licence
 
 MIT, see [LICENSE](LICENSE).
 
-## Maintainer
+## Maintainers
 
-joostwaaijer owns this repository. Core changes that commerce needs go on a branch with a pull
-request on `oxleaf/cms`; the core owner merges them between build runs.
+The Oxleaf maintainers (`oxleaf/maintainers`) look after this repository. What commerce needs from
+the core is proposed as an issue or a pull request on `oxleaf/cms`.
