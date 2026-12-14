@@ -31,10 +31,15 @@ pub(crate) async fn sync_trashed(event: Event<LeafTrashed>) -> laravel::Result<(
 /// present again.
 #[listener]
 pub(crate) async fn sync_restored(event: Event<LeafRestored>) -> laravel::Result<()> {
-    sync(LeafChange::Restored { leaf: event.leaf }).await
+    sync(LeafChange::Restored {
+        leaf: event.leaf,
+        child_count: event.child_count,
+    })
+    .await
 }
 
-/// `LeafPurged`: the variants of the leaf and of its descendants are archived.
+/// `LeafPurged`: the variants of the leaf are archived; those of its descendants stay trashed
+/// until core names them (N-21).
 #[listener]
 pub(crate) async fn sync_purged(event: Event<LeafPurged>) -> laravel::Result<()> {
     sync(LeafChange::Purged {
@@ -43,8 +48,7 @@ pub(crate) async fn sync_purged(event: Event<LeafPurged>) -> laravel::Result<()>
     .await
 }
 
-/// `TrashEmptied`: the variants of each purged leaf item and of its descendants are archived, in
-/// one sync. A trash without leaf items, only assets, dispatches nothing; a nil leaf id is
+/// `TrashEmptied`: the variants of each purged leaf item are archived, in one sync. A trash without leaf items, only assets, dispatches nothing; a nil leaf id is
 /// reported and dispatches nothing.
 #[listener]
 pub(crate) async fn sync_emptied(event: Event<TrashEmptied>) -> laravel::Result<()> {

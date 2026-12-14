@@ -356,7 +356,8 @@ async fn assert_commerce_transports(app: &TestApp, secret: &str) {
 }
 
 /// `SyncLeafVariants` follows core's events (spec 13) and runs as commerce's own principal only:
-/// a user who holds every capability is refused as one without `commerce.catalog.manage`.
+/// a user who holds every capability is refused with no permission and the reason
+/// `extension_only`, since no grant lets anyone else run it.
 #[laravel::test]
 async fn only_commerce_may_sync_variants_with_their_leaf() {
     let app = fixture::catalog().await;
@@ -366,7 +367,7 @@ async fn only_commerce_may_sync_variants_with_their_leaf() {
         .as_user("ada")
         .dispatch_json(
             "commerce_leaf_variants_sync",
-            json!({ "change": { "kind": "restored", "leaf": app.id("product.hoodie") } }),
+            json!({ "change": { "kind": "restored", "leaf": app.id("product.hoodie"), "child_count": 0 } }),
         )
         .await
         .expect_err("only commerce itself syncs variants with their leaf");
@@ -374,8 +375,12 @@ async fn only_commerce_may_sync_variants_with_their_leaf() {
     assert_eq!(error.kind, ErrorKind::PermissionDenied, "{error:?}");
     let json = error.to_json();
     assert_eq!(
-        json!([json["error"]["permission"], json["error"]["site"]]),
-        json!(["commerce.catalog.manage", null])
+        json!([
+            json["error"]["permission"],
+            json["error"]["site"],
+            json["error"]["reason"]
+        ]),
+        json!([null, null, "extension_only"])
     );
 }
 

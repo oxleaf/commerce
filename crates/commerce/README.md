@@ -113,13 +113,18 @@ then exits 1, and the scheduler marks the task failed with its own report on top
 The variants of a purchasable leaf follow it through core's trash (spec 13). Commerce listens to
 core's `LeafTrashed`, `LeafRestored`, `LeafPurged` and `TrashEmptied` and dispatches
 `commerce_leaf_variants_sync` as commerce itself, for the leaf and every descendant that moved
-with it:
+with it, except on a purge:
 
 | Core event | Effect on the variants |
 |---|---|
 | `LeafTrashed` | `leaf_state: trashed`; they stop being sellable |
 | `LeafRestored` | `leaf_state: present`; sellable again when active |
 | `LeafPurged`, each leaf item of `TrashEmptied` | `status: archived`, `leaf_state: trashed`; their prices stay |
+
+A purge archives only the variants of the leaves its event names. Core's events name only the
+root of what moved, and an empty answer from core's storage can also mean that a leaf's site group
+is no longer configured, so the variants of a purged leaf's descendants stay trashed, and so
+unsellable, rather than archived on a guess.
 
 The listeners run inline after core's commit, so the variants are in step when core's action
 returns. Each change is audited as `commerce.leaf_variants_synced` and emits `LeafVariantsSynced`;

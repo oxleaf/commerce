@@ -487,16 +487,17 @@ impl Action for SyncLeafVariants {
     }
 }
 
-/// The refusal of `action`, which only commerce itself may run, to any other principal: the
-/// `PermissionDenied` of a principal without `commerce.catalog.manage`, whom no grant lets run it.
+/// The refusal of `action`, which only commerce itself may run, to any other principal: a
+/// `PermissionDenied` with no permission, since no grant lets another principal run it, and the
+/// reason `extension_only` (spec 11).
 fn only_commerce(action: &str) -> Error {
     Error::new(
         ErrorKind::PermissionDenied,
         format!("Only commerce itself runs {action}."),
         ErrorData::PermissionDenied {
-            permission: Some(CATALOG_MANAGE.key().to_owned()),
+            permission: None,
             site: None,
-            reason: None,
+            reason: Some("extension_only".to_owned()),
         },
     )
 }

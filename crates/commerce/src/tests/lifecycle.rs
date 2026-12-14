@@ -315,7 +315,7 @@ async fn the_variants_of_a_restored_leaf_become_present_and_sellable_again() {
 
     let outcome = sync(
         &app,
-        json!({ "kind": "restored", "leaf": app.id("product.hoodie") }),
+        json!({ "kind": "restored", "leaf": app.id("product.hoodie"), "child_count": 0 }),
     )
     .await;
 
@@ -329,6 +329,35 @@ async fn the_variants_of_a_restored_leaf_become_present_and_sellable_again() {
         );
     }
     assert_eq!(sellable(&app).await, ["HO-BLUE", "HO-RED"]);
+}
+
+/// A restore that brought back no descendants (`child_count` 0) syncs only its own leaf: it does
+/// not scan the other trashed variants (decided 2026-12-14).
+#[laravel::test]
+async fn a_restore_without_descendants_syncs_only_its_own_leaf() {
+    let (app, _events) = catalog().await;
+    trashed_hoodie(&app).await;
+    restore(&app, "product.hoodie").await;
+    range_with_child(&app).await;
+    delete(&app, "product.child").await;
+    sync(
+        &app,
+        json!({ "kind": "trashed", "leaf": app.id("product.child"), "child_count": 0 }),
+    )
+    .await;
+    restore(&app, "product.child").await;
+
+    let outcome = sync(
+        &app,
+        json!({ "kind": "restored", "leaf": app.id("product.child"), "child_count": 0 }),
+    )
+    .await;
+
+    assert_eq!(skus(&outcome), ["CH-ONE"]);
+    assert_eq!(
+        state(&app, "HO-RED").await,
+        (json!("active"), json!("trashed"))
+    );
 }
 
 #[laravel::test]
@@ -406,7 +435,7 @@ async fn the_variants_of_a_purged_leaf_are_archived_and_keep_their_prices() {
 }
 
 #[laravel::test]
-async fn a_purge_archives_the_variants_of_the_purged_leafs_descendants() {
+async fn a_purge_leaves_the_variants_of_the_purged_leafs_descendants_trashed() {
     let (app, _events) = catalog().await;
     range_with_child(&app).await;
     delete(&app, "product.range").await;
@@ -423,10 +452,10 @@ async fn a_purge_archives_the_variants_of_the_purged_leafs_descendants() {
     )
     .await;
 
-    assert_eq!(skus(&outcome), ["CH-ONE"]);
+    assert!(!outcome.changed);
     assert_eq!(
         state(&app, "CH-ONE").await,
-        (json!("archived"), json!("trashed"))
+        (json!("active"), json!("trashed"))
     );
 }
 
@@ -488,7 +517,7 @@ async fn a_descendant_trashed_on_its_own_stays_trashed_when_its_ancestor_is_rest
 
     let outcome = sync(
         &app,
-        json!({ "kind": "restored", "leaf": app.id("product.range") }),
+        json!({ "kind": "restored", "leaf": app.id("product.range"), "child_count": 1 }),
     )
     .await;
 
@@ -513,7 +542,7 @@ async fn the_variants_of_a_descendant_come_back_with_their_restored_ancestor() {
 
     let outcome = sync(
         &app,
-        json!({ "kind": "restored", "leaf": app.id("product.range") }),
+        json!({ "kind": "restored", "leaf": app.id("product.range"), "child_count": 1 }),
     )
     .await;
 
@@ -529,9 +558,9 @@ fn a_change_takes_only_the_members_of_its_kind() {
     let leaf = "0b7c0000-0000-4000-8000-000000000001";
 
     let error = decode::<SyncLeafVariants>(json!({
-        "change": { "kind": "restored", "leaf": leaf, "child_count": 0 },
+        "change": { "kind": "purged", "leaf": leaf, "child_count": 0 },
     }))
-    .expect_err("child_count belongs to trashed");
+    .expect_err("leaf and child_count belong to trashed and restored");
 
     assert_eq!(error.kind, oxleaf::action::ErrorKind::InvalidInput);
 }
