@@ -14,6 +14,9 @@ jobs:
         # The test kit of `oxleaf` builds its apps on the database `OXLEAF_TEST_DB` names; the
         # package tests on `for_testing` apps stay on in-memory SQLite in both legs.
         db: [sqlite, postgres]
+        # `published`: the locked versions a site installs, `oxleaf` from crates.io. `core-main`:
+        # the same checks against core's `main`, to see a break before core releases it (R-01).
+        core: [published, core-main]
     services:
       postgres:
         image: postgres:19
@@ -35,13 +38,12 @@ jobs:
       run:
         working-directory: commerce
     steps:
-      # The sibling layout of the README: `oxleaf` is a path dependency on `../oxleaf`
-      # (spec catalog.md 2, TC-CAT-01).
       - uses: actions/checkout@v4
         with:
           path: commerce
-      # oxleaf/cms is public, so the default token checks it out.
-      - uses: actions/checkout@v4
+      # oxleaf/cms is public, so the default token checks it out, next to commerce.
+      - if: matrix.core == 'core-main'
+        uses: actions/checkout@v4
         with:
           repository: oxleaf/cms
           path: oxleaf
@@ -50,9 +52,12 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: commerce -> target
-          key: ${{ matrix.db }}
-      - if: matrix.db == 'sqlite'
+          key: ${{ matrix.db }}-${{ matrix.core }}
+      - if: matrix.db == 'sqlite' && matrix.core == 'published'
         run: cargo fmt --all --check
-      - if: matrix.db == 'sqlite'
-        run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test --workspace
+      - if: matrix.core == 'published'
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - if: matrix.core == 'published'
+        run: cargo test --workspace --locked
+      - if: matrix.core == 'core-main'
+        run: sh scripts/check-core-main.sh

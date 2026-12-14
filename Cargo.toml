@@ -1,45 +1,48 @@
 [workspace]
 resolver = "3"
-members = ["crates/money", "crates/commerce-pricing", "crates/commerce"]
+members = ["crates/commerce-pricing", "crates/commerce"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 edition = "2024"
 rust-version = "1.99"
+license = "MIT"
+# Published on crates.io from the second alpha; the first is a git tag (R-01, decided 2026-12-14).
 publish = false
 repository = "https://github.com/oxleaf/commerce"
 
 [workspace.dependencies]
 # The rate provider trait of spec 8.2 (`#[async_trait::async_trait]`); core pins =0.1.92.
 async-trait = "0.1.92"
-oxleaf-commerce-pricing = { path = "crates/commerce-pricing" }
-oxleaf-money = { path = "crates/money" }
-# Oxleaf CMS, from the cms checkout next to this repository (spec catalog.md 2, TC-CAT-01). Without
-# default features: a site chooses its storage drivers, and commerce forces none on it. Without a
-# driver `oxleaf` does not compile, so the workspace builds through its test targets (which enable
-# `testing`): `cargo clippy --all-targets` and `cargo test`, never a plain `cargo build` or `check`.
-oxleaf = { path = "../oxleaf/crates/oxleaf", default-features = false }
+oxleaf-commerce-pricing = { path = "crates/commerce-pricing", version = "=0.1.0-alpha.1" }
+# Money lives in its own repository with its own version line (R-01).
+oxleaf-money = { git = "https://github.com/oxleaf/money", tag = "v0.1.0-alpha.1" }
+# Oxleaf CMS as published (R-01). `scripts/check-core-main.sh` and a CI job build against core's
+# `main` in `../oxleaf` instead. Without default features: a site chooses its storage drivers, and
+# commerce forces none on it. Without a driver `oxleaf` does not compile, so the workspace builds
+# through its test targets (which enable `testing`): `cargo clippy --all-targets` and `cargo test`,
+# never a plain `cargo build` or `check`.
+oxleaf = { version = "0.1.0-alpha.3", default-features = false }
 # The framework, at the version core pins (=0.3.0). Each crate enables only the features it uses.
 laravel-rust = { version = "0.3.0", default-features = false }
 # Instants (`at`, `observed_at`): the type `laravel::time::Timestamp` re-exports (laravel-rust 0.3.0
 # depends on jiff ^1.0.0 with `serde`).
 jiff = { version = "1.1.0", default-features = false, features = ["std", "serde"] }
-rust_decimal = { version = "1", default-features = false, features = ["std", "serde-with-str"] }
+rust_decimal = { version = "1.43.0", default-features = false, features = ["std", "serde-with-str"] }
 # `uuid1` gives identifiers `format: uuid`, as in core (which pins schemars =1.2.3).
-schemars = { version = "1", default-features = false, features = ["derive", "std", "uuid1"] }
+schemars = { version = "1.2.3", default-features = false, features = ["derive", "std", "uuid1"] }
 # The ECB's daily rates file (spec 8.2); core pins =0.42.0. UTF-8 only, as the ECB declares it.
 quick-xml = { version = "0.42.0", default-features = false }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.154"
 # The pointer of the first decoding problem of an input, as core reports it (core pins =0.1.20).
 serde_path_to_error = "0.1.20"
-thiserror = "2"
+thiserror = "2.0.21"
 # Identifiers of variants, price lists, groups and companies; core pins uuid =1.29.3.
 uuid = { version = "1.29.3", default-features = false, features = ["std", "serde"] }
 
 # rust-best-practices 2.5: deny clippy's default set, warn on pedantic and missing docs. CI runs
-# clippy with -D warnings, so every warning fails the build. oxleaf-money repeats this block
-# because it inherits nothing from the workspace.
+# clippy with -D warnings, so every warning fails the build.
 [workspace.lints.rust]
 missing_docs = "warn"
 

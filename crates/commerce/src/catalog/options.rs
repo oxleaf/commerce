@@ -47,7 +47,7 @@ pub(crate) struct CreateOption {
     pub(crate) leaf: LeafId,
     pub(crate) handle: Handle,
     pub(crate) label: String,
-    /// At least one.
+    /// At least one, in order: `[{ "handle": "m", "label": "M" }, ..]`.
     pub(crate) values: Vec<ValueInput>,
 }
 

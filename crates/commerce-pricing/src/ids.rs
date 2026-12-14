@@ -1,12 +1,11 @@
-//! Identifiers and handles that a price query and a price list refer to.
+//! Identifiers and handles that a price query and a price list refer to. An id's wire form is the
+//! UUID string.
 
 use uuid::Uuid;
 
 macro_rules! id {
     ($(#[$doc:meta])* $name:ident) => {
         $(#[$doc])*
-        ///
-        /// Its wire form is the UUID string.
         #[derive(
             Clone,
             Copy,

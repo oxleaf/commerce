@@ -24,13 +24,13 @@ const BUILT_BEFORE_TRAILERS = { 'C-01': '4cf2cad', 'C-02': 'ab8be54' }
 
 const CONTEXT = `
 You work on Oxleaf Commerce, the e-commerce extension of Oxleaf CMS on Laravel Rust. Nobody is watching: never ask a question; when something needs the commerce owner, report it.
-- Working directory: the oxleaf-commerce repository. Read its AGENTS.md first: three crates (oxleaf-money and oxleaf-commerce-pricing pure and framework-free; oxleaf-commerce the Laravel Rust package laid out as the package skeleton), the package rules, the checks, and the package skills in .agents/skills/.
-- Design: ../oxleaf/docs/commerce/ (slices.md, spec/*.md, brainstorm.md for decisions, core-needs.md). Core: ../oxleaf (oxleaf/cms), specs ../oxleaf/docs/spec/, code ../oxleaf/crates/oxleaf. Laravel Rust skills: ../oxleaf/.agents/skills/ (writing-laravel-rust-apps first, then the one for the area: database-and-models, testing-laravel-rust-apps, validation-and-input, auth-and-authorization, queues-and-workflows). Framework docs for the pinned version: \`(cd ../oxleaf && node .agents/skills/writing-laravel-rust-apps/scripts/docs-path.mjs)\`. Verify every framework or core API against those docs or the source, never from memory.
+- Working directory: the oxleaf-commerce repository. Read its AGENTS.md first: two crates (oxleaf-commerce-pricing pure and framework-free; oxleaf-commerce the Laravel Rust package laid out as the package skeleton; money is oxleaf-money in its own repository oxleaf/money, a git dependency), the versions, the package rules, the checks, and the package skills in .agents/skills/.
+- Design: ../oxleaf/docs/commerce/ (slices.md, spec/*.md, brainstorm.md for decisions, core-needs.md). Core: commerce compiles against oxleaf as Cargo.toml names it, the published version whose source is in ~/.cargo/registry (the version in Cargo.lock); ../oxleaf (oxleaf/cms) is core's main, with its specs in ../oxleaf/docs/spec/ and its code in ../oxleaf/crates/oxleaf. An API that is on core's main but not in the published version is a core gap until core releases it. Laravel Rust skills: ../oxleaf/.agents/skills/ (writing-laravel-rust-apps first, then the one for the area: database-and-models, testing-laravel-rust-apps, validation-and-input, auth-and-authorization, queues-and-workflows). Framework docs for the pinned version: \`node .agents/skills/writing-laravel-rust-apps/scripts/docs-path.mjs\` in the working directory. Verify every framework or core API against those docs or the source, never from memory.
 - Laravel Rust first: use the framework feature where one exists; own code only for commerce semantics.
 - Never change anything in ../oxleaf: not the code, not the specs, not docs/commerce. A gap in core becomes a proposed core-need in your report. A gap or contradiction in the commerce spec becomes a spec question in your report; resolve it the way the spec most plausibly means and say so, or stop when you cannot.
 - Disk: the machine has little free space. Remove probe crates and temp files you create; keep build output under target/.
-- Write code and docs in English, doc comments in the style of crates/money. Do not commit, push or open anything unless a step says so.
-- Checks: cargo fmt --all, cargo clippy --workspace --all-targets -- -D warnings, cargo test --workspace.`
+- Write code and docs in English, doc comments in the style of the existing commerce crates. Do not commit, push or open anything unless a step says so.
+- Checks: cargo fmt --all, cargo clippy --workspace --all-targets --locked -- -D warnings, cargo test --workspace --locked, and sh scripts/check-core-main.sh (the same against core's main).`
 
 // ------------------------------------------------------------------------------------------
 phase('Precondition')
@@ -119,7 +119,7 @@ for (const pkg of plan.packages) {
 Your task: build work package "${pkg.key}": ${pkg.goal}
 ACs: ${pkg.acs.join(', ')}. Files: ${pkg.files.join(', ')}.
 Packages built before this one: ${JSON.stringify(built.map(b => ({ key: b.key, report: b.report })))}.
-Load "supermatt:tdd" and work test-first: write the test of each AC (named ac_<prefix>_<nn>_<what>, asserting the spec's exact values), see it fail, then implement. Also load: ${pkg.skills.join(', ') || 'the Laravel Rust skills that fit'}; for code in crates/commerce also the matching package skill in .agents/skills/ (adding-migrations, adding-commands, adding-configuration). Add dependencies through [workspace.dependencies] with ranges that accept ../oxleaf's exact pins. Stay inside this package's scope. End with fmt, clippy and the tests of this package green.`, { label: `build: ${pkg.key}`, phase: 'Build', schema: BUILD_SCHEMA })
+Load "supermatt:tdd" and work test-first: write the test of each AC (named ac_<prefix>_<nn>_<what>, asserting the spec's exact values), see it fail, then implement. Also load: ${pkg.skills.join(', ') || 'the Laravel Rust skills that fit'}; for code in crates/commerce also the matching package skill in .agents/skills/ (adding-migrations, adding-commands, adding-configuration). Add dependencies through [workspace.dependencies] as caret requirements of the locked version written in full (AGENTS.md, Versions), compatible with core's exact pins. Stay inside this package's scope. End with fmt, clippy and the tests of this package green.`, { label: `build: ${pkg.key}`, phase: 'Build', schema: BUILD_SCHEMA })
   if (!r) return { status: 'stopped', slice: SLICE, stage: 'build', reason: `the builder of ${pkg.key} failed`, branch: pre.branch }
   built.push({ key: pkg.key, ...r })
   log(`Build ${pkg.key}: ${r.acs_passing.length} ACs passing, ${r.acs_failing.length} failing`)
@@ -138,7 +138,7 @@ async function gates(label) {
   for (let attempt = 1; attempt <= 3; attempt++) {
     g = await agent(`${SLICE_CONTEXT}
 
-Your task: run the gates on the whole workspace and${attempt > 1 ? ' fix what failed in the previous attempt, then' : ''} report: \`cargo fmt --all --check\`, \`cargo clippy --workspace --all-targets -- -D warnings\`, \`cargo test --workspace\`, \`cargo metadata --locked --format-version 1 >/dev/null\`. ${attempt > 1 ? `Previous failures: ${JSON.stringify(g && g.failures)}. Fix the cause in the code (never weaken or delete a test, never lower a check); then rerun all four.` : 'Do not change any file in this first attempt: report only.'}`, { label: `${label} ${attempt}`, phase: 'Gates', schema: GATE_SCHEMA })
+Your task: run the gates on the whole workspace and${attempt > 1 ? ' fix what failed in the previous attempt, then' : ''} report: \`cargo fmt --all --check\`, \`cargo clippy --workspace --all-targets --locked -- -D warnings\`, \`cargo test --workspace --locked\`, \`sh scripts/check-core-main.sh\`, \`cargo metadata --locked --format-version 1 >/dev/null\`. ${attempt > 1 ? `Previous failures: ${JSON.stringify(g && g.failures)}. Fix the cause in the code (never weaken or delete a test, never lower a check); then rerun all five.` : 'Do not change any file in this first attempt: report only.'}`, { label: `${label} ${attempt}`, phase: 'Gates', schema: GATE_SCHEMA })
     if (g && g.pass) break
   }
   return g

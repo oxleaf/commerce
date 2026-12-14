@@ -29,6 +29,8 @@ pub(crate) const MAX_ROWS: usize = 500;
 #[serde(deny_unknown_fields)]
 pub(crate) struct SetPrices {
     pub(crate) price_list: PriceListId,
+    /// The rows to set: `[{ "variant": "<id>", "currency": "EUR", "min_quantity": 1, "amount":
+    /// 4995 }, ..]`, an amount in minor units; a row with `amount` `null` removes its price.
     pub(crate) prices: BoundedVec<PriceInput, MAX_ROWS>,
 }
 

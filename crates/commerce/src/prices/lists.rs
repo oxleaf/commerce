@@ -59,7 +59,11 @@ pub(crate) struct CreatePriceList {
     #[schemars(with = "Option<WireTime>")]
     #[serde(default, deserialize_with = "crate::ops::time::deserialize_option")]
     pub(crate) ends_at: Option<Timestamp>,
+    /// The market handles it prices for, at least one: `["eu"]`.
     pub(crate) markets: Vec<String>,
+    /// The currencies it offers beside the base currency, by code: `{ "USD": { "mode":
+    /// "derived", "rounding": { "kind": "ending", "modulus": 100, "remainder": 99 } } }`; a
+    /// `fixed` currency takes its own prices.
     #[serde(default)]
     pub(crate) currencies: BTreeMap<Currency, OfferedCurrency>,
 }
@@ -238,7 +242,10 @@ pub(crate) struct UpdatePriceList {
     #[schemars(with = "Option<WireTime>")]
     #[serde(deserialize_with = "crate::ops::time::deserialize_change")]
     pub(crate) ends_at: Change<Timestamp>,
+    /// The market handles it prices for, as they should be: `["eu"]`.
     pub(crate) markets: Option<Vec<String>>,
+    /// The currencies it offers beside the base currency, as they should be, by code: `{ "USD":
+    /// { "mode": "derived", "rounding": { "kind": "ending", "modulus": 100, "remainder": 99 } } }`.
     pub(crate) currencies: Option<BTreeMap<Currency, OfferedCurrency>>,
 }
 
