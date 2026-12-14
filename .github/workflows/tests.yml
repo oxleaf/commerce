@@ -1,13 +1,34 @@
+# The checks of every pull request and every push to main. The workflow gets no secrets and a
+# read-only token, and every action is pinned to a commit.
+
 name: Tests
 
 on:
+  pull_request:
   push:
     branches: [main]
-  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: always
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    name: Rust (${{ matrix.db }}, ${{ matrix.core }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -15,7 +36,7 @@ jobs:
         # package tests on `for_testing` apps stay on in-memory SQLite in both legs.
         db: [sqlite, postgres]
         # `published`: the locked versions a site installs, `oxleaf` from crates.io. `core-main`:
-        # the same checks against core's `main`, to see a break before core releases it (R-01).
+        # the same checks against core's `main`, to see a break before core releases it.
         core: [published, core-main]
     services:
       postgres:
@@ -23,7 +44,7 @@ jobs:
         env:
           POSTGRES_USER: oxleaf
           POSTGRES_HOST_AUTH_METHOD: trust
-        # The port and URL of core's test harness (harness.md 3.3).
+        # The port and URL that core's test harness uses.
         ports:
           - 54329:5432
         options: >-
@@ -38,23 +59,27 @@ jobs:
       run:
         working-directory: commerce
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: commerce
+          persist-credentials: false
       # oxleaf/cms is public, so the default token checks it out, next to commerce.
       - if: matrix.core == 'core-main'
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: oxleaf/cms
           path: oxleaf
-      # Installs the toolchain pinned in rust-toolchain.toml, the same one core uses.
+          persist-credentials: false
+      # Installs the toolchain of rust-toolchain.toml, the same one core uses. It runs before the
+      # cache, whose key holds the rustc version.
       - run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: commerce -> target
           key: ${{ matrix.db }}-${{ matrix.core }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - if: matrix.db == 'sqlite' && matrix.core == 'published'
-        run: cargo fmt --all --check
+        run: cargo --locked fmt --all --check
       - if: matrix.core == 'published'
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - if: matrix.core == 'published'
