@@ -6,12 +6,12 @@ tables, configuration, actions, reads, capabilities, events and the daily rate i
 
 ## Installing
 
-Add the crate next to `oxleaf` (the first alpha installs from its git tag):
+Add the crate next to `oxleaf`:
 
 ```toml
 [dependencies]
 oxleaf = "0.1.0-alpha.3"
-oxleaf-commerce = { git = "https://github.com/oxleaf/commerce", tag = "v0.1.0-alpha.1" }
+oxleaf-commerce = "0.1.0-alpha.2"
 ```
 
 Then install commerce with two lines:
@@ -40,14 +40,6 @@ providers.add(oxleaf_commerce::CommerceServiceProvider::new(|c| {
 A purchasable type is one of the site's own content types, and it needs a place in the tree: a
 content type that may hold it as a child (`#[content_type(children(Page, Product))]` on `Page`),
 or leaves of it cannot be created.
-
-A site that checks its sources with `cargo deny` (the starter kit does, with `unknown-git =
-"deny"`) allows the two git repositories of the alpha in `deny.toml`:
-
-```toml
-[sources]
-allow-git = ["https://github.com/oxleaf/commerce", "https://github.com/oxleaf/money"]
-```
 
 Commerce's migrations run with the site's own: `migrate` creates the `commerce_` tables.
 
