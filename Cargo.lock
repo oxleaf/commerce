@@ -2624,7 +2624,7 @@ dependencies = [
 
 [[package]]
 name = "oxleaf-commerce"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "async-trait",
  "laravel-rust",
@@ -2642,7 +2642,7 @@ dependencies = [
 
 [[package]]
 name = "oxleaf-commerce-pricing"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "jiff 1.1.0",
  "oxleaf-money",
@@ -2667,8 +2667,9 @@ dependencies = [
 
 [[package]]
 name = "oxleaf-money"
-version = "0.1.0-alpha.1"
-source = "git+https://github.com/oxleaf/money?tag=v0.1.0-alpha.1#34549b3457c5d7b444403f47fbf05b8dbc39a5c4"
+version = "0.1.0-alpha.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "934ceb7111807d047ed368122d189a23c7a42cf902b4d58dc26532abb65517d5"
 dependencies = [
  "rust_decimal",
  "schemars",

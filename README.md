@@ -16,6 +16,7 @@
 
 <p align="center">
   <a href="https://github.com/oxleaf/commerce/actions/workflows/ci.yml"><img src="https://github.com/oxleaf/commerce/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://crates.io/crates/oxleaf-commerce"><img src="https://img.shields.io/crates/v/oxleaf-commerce?label=crates.io&color=A9481E" alt="crates.io version"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-4A2416" alt="MIT license"></a>
 </p>
 
@@ -28,14 +29,13 @@ limits.
 
 ## Installing
 
-`oxleaf-commerce` is installed from its git tag; crates.io follows with the next alpha. How a
-site adds it, configures its markets and roles, and what it registers, is in
+`oxleaf-commerce` is on crates.io. How a site adds it, configures its markets and roles, and what it registers, is in
 [crates/commerce/README.md](crates/commerce/README.md).
 
 ```toml
 [dependencies]
 oxleaf = "0.1.0-alpha.3"
-oxleaf-commerce = { git = "https://github.com/oxleaf/commerce", tag = "v0.1.0-alpha.1" }
+oxleaf-commerce = "0.1.0-alpha.2"
 ```
 
 ## Where things live

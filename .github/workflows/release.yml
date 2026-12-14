@@ -1,0 +1,82 @@
+# Publishes a release when a maintainer pushes a tag `v*`; the release-tag ruleset lets only admins
+# create one. The crates go to crates.io through trusted publishing: crates.io trusts this
+# workflow by name, so no token is stored anywhere.
+#
+# A pull request that changes this file runs the same steps as a dry run, which publishes nothing.
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths: [".github/workflows/release.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: always
+  DRY_RUN: ${{ github.event_name != 'push' }}
+
+jobs:
+  publish:
+    name: Publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      # crates.io's trusted publishing reads the workflow's OIDC token.
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          if [ "$DRY_RUN" = false ] && [ "${GITHUB_REF_NAME#v}" != "$version" ]; then
+            echo "The tag $GITHUB_REF_NAME does not match the version $version"
+            exit 1
+          fi
+          echo "VERSION=$version" >>"$GITHUB_ENV"
+      - run: rustup toolchain install
+      - name: Authenticate with crates.io
+        id: crates-io
+        if: env.DRY_RUN == 'false'
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+      - name: Publish the crates
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.crates-io.outputs.token }}
+        run: |
+          # A crate version can be published only once, so a rerun after a partial release skips
+          # what is out already. A dry run still packages and builds every crate.
+          packages=()
+          for crate in oxleaf-commerce-pricing oxleaf-commerce; do
+            if curl -sf -o /dev/null -A "oxleaf-release (https://github.com/oxleaf/commerce)" \
+              "https://crates.io/api/v1/crates/$crate/$VERSION"; then
+              echo "$crate $VERSION is on crates.io already"
+              if [ "$DRY_RUN" = true ]; then packages+=(-p "$crate"); fi
+            else
+              packages+=(-p "$crate")
+            fi
+          done
+          if [ ${#packages[@]} -eq 0 ]; then
+            exit 0
+          fi
+          # `oxleaf` compiles only with a storage driver, which a site chooses; the check build
+          # takes SQLite.
+          if [ "$DRY_RUN" = true ]; then
+            cargo publish --dry-run --locked --features oxleaf/sqlite "${packages[@]}"
+          else
+            cargo publish --locked --features oxleaf/sqlite "${packages[@]}"
+          fi

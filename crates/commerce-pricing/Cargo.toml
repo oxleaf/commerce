@@ -4,7 +4,6 @@ description = "Price resolution and rate selection for Oxleaf Commerce, without 
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-publish.workspace = true
 repository.workspace = true
 license.workspace = true
 
