@@ -1,5 +1,5 @@
-//! The loaders that feed `resolve_price` and the read `commerce_price_resolve` (spec `catalog.md`
-//! 7, 8.1, 9 and 12), on the complete `catalog` fixture of spec 15.
+//! The loaders that feed `resolve_price` and the read `commerce_price_resolve`, on the complete
+//! `catalog` fixture.
 
 use laravel::db::{self, col};
 use laravel::time::Timestamp;
@@ -602,7 +602,7 @@ async fn a_stored_list_that_breaks_its_rules_does_not_load() {
             .await
     };
 
-    // The database itself refuses a group list without a group (spec 7.1).
+    // The database itself refuses a group list without a group.
     let no_group = corrupt(
         "commerce_price_lists",
         col("id").eq(dealers.id.0),

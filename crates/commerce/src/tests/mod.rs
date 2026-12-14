@@ -1,4 +1,4 @@
-//! The acceptance tests of the catalog (spec `catalog.md`), on the `catalog` fixture.
+//! The acceptance tests of the catalog, on the `catalog` fixture.
 
 mod ac_access;
 mod ac_config;

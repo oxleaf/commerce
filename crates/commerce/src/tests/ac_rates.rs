@@ -1,6 +1,5 @@
-//! The import of the provider's exchange rates (spec `catalog.md` 8.2 and 11), on the `catalog`
-//! fixture with the HTTP client faked: the fetch outside any transaction, then
-//! `ImportExchangeRates` with what it gave.
+//! The import of the provider's exchange rates, on the `catalog` fixture with the HTTP client
+//! faked: the fetch outside any transaction, then `ImportExchangeRates` with what it gave.
 
 use laravel::time::Timestamp;
 use oxleaf::action::ErrorKind;
@@ -52,7 +51,7 @@ const ECB_2026_12_08: [(&str, &str); 29] = [
     ("ZAR", "18.8969"),
 ];
 
-/// The audit code part of AC-FX-05 is verified in C-05, against the entry the dispatcher stores.
+/// The audit code part of AC-FX-05 is verified against the entry the dispatcher stores (AC-FX-07).
 #[laravel::test]
 async fn ac_fx_05_the_ecb_import_stores_a_row_per_quote_currency_and_audits_the_count() {
     let app = fixture::catalog().await;

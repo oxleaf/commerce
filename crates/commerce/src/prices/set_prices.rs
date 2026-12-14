@@ -1,4 +1,4 @@
-//! The price write (spec `catalog.md` 7.2 and 11): `SetPrices`.
+//! The price write: `SetPrices`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -20,7 +20,7 @@ use crate::ops::errors::{Problems, problem};
 use crate::ops::input::{BoundedVec, Nullable};
 use crate::ops::{OpCx, Target, changed};
 
-/// The most rows one `SetPrices` takes (spec 7.2, rule 5).
+/// The most rows one `SetPrices` takes.
 pub(crate) const MAX_ROWS: usize = 500;
 
 /// The input of `commerce_prices_set`: price rows of one list to store or remove, at most
@@ -64,7 +64,7 @@ pub(crate) struct PricesSet {
 }
 
 impl SetPrices {
-    /// Checks the rows against spec 7.2, rules 4 and 5, on the state they would leave.
+    /// Checks the rows against the list and the prices they would leave.
     ///
     /// # Errors
     ///
@@ -221,8 +221,8 @@ impl SetPrices {
         Ok(list)
     }
 
-    /// Spec 7.2, rule 4, on the state the rows leave: whether the variant has no prices in the
-    /// currency, or a tier from 1.
+    /// Whether the variant has no prices in the currency, or a tier from 1, on the state the rows
+    /// leave.
     async fn leaves_tier_one(
         &self,
         list: Uuid,

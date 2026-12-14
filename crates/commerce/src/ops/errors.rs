@@ -1,7 +1,6 @@
-//! The errors of commerce's operations: [`oxleaf::Error`] with core's kinds, payloads and messages
-//! (spec `catalog.md` 2.1), so they are already the errors the dispatcher of C-05 returns. Core
-//! keeps its own constructors crate-private; these build the same values through
-//! [`Error::new`].
+//! The errors of commerce's operations: [`oxleaf::Error`] with core's kinds, payloads and
+//! messages, so they are already the errors the dispatcher returns. Core keeps its own constructors
+//! crate-private; these build the same values through [`Error::new`].
 
 use std::fmt::Display;
 
@@ -15,7 +14,7 @@ use oxleaf::schema::{FieldPath, Problem, Tier};
 use oxleaf::storage::Version;
 use serde_json::Value;
 
-/// The most usages an `InUse` error lists (core `actions.md`, the `in_use` payload).
+/// The most usages an `InUse` error lists, as core's `in_use` payload does.
 pub(crate) const MAX_USAGES: usize = 50;
 
 /// `InvalidInput` with one issue: a JSON Pointer into the input (`""` for the whole input), a code
@@ -104,8 +103,8 @@ pub(crate) fn stale_version(
 
 /// The actor reference of the stored `updated_by_kind` and `updated_by_id` columns: the user or
 /// the token by id, as core's own rows read them. Core resolves user and token names with
-/// crate-private lookups, so the names stay empty (`../oxleaf/docs/commerce/core-needs.md`
-/// N-16); an extension, the system or a value no actor has reads as the system.
+/// crate-private lookups, so the names stay empty; an extension, the system or a value no actor
+/// has reads as the system.
 pub(crate) fn actor_ref(kind: &str, id: Option<Uuid>) -> ActorRef {
     let mut actor = ActorRef {
         kind: ActorKind::System,

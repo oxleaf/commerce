@@ -1,5 +1,4 @@
-//! [`run_in_transaction`], which runs an operation in one framework transaction, as the dispatcher
-//! of C-05 will.
+//! [`run_in_transaction`]: runs an operation in one framework transaction, as the dispatcher does.
 
 use laravel::db;
 use oxleaf::Error;
@@ -12,7 +11,7 @@ use crate::markets::CommerceSettings;
 /// Runs `op` in one framework transaction on the default connection, with an [`OpCx`] of `actor`
 /// through `source` for the action named `action`, at [`oxleaf::clock::now`]: the transaction
 /// commits when `op` succeeds and rolls back when it fails. It runs inside the application's
-/// scope, as a test's `app.scope` does: the tests run an operation as C-05's dispatcher will. `op`
+/// scope, as a test's `app.scope` does: the tests run an operation as the dispatcher does. `op`
 /// is usually an operation's `validate` followed by its `execute`.
 ///
 /// # Errors

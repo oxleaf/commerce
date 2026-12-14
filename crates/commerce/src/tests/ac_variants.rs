@@ -1,4 +1,4 @@
-//! The acceptance tests of options and variants (spec `catalog.md` 5), on the `catalog` fixture.
+//! The acceptance tests of options and variants, on the `catalog` fixture.
 
 use std::collections::BTreeMap;
 use std::time::Duration;

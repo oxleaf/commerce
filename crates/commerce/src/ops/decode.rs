@@ -1,10 +1,10 @@
 //! Decoding a JSON input into an operation's input struct, with the `InvalidInput` issues of core's
-//! decoder (core `actions.md` 5.2): the first problem in document order, a JSON Pointer to it and
-//! one of the codes `missing`, `unknown_field`, `type`, `format`, `enum` and `range`. As core's,
-//! it first refuses `null` in an optional field whose input schema does not take it.
+//! decoder: the first problem in document order, a JSON Pointer to it and one of the codes
+//! `missing`, `unknown_field`, `type`, `format`, `enum` and `range`. As core's, it first refuses
+//! `null` in an optional field whose input schema does not take it.
 //!
-//! Core's decoder and input schema are crate-private. From C-05 on, the dispatcher decodes every
-//! input and this module serves only the tests that call an operation directly.
+//! Core's decoder and input schema are crate-private. The dispatcher decodes every input, so this
+//! module serves only the tests that call an operation directly.
 
 use schemars::JsonSchema;
 use schemars::generate::SchemaSettings;

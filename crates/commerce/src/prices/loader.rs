@@ -1,7 +1,7 @@
 //! The loaders that feed [`oxleaf_commerce_pricing::resolve_price`]: [`load_price_lists`] reads
 //! the price lists as snapshots with one variant's prices, and [`load_rates`] reads the stored
 //! exchange rates into a [`RateSet`]. They only read and convert; the price arithmetic stays in the
-//! pricing crate (spec `catalog.md` 2, rule 2).
+//! pricing crate.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -24,18 +24,18 @@ use crate::models::{
 };
 use crate::ops::errors;
 
-/// Every price list for `customer` as a snapshot with only the prices of `variant`, by handle:
-/// the `default` lists, and the lists of the customer's group and company (spec 9.2), of those
-/// the caller may view (`scope`, spec 10.1 and 10.7). A list for another customer or one the
-/// caller may not view is never read, so no explanation can name it. Of the lists read,
-/// `resolve_price` decides which are candidates, and names every other one in its explanation.
+/// Every price list for `customer` as a snapshot with only the prices of `variant`, by handle: the
+/// `default` lists, and the lists of the customer's group and company, of those the caller may view
+/// (`scope`). A list for another customer or one the caller may not view is never read, so no
+/// explanation can name it. Of the lists read, `resolve_price` decides which are candidates, and
+/// names every other one in its explanation.
 ///
 /// Their markets, currencies and prices of `variant` are read for all of them at once: four
 /// queries, however many lists there are.
 ///
 /// # Errors
 ///
-/// `Internal` when the database fails or holds a list that breaks spec 7.1: an audience id that
+/// `Internal` when the database fails or holds a list that is not valid: an audience id that
 /// does not match its kind, a `derived_margin` currency without a margin, a code or a quantity no
 /// snapshot can hold.
 pub(crate) async fn load_price_lists(
@@ -223,8 +223,7 @@ fn snapshot(
 }
 
 /// Every stored exchange rate in insertion order, oldest first, as the [`RateSet`] of the
-/// provider `provider` with base `base` (spec 8.1, rule 4): of two rates observed at once, the
-/// one stored last wins.
+/// provider `provider` with base `base`: of two rates observed at once, the one stored last wins.
 ///
 /// # Errors
 ///

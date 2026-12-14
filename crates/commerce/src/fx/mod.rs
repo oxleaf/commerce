@@ -1,4 +1,4 @@
-//! Exchange-rate providers (spec `catalog.md` 8.2): where imported rates come from.
+//! Exchange-rate providers: where imported rates come from.
 //!
 //! A [`RateProvider`] publishes rates from its base currency to quote currencies. A site picks one
 //! with [`crate::CommerceBuilder::rate_provider`]; without that call commerce uses

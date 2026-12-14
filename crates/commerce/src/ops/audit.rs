@@ -1,6 +1,6 @@
-//! The audit codes of commerce's actions that are no core code (spec `catalog.md` 11), each
-//! registered with its English and Dutch label. The actions that fit a core code (`created`,
-//! `updated`, `reordered`) use that one instead.
+//! The audit codes of commerce's actions that are no core code, each registered with its English
+//! and Dutch label. The actions that fit a core code (`created`, `updated`, `reordered`) use that
+//! one instead.
 
 use oxleaf::schema::Label;
 

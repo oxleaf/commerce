@@ -1,4 +1,4 @@
-//! The read `commerce_exchange_rate_list` (spec `catalog.md` 12): the effective rate per pair.
+//! The read `commerce_exchange_rate_list`: the effective rate per pair.
 
 use std::collections::BTreeMap;
 

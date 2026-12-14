@@ -1,6 +1,6 @@
-//! The shared parts of the operations (spec `catalog.md` 2.1) on the `catalog` fixture: the
-//! purchasable-leaf check of spec 5.2, rule 1, the errors of a write that lost a race with a
-//! concurrent one, and the input schemas of the fields `null` clears.
+//! The shared parts of the operations on the `catalog` fixture: the purchasable-leaf check, the
+//! errors of a write that lost a race with a concurrent one, and the input schemas of the fields
+//! `null` clears.
 
 use laravel::db::{self, col, values};
 use laravel::time::Timestamp;

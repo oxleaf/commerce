@@ -1,10 +1,10 @@
 //! `commerce_options`, `commerce_option_values`, `commerce_variants` and
-//! `commerce_variant_option_values` (spec catalog.md 5.1).
+//! `commerce_variant_option_values`.
 //!
 //! An option's values go with it: deleting an option deletes its values, and through
-//! `commerce_variant_option_values` the variant's value of it (rule 4). A variant is never deleted
-//! (rule 5), so its option values reference it without cascading. `leaf_id` has no foreign key:
-//! core's tables are core's, and commerce reads leaves through core's API.
+//! `commerce_variant_option_values` the variant's value of it. A variant is never deleted, so its
+//! option values reference it without cascading. `leaf_id` has no foreign key: core's tables are
+//! core's, and commerce reads leaves through core's API.
 
 use laravel::db::Transaction;
 

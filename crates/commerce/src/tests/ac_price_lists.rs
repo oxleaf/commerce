@@ -1,4 +1,4 @@
-//! The acceptance tests of price lists and prices (spec `catalog.md` 7), on the `catalog` fixture.
+//! The acceptance tests of price lists and prices, on the `catalog` fixture.
 
 use std::time::Duration;
 

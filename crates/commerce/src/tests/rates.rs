@@ -1,5 +1,4 @@
-//! The exchange-rate writes and the rate list (spec `catalog.md` 8, 11 and 12), on the `catalog`
-//! fixture.
+//! The exchange-rate writes and the rate list, on the `catalog` fixture.
 
 use laravel::time::Timestamp;
 use oxleaf::action::ErrorKind;

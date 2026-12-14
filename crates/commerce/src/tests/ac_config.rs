@@ -1,4 +1,4 @@
-//! The site's commerce configuration (spec `catalog.md` 4).
+//! The site's commerce configuration.
 
 use oxleaf::ContentType;
 use serde_json::json;

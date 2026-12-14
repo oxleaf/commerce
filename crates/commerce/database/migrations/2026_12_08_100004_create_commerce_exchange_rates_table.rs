@@ -1,10 +1,9 @@
-//! `commerce_exchange_rates` (spec catalog.md 8.1). `rate` is a canonical decimal string (spec
-//! catalog.md 3, rule 8).
+//! `commerce_exchange_rates`. `rate` is a canonical decimal string.
 //!
-//! `seq` is the insertion order, which breaks ties between rates of one `observed_at` (spec 8.1,
-//! rule 4): of two, the one stored last wins. `created_at` cannot do that, since two rates can be
-//! stored at the same millisecond and a test clock stands still. The database assigns `seq`, as
-//! core's `oxleaf_tokens.seq`, so it is the primary key and a rate's `id` is unique.
+//! `seq` is the insertion order, which breaks ties between rates of one `observed_at`: of two, the
+//! one stored last wins. `created_at` cannot do that, since two rates can be stored at the same
+//! millisecond and a test clock stands still. The database assigns `seq`, as core's
+//! `oxleaf_tokens.seq`, so it is the primary key and a rate's `id` is unique.
 
 use laravel::db::Transaction;
 

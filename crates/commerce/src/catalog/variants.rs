@@ -1,5 +1,5 @@
-//! The variant writes (spec `catalog.md` 5.2 and 11): `CreateVariant`, `UpdateVariant`,
-//! `ReorderVariants`, `ArchiveVariant` and `UnarchiveVariant`.
+//! The variant writes: `CreateVariant`, `UpdateVariant`, `ReorderVariants`, `ArchiveVariant` and
+//! `UnarchiveVariant`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -52,7 +52,7 @@ pub(crate) struct CreateVariant {
     pub(crate) height_mm: Option<i32>,
 }
 
-/// The statuses an input may set; `archived` is set only by `ArchiveVariant` (spec 5.2, rule 5).
+/// The statuses an input may set; `archived` is set only by `ArchiveVariant`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum SettableStatus {
@@ -70,7 +70,7 @@ impl From<SettableStatus> for VariantStatus {
 }
 
 impl CreateVariant {
-    /// Checks rules 1 to 3 of spec 5.2 against the stored state. Writes nothing.
+    /// Checks the leaf, the SKU and the option values against the stored state. Writes nothing.
     ///
     /// # Errors
     ///
@@ -170,9 +170,9 @@ impl CreateVariant {
     }
 }
 
-/// The ids of the values `input` names, one of every option of `options` (spec 5.2, rule 3), or
-/// `None` after adding a problem at `option_values.<option>` for each option without a value,
-/// each value the option does not have, and each handle that is no option of the leaf.
+/// The ids of the values `input` names, one of every option of `options`, or `None` after adding a
+/// problem at `option_values.<option>` for each option without a value, each value the option does
+/// not have, and each handle that is no option of the leaf.
 pub(crate) fn resolve_values(
     options: &[LoadedOption],
     input: &BTreeMap<String, String>,
@@ -271,7 +271,7 @@ struct VariantPlan {
 }
 
 impl UpdateVariant {
-    /// Checks the variant, its version and the fields against spec 5.2, rules 2 and 3.
+    /// Checks the variant, its version and the fields: the SKU and the option values.
     ///
     /// # Errors
     ///
@@ -516,7 +516,7 @@ impl ReorderVariants {
 }
 
 /// The input of `commerce_variant_archive`: the variant stops being sold and is kept for the
-/// orders that refer to it (spec 5.2, rule 5). No-op when it is archived.
+/// orders that refer to it. No-op when it is archived.
 #[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ArchiveVariant {
@@ -524,8 +524,8 @@ pub(crate) struct ArchiveVariant {
     pub(crate) base_version: Version,
 }
 
-/// The input of `commerce_variant_unarchive`: the archived variant returns as `inactive` (spec
-/// 5.2, rule 5). No-op when it is not archived.
+/// The input of `commerce_variant_unarchive`: the archived variant returns as `inactive`. No-op
+/// when it is not archived.
 #[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct UnarchiveVariant {
@@ -569,7 +569,7 @@ impl ArchiveVariant {
 
 impl UnarchiveVariant {
     /// Checks the variant, its version, and that no other variant of the leaf that is not
-    /// archived has its option values (spec 5.2, rule 3).
+    /// archived has its option values.
     ///
     /// # Errors
     ///

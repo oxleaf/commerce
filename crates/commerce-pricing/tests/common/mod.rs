@@ -1,4 +1,4 @@
-//! The `catalog` fixture of spec `catalog.md` 9 as in-memory snapshots and rates.
+//! The `catalog` fixture as in-memory snapshots and rates.
 
 // Each test file compiles this module on its own and uses only part of it, so the helpers a
 // file does not use are dead code there. `#[expect]` would fail in the files that use them all
@@ -29,7 +29,7 @@ pub const ACME_CUSTOMER: CustomerContext = CustomerContext::Company {
     group: Some(DEALERS),
 };
 
-/// The `at` of section 9's ACs unless an AC states another.
+/// The `at` of the price ACs unless an AC states another.
 pub const AT: &str = "2026-12-15T12:00:00Z";
 
 pub fn at(text: &str) -> Timestamp {

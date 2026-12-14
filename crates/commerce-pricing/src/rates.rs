@@ -1,4 +1,4 @@
-//! Exchange rates and the effective rate of a currency pair (spec `catalog.md` 8.1).
+//! Exchange rates and the effective rate of a currency pair.
 
 use jiff::{SignedDuration, Timestamp};
 use oxleaf_money::{Currency, Decimal, Rate};
@@ -81,8 +81,7 @@ impl RateSet {
     ///
     /// `rates` must come in insertion order, oldest first: among rates of equal
     /// `observed_at` (two imports of the same ECB date, two manual rates of one day) the
-    /// one given last wins. The tiebreak never depends on an identifier (core
-    /// `architecture.md`, Time).
+    /// one given last wins. The tiebreak never depends on an identifier.
     pub fn new(
         provider: impl Into<String>,
         provider_base: Currency,
@@ -97,7 +96,7 @@ impl RateSet {
 }
 
 impl RateLookup for RateSet {
-    /// The effective rate of spec `catalog.md` 8.1: a pinned manual rate for the pair;
+    /// The effective rate: a pinned manual rate for the pair;
     /// otherwise the newer of the newest unpinned manual rate for the pair and the
     /// provider rate, a manual rate winning a tie. Only rates observed at or before `at`
     /// count. The provider rate of a cross pair is `rate(P→quote) / rate(P→base)` through
@@ -139,8 +138,7 @@ impl RateLookup for RateSet {
     }
 }
 
-/// How old a rate may be at the moment asked for before it is marked stale (spec
-/// `catalog.md` 8.1, TC-CAT-03).
+/// How old a rate may be at the moment asked for before it is marked stale.
 const STALE_AFTER: SignedDuration = SignedDuration::from_hours(96);
 
 impl RateSet {

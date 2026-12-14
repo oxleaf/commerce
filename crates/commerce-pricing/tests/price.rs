@@ -1,4 +1,4 @@
-//! AC-PRICE-01..14 of spec `catalog.md` 9, on the in-memory `catalog` fixture.
+//! AC-PRICE-01..14, price resolution, on the in-memory `catalog` fixture.
 
 mod common;
 

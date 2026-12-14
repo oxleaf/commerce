@@ -1,5 +1,5 @@
-//! The authorization ACs of spec `catalog.md` 10 on the `commerce_access` fixture (spec 15), run
-//! through core's registries as every transport runs them.
+//! The authorization ACs on the `commerce_access` fixture, run through core's registries as every
+//! transport runs them.
 
 use oxleaf::action::Principal;
 use oxleaf::auth::{Capability, CreateToken, Role};
@@ -262,7 +262,7 @@ async fn ac_cauth_07_a_view_token_cannot_write_the_catalog_and_an_edit_token_can
     );
 }
 
-/// The moment of spec 9's ACs, after the ECB rates were observed.
+/// The moment of the price ACs, after the ECB rates were observed.
 const AT: &str = "2026-12-15T12:00:00Z";
 
 /// A uuid no record has.

@@ -1,5 +1,5 @@
-//! The read `commerce_market_list` (spec `catalog.md` 12): the markets of the configuration. Any
-//! principal may run it: it describes the site's code and holds no record.
+//! The read `commerce_market_list`: the markets of the configuration. Any principal may run it: it
+//! describes the site's code and holds no record.
 
 use std::collections::BTreeMap;
 

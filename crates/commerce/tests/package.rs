@@ -51,7 +51,7 @@ async fn the_app_boots_with_commerce_installed() {
     assert!(booted.is_ok(), "boot failed: {:?}", booted.err());
 }
 
-/// The tables of block 1 (spec catalog.md 5.1, 6, 7.1, 8.1).
+/// Commerce's tables: the catalog, customers, price lists and exchange rates.
 const TABLES: [&str; 11] = [
     "commerce_options",
     "commerce_option_values",

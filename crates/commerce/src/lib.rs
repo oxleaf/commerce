@@ -7,7 +7,7 @@
 
 #![allow(
     clippy::result_large_err,
-    reason = "the operations return oxleaf::Error, the error the dispatcher returns (spec 2.1)"
+    reason = "the operations return oxleaf::Error, the error the dispatcher returns"
 )]
 
 mod access;
@@ -29,7 +29,7 @@ mod migration;
     expect(
         dead_code,
         unused_imports,
-        reason = "the operations of C-03 read and write them"
+        reason = "the operations read and write them"
     )
 )]
 mod models;

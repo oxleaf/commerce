@@ -1,4 +1,4 @@
-//! `SyncLeafVariants` (spec `catalog.md` 13): the variants of a leaf follow it into the trash, out
+//! `SyncLeafVariants`: the variants of a leaf follow it into the trash, out
 //! of it and through its purge.
 //!
 //! The operation does not trust its input to name every leaf whose state moved: core's events name
@@ -10,16 +10,16 @@
 //! a trashed leaf too; and only the variants whose state differs from the leaf's are written. A
 //! second run changes nothing, so a lifecycle event that reaches commerce twice is harmless.
 //!
-//! A purge archives only the variants of the leaves its event names (decided 2026-12-14). Empty
-//! localizations are no proof of a purge on their own: core also answers nothing for a leaf whose
-//! site group the configuration no longer declares, and an archive is not undone when the group
-//! comes back. The variants of a purged leaf's descendants stay trashed, so unsellable, until core
-//! names the purged descendants (`core-needs.md` N-21).
+//! A purge archives only the variants of the leaves its event names. Empty localizations are no
+//! proof of a purge on their own: core also answers nothing for a leaf whose site group the
+//! configuration no longer declares, and an archive is not undone when the group comes back. The
+//! variants of a purged leaf's descendants stay trashed, so unsellable, until core names the purged
+//! descendants.
 //!
 //! Each variant is written guarded on the status and leaf state it was read with, not on its
 //! version, so a concurrent edit of anything else does not abort the sync; when its state itself
 //! moved meanwhile, the variant is read once more. Serializing the sync with the leaf's other
-//! writes waits for core's leaf lock (N-14).
+//! writes waits for core's leaf lock.
 
 use std::collections::BTreeSet;
 
@@ -86,7 +86,7 @@ impl SyncLeafVariants {
     /// None.
     #[expect(
         clippy::unused_self,
-        reason = "every operation has the shape of spec 2.1, a validate method"
+        reason = "every operation has the same shape, with a validate method"
     )]
     pub(crate) fn validate(&self, _cx: &OpCx<'_>) -> impl Future<Output = Result<(), Error>> {
         std::future::ready(Ok(()))

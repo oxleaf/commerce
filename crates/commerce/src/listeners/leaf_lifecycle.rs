@@ -1,6 +1,5 @@
-//! The variants follow their leaf (spec `catalog.md` 13): each of core's lifecycle events becomes
-//! one dispatch of [`SyncLeafVariants`] as commerce's own principal (core `actions.md` 3.5 rule
-//! 5), which writes commerce's tables.
+//! The variants follow their leaf: each of core's lifecycle events becomes one dispatch of
+//! [`SyncLeafVariants`] as commerce's own principal, which writes commerce's tables.
 //!
 //! The listeners run inline after core's commit, so the variants are in step when core's dispatch
 //! returns. A failed sync is reported through the framework's error reporting and not returned to
@@ -39,7 +38,7 @@ pub(crate) async fn sync_restored(event: Event<LeafRestored>) -> laravel::Result
 }
 
 /// `LeafPurged`: the variants of the leaf are archived; those of its descendants stay trashed
-/// until core names them (N-21).
+/// until core names them.
 #[listener]
 pub(crate) async fn sync_purged(event: Event<LeafPurged>) -> laravel::Result<()> {
     sync(LeafChange::Purged {

@@ -1,5 +1,4 @@
-//! The price list writes (spec `catalog.md` 7 and 11): `CreatePriceList`, `UpdatePriceList` and
-//! `DeletePriceList`.
+//! The price list writes: `CreatePriceList`, `UpdatePriceList` and `DeletePriceList`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -73,7 +72,7 @@ fn active() -> PriceListStatus {
 }
 
 impl CreatePriceList {
-    /// Checks the input against spec 7.1 and 7.2.
+    /// Checks the name, the handle, the audience, and the markets, currencies and dates.
     ///
     /// # Errors
     ///
@@ -96,8 +95,8 @@ impl CreatePriceList {
         problems.finish()
     }
 
-    /// Spec 7.1: `customer_group` is set exactly for a `group` list and `company` exactly for a
-    /// `company` list, and each names a record that exists.
+    /// `customer_group` is set exactly for a `group` list and `company` exactly for a `company`
+    /// list, and each names a record that exists.
     async fn check_audience(&self, problems: &mut Problems) -> Result<(), Error> {
         let (wants_group, wants_company) = match self.kind {
             PriceListKind::Default => (false, false),

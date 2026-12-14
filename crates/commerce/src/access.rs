@@ -1,5 +1,5 @@
-//! Who may use commerce (spec `catalog.md` 10): the checks of the capabilities of
-//! [`crate::capabilities`], on top of core's [`Access`].
+//! Who may use commerce: the checks of the capabilities of [`crate::capabilities`], on top of
+//! core's [`Access`].
 //!
 //! An install-wide capability is checked with [`require`], without a site, so a denial carries
 //! the site `null`. A price list's sites are the sites of its markets ([`sites_of_markets`]):
@@ -7,9 +7,9 @@
 //! viewing one `commerce.prices.view` on at least one ([`holds_on_any_site`]), and a list read
 //! keeps the lists of the markets the principal may view ([`list_scope`]).
 //!
-//! A list on a market the configuration no longer has (rule 10.7) counts as being on every
-//! configured site ([`all_sites`]), so only a principal who holds the capability on all of them,
-//! such as the administrator, sees or changes it until `commerce:markets-prune` cleans it up.
+//! A list on a market the configuration no longer has counts as being on every configured site
+//! ([`all_sites`]), so only a principal who holds the capability on all of them, such as the
+//! administrator, sees or changes it until `commerce:markets-prune` cleans it up.
 
 use std::future::Future;
 
@@ -92,7 +92,7 @@ pub(crate) fn all_sites(settings: &CommerceSettings) -> Vec<&str> {
         .collect()
 }
 
-/// Whether one of the stored `markets` is no longer configured (rule 10.7).
+/// Whether one of the stored `markets` is no longer configured.
 pub(crate) fn has_removed_market(settings: &CommerceSettings, markets: &[impl AsRef<str>]) -> bool {
     markets
         .iter()
@@ -144,7 +144,7 @@ pub(crate) async fn holds_on_any_site(
     Ok(false)
 }
 
-/// Which price lists a principal may view (rules 10.1 and 10.7).
+/// Which price lists a principal may view.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ListScope {
     /// Every list: the principal views prices on every configured site.

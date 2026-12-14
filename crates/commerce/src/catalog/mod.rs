@@ -1,13 +1,13 @@
-//! Options and variants (spec `catalog.md` 5): the writes `CreateOption`, `UpdateOption`,
-//! `DeleteOption` ([`options`]), `CreateVariant`, `UpdateVariant`, `ReorderVariants`,
-//! `ArchiveVariant`, `UnarchiveVariant` ([`variants`]) and the reads `commerce_option_list`,
-//! `commerce_variant_list` and `commerce_variant_get` ([`reads`]); and `SyncLeafVariants`
-//! ([`lifecycle`]), with which variants follow their leaf through the trash (spec 13).
+//! Options and variants: the writes `CreateOption`, `UpdateOption`, `DeleteOption` ([`options`]),
+//! `CreateVariant`, `UpdateVariant`, `ReorderVariants`, `ArchiveVariant`, `UnarchiveVariant`
+//! ([`variants`]) and the reads `commerce_option_list`, `commerce_variant_list` and
+//! `commerce_variant_get` ([`reads`]); and `SyncLeafVariants` ([`lifecycle`]), with which variants
+//! follow their leaf through the trash.
 //!
 //! Each write checks its input in `validate` and checks it again in `execute`, inside the same
 //! transaction, before it writes: `validate` writes nothing, and `execute` never trusts that it
 //! ran. An update writes only when the stored `version` still is the input's `base_version`, so of
-//! two concurrent writers the second gets `StaleVersion` (spec 5.2, rule 7).
+//! two concurrent writers the second gets `StaleVersion`.
 
 pub(crate) mod lifecycle;
 pub(crate) mod options;
@@ -201,7 +201,7 @@ pub(crate) async fn combinations_of(ids: &[Uuid]) -> Result<BTreeMap<Uuid, BTree
 }
 
 /// Whether a non-archived variant of `leaf` other than `except` has exactly the option values
-/// `combination` (spec 5.2, rule 3).
+/// `combination`.
 pub(crate) async fn combination_taken(
     leaf: Uuid,
     combination: &BTreeSet<Uuid>,
@@ -219,7 +219,7 @@ pub(crate) async fn combination_taken(
         .any(|other| other == combination))
 }
 
-/// Whether another variant than `except` has the SKU `sku` (spec 5.2, rule 2: case sensitive).
+/// Whether another variant than `except` has the SKU `sku` (case sensitive).
 pub(crate) async fn sku_taken(sku: &str, except: Option<Uuid>) -> Result<bool, Error> {
     let holder: Option<Variant> = Variant::query()
         .use_write_connection()

@@ -1,11 +1,10 @@
-//! The import of the configured provider's rates (spec `catalog.md` 8.2 and 11): fetching them
-//! with [`fetch_provider_rates`], outside any transaction, and storing them with
-//! `ImportExchangeRates`, which takes them as its input.
+//! The import of the configured provider's rates: fetching them with [`fetch_provider_rates`],
+//! outside any transaction, and storing them with `ImportExchangeRates`, which takes them as its
+//! input.
 //!
 //! The fetch is a separate step so that no database transaction stays open while the provider
-//! answers (decided 2026-12-10). [`import_now`], which the daily task and the command
-//! `commerce:exchange-rates-import` run, fetches first and then dispatches the import with the
-//! result.
+//! answers. [`import_now`], which the daily task and the command `commerce:exchange-rates-import`
+//! run, fetches first and then dispatches the import with the result.
 
 use laravel::time::Timestamp;
 use oxleaf::Error;
@@ -76,9 +75,9 @@ pub(crate) struct ImportedRates {
 /// Fetches the latest rates of the site's provider, outside any transaction, as the input of
 /// `ImportExchangeRates`.
 ///
-/// A failed fetch reports the [`crate::fx::ProviderError`] with [`laravel::report`] (spec 8.2),
-/// so nothing is imported and the effective rates stay as they were. Its error is `Unavailable`,
-/// which neither the dispatcher nor the framework reports again.
+/// A failed fetch reports the [`crate::fx::ProviderError`] with [`laravel::report`], so nothing is
+/// imported and the effective rates stay as they were. Its error is `Unavailable`, which neither
+/// the dispatcher nor the framework reports again.
 ///
 /// # Errors
 ///
@@ -142,7 +141,7 @@ impl ImportExchangeRates {
     #[expect(
         clippy::unused_async,
         clippy::unused_async_trait_impl,
-        reason = "every validate is async, as C-05's actions call it"
+        reason = "every validate is async, as the actions call it"
     )]
     pub(crate) async fn validate(&self, cx: &OpCx<'_>) -> Result<(), Error> {
         let base = cx.settings.rate_provider().base();

@@ -1,5 +1,4 @@
-//! The message keys of commerce's `ValidationFailed` problems, with their English and Dutch
-//! texts (spec catalog.md 14, rule 4).
+//! The message keys of commerce's `ValidationFailed` problems, with their English and Dutch texts.
 //!
 //! A problem carries the key; the admin shows the text in the user's language, and the CLI and MCP
 //! return the key. Where a core key says the same (`validation.required`, `validation.intMin`,
@@ -8,26 +7,25 @@
 use oxleaf::action::ExtensionBuilder;
 use oxleaf::schema::Label;
 
-/// The leaf's content type is not purchasable (spec 5.2, rule 1).
+/// The leaf's content type is not purchasable.
 pub(crate) const LEAF_NOT_PURCHASABLE: &str = "commerce.leaf.not_purchasable";
-/// The leaf is in the trash (spec 5.2, rule 1).
+/// The leaf is in the trash.
 pub(crate) const LEAF_TRASHED: &str = "commerce.leaf.trashed";
-/// A SKU that is not 1 to 64 characters of `[A-Za-z0-9._-]` (spec 5.2, rule 2).
+/// A SKU that is not 1 to 64 characters of `[A-Za-z0-9._-]`.
 pub(crate) const SKU_INVALID: &str = "commerce.sku.invalid";
-/// A SKU that another variant has (spec 5.2, rule 2).
+/// A SKU that another variant has.
 pub(crate) const SKU_TAKEN: &str = "commerce.sku.taken";
 /// A handle that does not have the form of a handle.
 pub(crate) const HANDLE_INVALID: &str = "commerce.handle.invalid";
 /// A handle that another record of the same kind has.
 pub(crate) const HANDLE_TAKEN: &str = "commerce.handle.taken";
-/// An option that the leaf does not have (spec 5.2, rule 3).
+/// An option that the leaf does not have.
 pub(crate) const OPTION_UNKNOWN: &str = "commerce.option.unknown";
-/// A value that the option does not have (spec 5.2, rule 3).
+/// A value that the option does not have.
 pub(crate) const OPTION_VALUE_UNKNOWN: &str = "commerce.option_value.unknown";
-/// Another non-archived variant of the leaf has the same option values (spec 5.2, rule 3).
+/// Another non-archived variant of the leaf has the same option values.
 pub(crate) const VARIANT_DUPLICATE_COMBINATION: &str = "commerce.variant.duplicate_combination";
-/// A status change of an archived variant, which only `UnarchiveVariant` may make (spec 5.2,
-/// rule 5).
+/// A status change of an archived variant, which only `UnarchiveVariant` may make.
 pub(crate) const VARIANT_ARCHIVED: &str = "commerce.variant.archived";
 /// A new order of variants that does not name every variant of the leaf exactly once.
 pub(crate) const VARIANT_ORDER_INCOMPLETE: &str = "commerce.variant.order_incomplete";
@@ -41,29 +39,29 @@ pub(crate) const COMPANY_UNKNOWN: &str = "commerce.company.unknown";
 pub(crate) const MARKET_UNKNOWN: &str = "commerce.market.unknown";
 /// A currency code that is not an active ISO 4217 code.
 pub(crate) const CURRENCY_UNKNOWN: &str = "commerce.currency.unknown";
-/// A currency that is not a currency of each of the list's markets (spec 7.2, rule 1).
+/// A currency that is not a currency of each of the list's markets.
 pub(crate) const CURRENCY_NOT_IN_MARKET: &str = "commerce.currency.not_in_market";
-/// A mode given for the list's base currency, which always has stored prices (spec 7.2, rule 2).
+/// A mode given for the list's base currency, which always has stored prices.
 pub(crate) const CURRENCY_BASE_HAS_MODE: &str = "commerce.currency.base_has_mode";
-/// A margin outside `-0.99` to `10` (spec 7.2, rule 2).
+/// A margin outside `-0.99` to `10`.
 pub(crate) const MARGIN_RANGE: &str = "commerce.margin.range";
-/// A margin for a currency whose mode is not `derived_margin` (spec 7.2, rule 2).
+/// A margin for a currency whose mode is not `derived_margin`.
 pub(crate) const MARGIN_NOT_ALLOWED: &str = "commerce.margin.not_allowed";
-/// A rounding rule that is not valid (spec 3, rule 6).
+/// A rounding rule that is not valid.
 pub(crate) const ROUNDING_INVALID: &str = "commerce.rounding.invalid";
-/// A customer group or company that the list's kind does not take (spec 7.1).
+/// A customer group or company that the list's kind does not take.
 pub(crate) const PRICE_LIST_NOT_FOR_KIND: &str = "commerce.price_list.not_for_kind";
-/// An `ends_at` that is not after `starts_at` (spec 7.2, rule 6).
+/// An `ends_at` that is not after `starts_at`.
 pub(crate) const PRICE_LIST_ENDS_BEFORE_START: &str = "commerce.price_list.ends_before_start";
-/// A variant with prices in a currency but no row with `min_quantity: 1` (spec 7.2, rule 4).
+/// A variant with prices in a currency but no row with `min_quantity: 1`.
 pub(crate) const PRICE_TIER_ONE_MISSING: &str = "commerce.price.tier_one_missing";
-/// A price in a currency the list derives (spec 7.2, rule 5).
+/// A price in a currency the list derives.
 pub(crate) const PRICE_CURRENCY_DERIVED: &str = "commerce.price.currency_derived";
-/// A price in a currency the list does not offer (spec 7.2, rule 1).
+/// A price in a currency the list does not offer.
 pub(crate) const PRICE_CURRENCY_NOT_OFFERED: &str = "commerce.price.currency_not_offered";
-/// An exchange rate that is not a decimal above zero (spec 3, rule 4).
+/// An exchange rate that is not a decimal above zero.
 pub(crate) const RATE_INVALID: &str = "commerce.rate.invalid";
-/// An exchange rate whose base and quote are the same currency (spec 8.1).
+/// An exchange rate whose base and quote are the same currency.
 pub(crate) const RATE_SAME_CURRENCY: &str = "commerce.rate.same_currency";
 
 /// Every key with its English and Dutch text.

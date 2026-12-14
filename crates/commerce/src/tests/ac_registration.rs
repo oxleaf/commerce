@@ -1,5 +1,5 @@
-//! The registration of commerce in Oxleaf (spec `catalog.md` 11 and 12): what `extension_list`
-//! shows of it, and its actions and reads run through core's generated transports.
+//! The registration of commerce in Oxleaf: what `extension_list` shows of it, and its actions and
+//! reads run through core's generated transports.
 
 use oxleaf::ErrorKind;
 use oxleaf::action::Principal;
@@ -11,9 +11,9 @@ use serde_json::{Value, json};
 use super::{ac_rates, fixture};
 use crate::Commerce;
 
-/// The actions of spec 11 by wire name: struct name, the capability they need
-/// (`commerce.<needs>.manage`, or `-` for none and no transport, as for commerce's own
-/// `SyncLeafVariants`), audit code and whether they are destructive.
+/// The actions by wire name: struct name, the capability they need (`commerce.<needs>.manage`, or
+/// `-` for none and no transport, as for commerce's own `SyncLeafVariants`), audit code and whether
+/// they are destructive.
 const ACTIONS: [&str; 23] = [
     "commerce_company_create CreateCompany customers created no",
     "commerce_company_delete DeleteCompany customers commerce.company_deleted yes",
@@ -70,7 +70,7 @@ fn actions() -> Value {
         .collect()
 }
 
-/// The reads of spec 12 as `extension_list` shows them, sorted by name.
+/// The reads as `extension_list` shows them, sorted by name.
 fn reads() -> Value {
     let read = |name: &str, needs: Value| json!({ "name": name, "needs": needs, "cli": true, "mcp": true });
     let catalog = json!(["commerce.catalog.view"]);
@@ -171,8 +171,8 @@ async fn ac_creg_01_extension_list_shows_what_commerce_registers() {
 }
 
 /// The `catalog` fixture with the hoodie's colour holding the values `green` and `yellow` as well,
-/// so `HO-GREEN` and `HO-YELLOW` each have a combination of their own (spec 5: a variant has a
-/// value for every option of its leaf).
+/// so `HO-GREEN` and `HO-YELLOW` each have a combination of their own (a variant has a value for
+/// every option of its leaf).
 async fn catalog_with_green_and_yellow() -> TestApp {
     let app = fixture::catalog().await;
     fixture::hoodie_with_variants(&app).await;
@@ -355,9 +355,9 @@ async fn assert_commerce_transports(app: &TestApp, secret: &str) {
     );
 }
 
-/// `SyncLeafVariants` follows core's events (spec 13) and runs as commerce's own principal only:
-/// a user who holds every capability is refused with no permission and the reason
-/// `extension_only`, since no grant lets anyone else run it.
+/// `SyncLeafVariants` follows core's events and runs as commerce's own principal only: a user who
+/// holds every capability is refused with no permission and the reason `extension_only`, since no
+/// grant lets anyone else run it.
 #[laravel::test]
 async fn only_commerce_may_sync_variants_with_their_leaf() {
     let app = fixture::catalog().await;
@@ -385,8 +385,7 @@ async fn only_commerce_may_sync_variants_with_their_leaf() {
 }
 
 /// Commerce's own principal runs `SyncLeafVariants` through core's dispatcher, which audits it
-/// with commerce as the actor and the code `commerce.leaf_variants_synced` (spec 13,
-/// AC-CLIFE-01).
+/// with commerce as the actor and the code `commerce.leaf_variants_synced` (AC-CLIFE-01).
 #[laravel::test]
 async fn commerce_itself_syncs_variants_with_their_leaf() {
     let app = fixture::catalog().await;

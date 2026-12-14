@@ -1,5 +1,5 @@
-//! The event ACs of spec `catalog.md` 11: each action emits its one event after the commit,
-//! received by a listener on every commerce event.
+//! The event ACs: each action emits its one event after the commit, received by a listener on every
+//! commerce event.
 
 use laravel::str::Uuid;
 use oxleaf::action::Action;

@@ -1,5 +1,5 @@
-//! Who may use commerce (spec `catalog.md` 10) on the `commerce_access` fixture: the checks of
-//! [`crate::access`] with the users of spec 15.
+//! Who may use commerce on the `commerce_access` fixture: the checks of [`crate::access`] with the
+//! fixture's users.
 
 use std::sync::Arc;
 

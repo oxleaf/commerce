@@ -1,4 +1,4 @@
-//! The leaf a variant or an option belongs to (spec `catalog.md` 5.2, rule 1).
+//! The leaf a variant or an option belongs to.
 
 use oxleaf::Error;
 use oxleaf::id::LeafId;

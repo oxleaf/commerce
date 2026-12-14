@@ -1,5 +1,5 @@
-//! The `catalog` fixture (spec `catalog.md` 15): core's UX fixture with the purchasable content
-//! type `Product` and commerce configured with the market `eu` of section 4.
+//! The `catalog` fixture: core's UX fixture with the purchasable content type `Product` and
+//! commerce configured with the market `eu`.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -29,8 +29,8 @@ use crate::rates::store_provider_rates;
 use crate::{Commerce, CommerceBuilder, CommerceServiceProvider, Market, capabilities};
 
 /// Decodes `$input` into the write `$op` and runs its `validate` and `execute` in one framework
-/// transaction as the system, as the dispatcher of C-05 will, for the action named after `$op`:
-/// `Ok` with the outcome, or the error that rolled the transaction back.
+/// transaction as the system, as the dispatcher does, for the action named after `$op`: `Ok` with
+/// the outcome, or the error that rolled the transaction back.
 macro_rules! dispatch {
     ($app:expr, $op:ident, $input:expr) => {{
         let input: $op = $crate::ops::decode::decode($input).expect("the input decodes");
@@ -56,7 +56,7 @@ pub(crate) struct Product {
     pub(crate) title: String,
 }
 
-/// The market `eu` of spec section 4.
+/// The market `eu`: the sites `demo-en` and `demo-nl` in EUR, USD and GBP.
 pub(crate) fn eu() -> Market {
     Market::new("eu")
         .label(Label::new("Europe").with("nl", "Europa"))
@@ -84,7 +84,7 @@ pub(crate) fn registration(ox: &mut Oxleaf) {
     ox.content_type::<Product>().extension::<Commerce>();
 }
 
-/// The market `uk` of the `commerce_access` fixture (spec 15): the site `brand-b-en` in GBP.
+/// The market `uk` of the `commerce_access` fixture: the site `brand-b-en` in GBP.
 pub(crate) fn uk() -> Market {
     Market::new("uk")
         .label(Label::new("United Kingdom").with("nl", "Verenigd Koninkrijk"))
@@ -93,11 +93,10 @@ pub(crate) fn uk() -> Market {
         .default_currency("GBP")
 }
 
-/// The `commerce_access` fixture's app before it is built (spec 15): the `catalog` fixture's app
-/// with the market `uk`, the site's own roles `shop-manager` (every commerce capability) and
-/// `price-viewer` (`commerce.prices.view`), and the users `sam` (shop manager on the site
-/// `demo-en`), `max` (shop manager on the site group `demo`) and `vera` (price viewer on the site
-/// `demo-en`).
+/// The `commerce_access` fixture's app before it is built: the `catalog` fixture's app with the
+/// market `uk`, the site's own roles `shop-manager` (every commerce capability) and `price-viewer`
+/// (`commerce.prices.view`), and the users `sam` (shop manager on the site `demo-en`), `max` (shop
+/// manager on the site group `demo`) and `vera` (price viewer on the site `demo-en`).
 pub(crate) fn access_builder() -> TestAppBuilder {
     let user = |name, email, assignment| SeedUser {
         name,
@@ -169,15 +168,14 @@ pub(crate) async fn access_content(app: &TestApp) -> [PriceListView; 4] {
     [retail, dealers, acme, uk_retail]
 }
 
-/// The `commerce_access` fixture of spec 15, booted and seeded, with the lists of
-/// [`access_content`].
+/// The `commerce_access` fixture, booted and seeded, with the lists of [`access_content`].
 pub(crate) async fn commerce_access() -> (TestApp, [PriceListView; 4]) {
     let app = access_builder().build().await;
     let lists = access_content(&app).await;
     (app, lists)
 }
 
-/// The names of commerce's events (spec 11), which [`listen`] records.
+/// The names of commerce's events, which [`listen`] records.
 pub(crate) const COMMERCE_EVENTS: [&str; 22] = [
     "OptionCreated",
     "OptionUpdated",
@@ -338,8 +336,8 @@ pub(crate) async fn with_reports(builder: TestAppBuilder) -> (TestApp, Reports) 
     (app, reports)
 }
 
-/// Imports the rates of `app`'s provider as C-05's task and command will: fetches them outside any
-/// transaction, then runs `ImportExchangeRates` with them in one.
+/// Imports the rates of `app`'s provider as the daily task and the command do: fetches them
+/// outside any transaction, then runs `ImportExchangeRates` with them in one.
 ///
 /// # Errors
 ///
@@ -375,7 +373,7 @@ pub(crate) async fn fake_ecb(
     .await
 }
 
-/// Seeds `product.hoodie`, the purchasable leaf of spec 15, on `demo-en` under the data root.
+/// Seeds `product.hoodie`, the purchasable leaf, on `demo-en` under the data root.
 pub(crate) async fn hoodie(app: &TestApp) {
     hoodie_under(app, None).await;
 }
@@ -395,8 +393,8 @@ async fn hoodie_under(app: &TestApp, parent: Option<&str>) {
         .await;
 }
 
-/// Seeds `product.hoodie` with its variants of spec 15: the option `colour` with the values `red`
-/// and `blue`, and the variants `HO-RED` and `HO-BLUE`, created by the operations.
+/// Seeds `product.hoodie` with its variants: the option `colour` with the values `red` and `blue`,
+/// and the variants `HO-RED` and `HO-BLUE`, created by the operations.
 ///
 /// # Panics
 ///
@@ -486,7 +484,7 @@ pub(crate) async fn green(app: &TestApp) {
     .expect("the value green");
 }
 
-/// Creates the customer group `dealers` of spec 15 through its operation.
+/// Creates the customer group `dealers` through its operation.
 ///
 /// # Panics
 ///
@@ -501,8 +499,7 @@ pub(crate) async fn dealers(app: &TestApp) -> CustomerGroupView {
     .output
 }
 
-/// Creates the group `dealers` and the company Acme in it, both of spec 15, through their
-/// operations.
+/// Creates the group `dealers` and the company Acme in it through their operations.
 ///
 /// # Panics
 ///
@@ -522,8 +519,8 @@ pub(crate) async fn dealers_with_acme(app: &TestApp) -> (CustomerGroupView, Comp
 /// The action name of an operation the tests run outside [`dispatch!`].
 pub(crate) const OPERATION: &str = "TestOperation";
 
-/// Runs `op` as the dispatcher of C-05 will run an `execute`: inside the app, through
-/// [`run_in_transaction`] as the system through the CLI, for the action [`OPERATION`].
+/// Runs `op` as the dispatcher runs an `execute`: inside the app, through [`run_in_transaction`] as
+/// the system through the CLI, for the action [`OPERATION`].
 pub(crate) async fn run_op<T>(
     app: &TestApp,
     op: impl AsyncFnOnce(OpCx<'_>) -> Result<T, oxleaf::Error>,
@@ -561,8 +558,8 @@ pub(crate) async fn run_named<T>(
         .await
 }
 
-/// Creates the default list `retail` of spec 9 without prices: for the market `eu`, base EUR
-/// including tax, USD `derived` with the `.99` ending and GBP `derived_margin` 0.05 with `Minor`.
+/// Creates the default list `retail` without prices: for the market `eu`, base EUR including tax,
+/// USD `derived` with the `.99` ending and GBP `derived_margin` 0.05 with `Minor`.
 ///
 /// # Panics
 ///
@@ -588,10 +585,10 @@ pub(crate) async fn retail(app: &TestApp) -> PriceListView {
     .output
 }
 
-/// The price lists of spec 9 on `product.hoodie`, the group `dealers` and Acme, with their prices
+/// The price lists on `product.hoodie`, the group `dealers` and Acme, with their prices
 /// for `HO-RED`: `retail` (EUR 1 → 1995, 10 → 1750), `dealers` (for the group, EUR excluding tax,
 /// 1 → 1200) and `acme` (for Acme, EUR excluding tax, 1 → 1100, from 2026-12-01 to 2027-01-01).
-/// Spec 9 does not say whether `acme` includes tax; it does not, as `dealers`.
+/// Where the ACs leave it open, `acme` excludes tax, as `dealers` does.
 ///
 /// # Panics
 ///
@@ -682,8 +679,8 @@ pub(crate) async fn variant_id(app: &TestApp, sku: &str) -> laravel::str::Uuid {
     .id
 }
 
-/// Stores the ECB rates of spec 9: EUR→USD 1.0832 and EUR→GBP 0.8412, observed 2026-12-08, as
-/// C-04's import will. Returns how many were stored.
+/// Stores the ECB rates: EUR→USD 1.0832 and EUR→GBP 0.8412, observed 2026-12-08, as the import
+/// does. Returns how many were stored.
 ///
 /// # Panics
 ///
@@ -704,7 +701,7 @@ pub(crate) async fn ecb_rates(app: &TestApp) -> usize {
     .expect("the ECB rates")
 }
 
-/// The complete `catalog` fixture of spec 15: [`price_lists`] with their `HO-RED` prices and the
+/// The complete `catalog` fixture: [`price_lists`] with their `HO-RED` prices and the
 /// [`ecb_rates`].
 pub(crate) async fn complete(app: &TestApp) -> [PriceListView; 3] {
     let lists = price_lists(app).await;

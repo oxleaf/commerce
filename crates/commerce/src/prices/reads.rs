@@ -1,5 +1,5 @@
-//! The reads of price lists and prices (spec `catalog.md` 12): `commerce_price_list_list`,
-//! `commerce_price_list_get` and `commerce_price_list_prices`.
+//! The reads of price lists and prices: `commerce_price_list_list`, `commerce_price_list_get` and
+//! `commerce_price_list_prices`.
 
 use laravel::db::{self, col};
 use laravel::str::Uuid;
@@ -60,7 +60,7 @@ pub(crate) enum PriceListSort {
 }
 
 /// The input of `commerce_price_list_list`: a page of lists, filtered by kind, market, status and
-/// the moment they are in effect at (spec 7.2, rule 6).
+/// the moment they are in effect at.
 #[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PriceListList {
@@ -82,7 +82,7 @@ pub(crate) struct PriceListList {
 
 impl PriceListList {
     /// The page of matching lists of `scope`, each with its markets and currencies: the lists the
-    /// principal may view (spec 10, rules 1 and 7). `total` counts only those.
+    /// principal may view. `total` counts only those.
     ///
     /// # Errors
     ///

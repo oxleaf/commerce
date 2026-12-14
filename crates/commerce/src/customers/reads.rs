@@ -1,6 +1,5 @@
-//! The reads of customer groups and companies (spec `catalog.md` 12):
-//! `commerce_customer_group_list`, `commerce_customer_group_get`, `commerce_company_list` and
-//! `commerce_company_get`.
+//! The reads of customer groups and companies: `commerce_customer_group_list`,
+//! `commerce_customer_group_get`, `commerce_company_list` and `commerce_company_get`.
 
 use laravel::db;
 use laravel::time::Timestamp;

@@ -1,7 +1,7 @@
 #!/bin/sh
-# Runs commerce's checks against core's `main` in ../oxleaf instead of the published `oxleaf`
-# (R-01): the same check as CI's `core-main` job. Cargo.lock is restored afterwards, so the
-# committed lockfile keeps the published versions.
+# Runs commerce's checks against core's `main` in ../oxleaf instead of the published `oxleaf`:
+# the same check as CI's `core-main` job. Cargo.lock is restored afterwards, so the committed
+# lockfile keeps the published versions.
 set -eu
 cd "$(dirname "$0")/.."
 core="$(cd ../oxleaf/crates/oxleaf && pwd)"

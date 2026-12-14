@@ -1,5 +1,5 @@
-//! The customer group writes (spec `catalog.md` 6 and 11): `CreateCustomerGroup`,
-//! `UpdateCustomerGroup` and `DeleteCustomerGroup`.
+//! The customer group writes: `CreateCustomerGroup`, `UpdateCustomerGroup` and
+//! `DeleteCustomerGroup`.
 
 use laravel::db::{self, col, values};
 use oxleaf::Error;

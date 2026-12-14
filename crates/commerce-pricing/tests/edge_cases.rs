@@ -1,5 +1,5 @@
-//! Boundaries of spec `catalog.md` 7.2, 8.1 and 9 that the ACs do not pin, tested against
-//! the spec's rules with independently computed values.
+//! Boundaries of price lists, rates and price resolution that the ACs do not pin,
+//! tested against their rules with independently computed values.
 
 mod common;
 
@@ -30,7 +30,7 @@ fn ecb_with(extra: Vec<oxleaf_commerce_pricing::ExchangeRate>) -> oxleaf_commerc
 }
 
 // ---------------------------------------------------------------------------------
-// Effective rate (8.1)
+// Effective rate
 // ---------------------------------------------------------------------------------
 
 #[test]
@@ -225,7 +225,7 @@ fn a_manual_rate_is_not_a_leg_of_a_provider_cross_rate() {
 }
 
 // ---------------------------------------------------------------------------------
-// Precedence and candidates (9.1)
+// Precedence and candidates
 // ---------------------------------------------------------------------------------
 
 #[test]
@@ -416,7 +416,7 @@ fn a_company_list_of_another_company_in_the_same_group_is_left_out() {
 }
 
 // ---------------------------------------------------------------------------------
-// Candidates and order (7.2, 9.1)
+// Candidates and order
 // ---------------------------------------------------------------------------------
 
 #[test]
@@ -536,7 +536,7 @@ fn ac_price_16_a_derivation_that_cannot_be_calculated_stops_resolution() {
 }
 
 // ---------------------------------------------------------------------------------
-// In effect (7.2 rule 6)
+// In effect
 // ---------------------------------------------------------------------------------
 
 #[test]
@@ -596,7 +596,7 @@ fn an_inactive_list_within_its_dates_is_not_in_effect() {
 }
 
 // ---------------------------------------------------------------------------------
-// Tiers (7.2 rule 4, 9.1 rule 3)
+// Tiers
 // ---------------------------------------------------------------------------------
 
 #[test]
@@ -673,7 +673,7 @@ fn ac_price_17_a_quantity_of_zero_or_below_cannot_be_made() {
 }
 
 // ---------------------------------------------------------------------------------
-// Derived currencies (7.2 rule 2, 9.1 rule 4)
+// Derived currencies
 // ---------------------------------------------------------------------------------
 
 #[test]
@@ -900,7 +900,7 @@ fn the_base_currency_is_offered_without_being_listed_among_the_currencies() {
 }
 
 // ---------------------------------------------------------------------------------
-// Overflow (spec 3 rule 1: an error, never a panic)
+// Overflow (an error, never a panic)
 // ---------------------------------------------------------------------------------
 
 fn huge_retail() -> PriceListSnapshot {

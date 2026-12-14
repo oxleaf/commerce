@@ -1,4 +1,4 @@
-//! The wire forms of the explanation (spec `catalog.md` 9.2).
+//! The wire forms of the explanation.
 
 mod common;
 

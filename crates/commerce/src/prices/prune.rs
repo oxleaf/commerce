@@ -1,11 +1,11 @@
-//! `PruneMarkets` (spec `catalog.md` 7.2 rule 8): cleans up the price lists of markets the site's
-//! configuration no longer has. A list whose markets are all gone is deleted with its prices; a
-//! list that keeps another market only loses the removed ones.
+//! `PruneMarkets`: cleans up the price lists of markets the site's configuration no longer has. A
+//! list whose markets are all gone is deleted with its prices; a list that keeps another market
+//! only loses the removed ones.
 //!
 //! Nothing prunes by itself: a market that is renamed, mistyped or left out for a moment would
 //! otherwise lose its prices on the next deploy. A person runs `commerce:markets-prune`, which
 //! shows the plan with `--dry-run` ([`prune_plan`]) and otherwise dispatches this action as
-//! commerce (decided 2026-12-11).
+//! commerce.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -136,9 +136,9 @@ impl PruneMarkets {
     }
 
     /// Deletes the lists whose markets are all removed, with their prices (the foreign keys
-    /// cascade), and removes the removed markets from the other lists, raising their version.
-    /// Each touched list is locked first (7.2 rule 7). Without a removed market the prune is
-    /// unchanged, with no audit entry.
+    /// cascade), and removes the removed markets from the other lists, raising their version. Each
+    /// touched list is locked first. Without a removed market the prune is unchanged, with no audit
+    /// entry.
     ///
     /// The audit target is the price lists, with no id and the removed markets as label; its
     /// details are the [`PrunedMarkets`].

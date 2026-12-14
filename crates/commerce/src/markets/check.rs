@@ -1,5 +1,5 @@
-//! The boot checks of the commerce configuration (spec `catalog.md` 4), without an app: the
-//! builder and the handles Oxleaf knows go in, the settings or the first problem come out.
+//! The boot checks of the commerce configuration, without an app: the builder and the handles
+//! Oxleaf knows go in, the settings or the first problem come out.
 
 use std::fmt;
 
@@ -8,7 +8,7 @@ use oxleaf_money::Currency;
 use super::{CommerceBuilder, CommerceSettings, ConfiguredMarket, Market, RateImport};
 use crate::ops::input::is_handle;
 
-/// Why commerce refuses to boot. Its text is the spec's, prefixed with `oxleaf-commerce: `.
+/// Why commerce refuses to boot. Its text starts with `oxleaf-commerce: `.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum BootProblem {
     UnregisteredType(String),
@@ -73,9 +73,9 @@ impl fmt::Display for BootProblem {
     }
 }
 
-/// Checks `builder` against the content types and sites Oxleaf registered, in the order of the
-/// spec's table: every purchasable type first, then every market handle, and so on; the name of
-/// the rate provider and the time of its daily import last.
+/// Checks `builder` against the content types and sites Oxleaf registered, in a fixed order: every
+/// purchasable type first, then every market handle, and so on; the name of the rate provider and
+/// the time of its daily import last.
 ///
 /// # Errors
 ///
