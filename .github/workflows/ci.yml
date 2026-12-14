@@ -1,7 +1,7 @@
 # The checks of every pull request and every push to main. The workflow gets no secrets and a
 # read-only token, and every action is pinned to a commit.
 
-name: Tests
+name: CI
 
 on:
   pull_request:
@@ -86,3 +86,20 @@ jobs:
         run: cargo test --workspace --locked
       - if: matrix.core == 'core-main'
         run: sh scripts/check-core-main.sh
+
+  dependencies:
+    name: Dependencies
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
+        with:
+          tool: cargo-deny@0.22.3,cargo-audit@0.23.0
+      # Known advisories in the locked crates. This job is not a required check: a new advisory
+      # should not block a pull request that does not touch the dependencies.
+      - run: cargo deny check advisories
+      - run: cargo audit
