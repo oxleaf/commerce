@@ -171,7 +171,7 @@ pub fn catalog_rates() -> RateSet {
     rate_set(ecb_rates())
 }
 
-/// A query in `eu` at [`AT`].
+/// A query in `eu` at [`AT`] for a variant that is sellable there.
 pub fn query(variant: VariantId, units: i64, code: &str, customer: CustomerContext) -> PriceQuery {
     PriceQuery {
         variant,
@@ -180,6 +180,7 @@ pub fn query(variant: VariantId, units: i64, code: &str, customer: CustomerConte
         market: MarketHandle::new("eu"),
         customer,
         at: at(AT),
+        sellable: true,
     }
 }
 

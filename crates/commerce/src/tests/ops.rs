@@ -38,7 +38,12 @@ async fn a_leaf_of_a_purchasable_type_can_have_variants() {
     fixture::hoodie(&app).await;
     let hoodie = leaf(&app, "product.hoodie");
 
-    let found = run_op(&app, async |cx| purchasable_leaf(&cx, hoodie).await).await;
+    let found = run_op(&app, async |cx| {
+        purchasable_leaf(&cx, hoodie)
+            .await
+            .map(|check| check.problem)
+    })
+    .await;
 
     assert_eq!(found, Ok(None));
 }
@@ -48,7 +53,12 @@ async fn a_leaf_of_another_type_is_not_purchasable() {
     let app = fixture::catalog().await;
     let contact = leaf(&app, "leaf.contact");
 
-    let found = run_op(&app, async |cx| purchasable_leaf(&cx, contact).await).await;
+    let found = run_op(&app, async |cx| {
+        purchasable_leaf(&cx, contact)
+            .await
+            .map(|check| check.problem)
+    })
+    .await;
 
     assert_eq!(
         found,
@@ -65,7 +75,12 @@ async fn a_trashed_leaf_cannot_have_variants() {
         .await;
     let hoodie = leaf(&app, "product.hoodie");
 
-    let found = run_op(&app, async |cx| purchasable_leaf(&cx, hoodie).await).await;
+    let found = run_op(&app, async |cx| {
+        purchasable_leaf(&cx, hoodie)
+            .await
+            .map(|check| check.problem)
+    })
+    .await;
 
     assert_eq!(found, Ok(Some(problem("leaf", "commerce.leaf.trashed"))));
 }
@@ -82,7 +97,9 @@ async fn a_leaf_trashed_in_the_callers_transaction_is_trashed() {
             .update()
             .await
             .map_err(internal)?;
-        purchasable_leaf(&cx, hoodie).await
+        purchasable_leaf(&cx, hoodie)
+            .await
+            .map(|check| check.problem)
     })
     .await;
 
@@ -284,6 +301,20 @@ fn a_price_row_needs_its_amount_and_takes_null_to_remove_it() {
         row["required"]
             .as_array()
             .is_some_and(|keys| keys.contains(&json!("amount"))),
+        "{row}"
+    );
+}
+
+#[test]
+fn a_price_row_without_min_quantity_is_the_tier_from_1_in_its_input_schema() {
+    let schema = schema_of::<SetPrices>();
+    let row = &schema["$defs"]["PriceInput"];
+
+    assert_eq!(row["properties"]["min_quantity"]["default"], 1, "{row}");
+    assert!(
+        row["required"]
+            .as_array()
+            .is_some_and(|keys| !keys.contains(&json!("min_quantity"))),
         "{row}"
     );
 }

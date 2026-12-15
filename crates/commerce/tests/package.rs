@@ -51,12 +51,14 @@ async fn the_app_boots_with_commerce_installed() {
     assert!(booted.is_ok(), "boot failed: {:?}", booted.err());
 }
 
-/// Commerce's tables: the catalog, customers, price lists and exchange rates.
-const TABLES: [&str; 11] = [
+/// Commerce's tables: the catalog, where each leaf is live, customers, price lists and exchange
+/// rates.
+const TABLES: [&str; 12] = [
     "commerce_options",
     "commerce_option_values",
     "commerce_variants",
     "commerce_variant_option_values",
+    "commerce_leaf_sites",
     "commerce_customer_groups",
     "commerce_companies",
     "commerce_price_lists",
@@ -127,6 +129,7 @@ async fn the_extension_declares_every_commerce_table() {
             "commerce_companies",
             "commerce_customer_groups",
             "commerce_exchange_rates",
+            "commerce_leaf_sites",
             "commerce_option_values",
             "commerce_options",
             "commerce_price_list_currencies",

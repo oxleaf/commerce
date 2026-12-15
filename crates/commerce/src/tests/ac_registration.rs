@@ -155,6 +155,7 @@ async fn ac_creg_01_extension_list_shows_what_commerce_registers() {
                 "commerce_companies",
                 "commerce_customer_groups",
                 "commerce_exchange_rates",
+                "commerce_leaf_sites",
                 "commerce_option_values",
                 "commerce_options",
                 "commerce_price_list_currencies",

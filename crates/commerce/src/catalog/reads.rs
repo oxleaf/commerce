@@ -13,7 +13,9 @@ use oxleaf::storage::Version;
 use oxleaf_commerce_pricing::VariantId;
 use serde::{Deserialize, Serialize};
 
+use super::sellable::Where;
 use super::{LoadedOption, db_failed, find_variant, leaf_id, options_of};
+use crate::markets::CommerceSettings;
 use crate::models::{LeafState, Variant, VariantStatus};
 use crate::ops::input::{Paging, WireTime, stored_version};
 
@@ -26,7 +28,8 @@ pub(crate) struct VariantView {
     pub(crate) sku: String,
     pub(crate) status: VariantStatus,
     pub(crate) leaf_state: LeafState,
-    /// `status` is `active` and `leaf_state` is `present`.
+    /// Whether the variant is sellable where the read or action asked: on its `site`, or else in
+    /// any market.
     pub(crate) sellable: bool,
     /// The value of each option: option handle to value handle.
     pub(crate) option_values: BTreeMap<String, String>,
@@ -44,12 +47,31 @@ pub(crate) struct VariantView {
     pub(crate) updated_at: Timestamp,
 }
 
-/// The views of `variants`, in their order.
+/// The views of `variants`, in their order, with `sellable` at `place` under `settings`.
 ///
 /// # Errors
 ///
 /// `Internal` when the database fails or holds a row no view can show.
-pub(crate) async fn views(variants: Vec<Variant>) -> Result<Vec<VariantView>, Error> {
+pub(crate) async fn views(
+    variants: Vec<Variant>,
+    settings: &CommerceSettings,
+    place: Where<'_>,
+) -> Result<Vec<VariantView>, Error> {
+    let ids: Vec<Uuid> = variants.iter().map(|variant| variant.id).collect();
+    let sellable = place.sellable_among(settings, &ids).await?;
+    views_with(variants, |id| sellable.contains(&id)).await
+}
+
+/// The views of `variants`, in their order, each with the `sellable` that `sellable` gives for its
+/// id.
+///
+/// # Errors
+///
+/// `Internal` when the database fails or holds a row no view can show.
+async fn views_with(
+    variants: Vec<Variant>,
+    sellable: impl Fn(Uuid) -> bool,
+) -> Result<Vec<VariantView>, Error> {
     let ids: Vec<Uuid> = variants.iter().map(|variant| variant.id).collect();
     let rows: Vec<(Uuid, String, String)> = db::table("commerce_variant_option_values as vov")
         .use_write_connection()
@@ -71,25 +93,33 @@ pub(crate) async fn views(variants: Vec<Variant>) -> Result<Vec<VariantView>, Er
         .into_iter()
         .map(|variant| {
             let option_values = values.remove(&variant.id).unwrap_or_default();
-            view(variant, option_values)
+            let sellable = sellable(variant.id);
+            view(variant, option_values, sellable)
         })
         .collect()
 }
 
-/// The view of one variant.
-pub(crate) async fn view_of(variant: Variant) -> Result<VariantView, Error> {
-    let mut views = views(vec![variant]).await?;
+/// The view of one variant, with `sellable` at `place` under `settings`.
+pub(crate) async fn view_of(
+    variant: Variant,
+    settings: &CommerceSettings,
+    place: Where<'_>,
+) -> Result<VariantView, Error> {
+    let mut views = views(vec![variant], settings, place).await?;
     views
         .pop()
         .ok_or_else(|| crate::ops::errors::internal("a variant has no view"))
 }
 
-fn view(variant: Variant, option_values: BTreeMap<String, String>) -> Result<VariantView, Error> {
+fn view(
+    variant: Variant,
+    option_values: BTreeMap<String, String>,
+    sellable: bool,
+) -> Result<VariantView, Error> {
     Ok(VariantView {
         id: VariantId(variant.id),
         leaf: leaf_id(variant.leaf_id)?,
-        sellable: variant.status == VariantStatus::Active
-            && variant.leaf_state == LeafState::Present,
+        sellable,
         sku: variant.sku,
         status: variant.status,
         leaf_state: variant.leaf_state,
@@ -205,7 +235,8 @@ pub(crate) enum VariantSort {
 }
 
 /// The input of `commerce_variant_list`: a page of variants, filtered by `leaf`, `status` and
-/// `sellable`, and by `q`, a prefix of the SKU compared case sensitively.
+/// `sellable` (on `site` when given, else in any market), and by `q`, a prefix of the SKU compared
+/// case sensitively.
 #[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct VariantList {
@@ -213,6 +244,8 @@ pub(crate) struct VariantList {
     pub(crate) status: Option<VariantStatus>,
     /// `true`: only variants that are sellable; `false`: only the others.
     pub(crate) sellable: Option<bool>,
+    /// The handle of the site `sellable` is on; without it, `sellable` is in any market.
+    pub(crate) site: Option<String>,
     /// The start of the SKU, case sensitive.
     pub(crate) q: Option<String>,
     #[serde(default)]
@@ -222,22 +255,26 @@ pub(crate) struct VariantList {
 }
 
 impl VariantList {
-    /// The page of matching variants.
+    /// The page of matching variants, with `sellable` at `place` under `settings`; `place` is
+    /// the input's `site`, checked by the caller, or any market.
     ///
     /// # Errors
     ///
     /// `InvalidInput` for a page or page size out of range; `Internal` when the database fails.
-    pub(crate) async fn run(self) -> Result<Page<VariantView>, Error> {
+    pub(crate) async fn run(
+        self,
+        settings: &CommerceSettings,
+        place: Where<'_>,
+    ) -> Result<Page<VariantView>, Error> {
         let paging = Paging::checked(self.page, self.per_page)?;
-        let total = self.matching().count().await.map_err(db_failed)?;
+        let matching = || self.matching(settings, place);
+        let total = matching().count().await.map_err(db_failed)?;
         let ordered = match self.sort {
-            VariantSort::Position => self
-                .matching()
+            VariantSort::Position => matching()
                 .order_by(Variant::position.asc())
                 .order_by(Variant::sku.asc()),
-            VariantSort::Sku => self.matching().order_by(Variant::sku.asc()),
-            VariantSort::UpdatedAtDesc => self
-                .matching()
+            VariantSort::Sku => matching().order_by(Variant::sku.asc()),
+            VariantSort::UpdatedAtDesc => matching()
                 .order_by(Variant::updated_at.desc())
                 .order_by(Variant::sku.asc()),
         };
@@ -247,11 +284,17 @@ impl VariantList {
             .get()
             .await
             .map_err(db_failed)?;
-        Ok(paging.page(views(variants).await?, total))
+        // A filter on `sellable` already decided the value of each variant it returns; reading
+        // it again could contradict the filter after a concurrent write.
+        let items = match self.sellable {
+            Some(sellable) => views_with(variants, |_| sellable).await?,
+            None => views(variants, settings, place).await?,
+        };
+        Ok(paging.page(items, total))
     }
 
     /// The variants that match the filters.
-    fn matching(&self) -> db::Builder<Variant> {
+    fn matching(&self, settings: &CommerceSettings, place: Where<'_>) -> db::Builder<Variant> {
         let mut query = Variant::query().use_write_connection();
         if let Some(leaf) = self.leaf {
             query = query.filter(Variant::leaf_id.eq(leaf.as_uuid()));
@@ -260,8 +303,7 @@ impl VariantList {
             query = query.filter(Variant::status.eq(status));
         }
         if let Some(sellable) = self.sellable {
-            let is_sellable = Variant::status.eq(VariantStatus::Active)
-                & Variant::leaf_state.eq(LeafState::Present);
+            let is_sellable = place.condition(settings);
             query = query.filter(if sellable { is_sellable } else { !is_sellable });
         }
         if let Some(prefix) = self.q.as_deref().filter(|prefix| !prefix.is_empty()) {
@@ -282,15 +324,22 @@ impl VariantList {
 #[serde(deny_unknown_fields)]
 pub(crate) struct VariantGet {
     pub(crate) variant: VariantId,
+    /// The handle of the site `sellable` is on; without it, `sellable` is in any market.
+    pub(crate) site: Option<String>,
 }
 
 impl VariantGet {
-    /// The variant with its option values and `version`.
+    /// The variant with its option values and `version`, with `sellable` at `place` under
+    /// `settings`; `place` is the input's `site`, checked by the caller, or any market.
     ///
     /// # Errors
     ///
     /// `NotFound` for a variant that does not exist; `Internal` when the database fails.
-    pub(crate) async fn run(self) -> Result<VariantView, Error> {
-        view_of(find_variant(self.variant.0).await?).await
+    pub(crate) async fn run(
+        self,
+        settings: &CommerceSettings,
+        place: Where<'_>,
+    ) -> Result<VariantView, Error> {
+        view_of(find_variant(self.variant.0).await?, settings, place).await
     }
 }

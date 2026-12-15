@@ -21,6 +21,7 @@ use crate::access::{
 };
 use crate::capabilities::{CATALOG_VIEW, CUSTOMERS_VIEW, PRICES_VIEW, RATES_MANAGE};
 use crate::catalog::reads::{OptionList, OptionListView, VariantGet, VariantList, VariantView};
+use crate::catalog::sellable::Where;
 use crate::customers::reads::{
     CompanyGet, CompanyList, CompanyView, CustomerGroupGet, CustomerGroupList, CustomerGroupView,
 };
@@ -114,11 +115,14 @@ read!(
     VariantList -> Page<VariantView>,
     "commerce_variant_list",
     "List variants",
-    "A page of variants, filtered by leaf, status, sellability and a SKU prefix.",
+    "A page of variants, filtered by leaf, status, sellability on a site or in any market, and a \
+     SKU prefix.",
     needs: [CATALOG_VIEW],
     |read, cx| {
         require(cx, CATALOG_VIEW).await?;
-        read.run().await
+        let settings = settings().await?;
+        let site = read.site.clone();
+        read.run(&settings, sellable_where(cx, site.as_deref())?).await
     }
 );
 
@@ -126,11 +130,14 @@ read!(
     VariantGet -> VariantView,
     "commerce_variant_get",
     "Get a variant",
-    "A variant with its option values and its version.",
+    "A variant with its option values, its version, and whether it is sellable on a site or in \
+     any market.",
     needs: [CATALOG_VIEW],
     |read, cx| {
         require(cx, CATALOG_VIEW).await?;
-        read.run().await
+        let settings = settings().await?;
+        let site = read.site.clone();
+        read.run(&settings, sellable_where(cx, site.as_deref())?).await
     }
 );
 
@@ -302,6 +309,20 @@ async fn require_prices_view_on_any(cx: &ReadCx<'_>, sites: &[&str]) -> Result<(
     cx.access()
         .capability(cx.principal(), PRICES_VIEW.into(), None)
         .await
+}
+
+/// Where a variant read tells `sellable`: on `site` when given, else in any market.
+///
+/// # Errors
+///
+/// `NotFound` with the resource `site` for a handle that is no site of the installation.
+fn sellable_where<'a>(cx: &ReadCx<'_>, site: Option<&'a str>) -> Result<Where<'a>, Error> {
+    if let Some(site) = site
+        && cx.sites().site(site).is_none()
+    {
+        return Err(errors::not_found("site", site));
+    }
+    Ok(Where::of(site))
 }
 
 /// The checked configuration, the container's singleton since boot.

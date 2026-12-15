@@ -1,8 +1,9 @@
 //! Options and variants: the writes `CreateOption`, `UpdateOption`, `DeleteOption` ([`options`]),
 //! `CreateVariant`, `UpdateVariant`, `ReorderVariants`, `ArchiveVariant`, `UnarchiveVariant`
 //! ([`variants`]) and the reads `commerce_option_list`, `commerce_variant_list` and
-//! `commerce_variant_get` ([`reads`]); and `SyncLeafVariants` ([`lifecycle`]), with which variants
-//! follow their leaf through the trash.
+//! `commerce_variant_get` ([`reads`]); `SyncLeafVariants` ([`lifecycle`]), with which variants
+//! follow their leaf through the trash; and [`sellable`], the rule for where a variant is
+//! sellable, which every read and write that tells it goes through.
 //!
 //! Each write checks its input in `validate` and checks it again in `execute`, inside the same
 //! transaction, before it writes: `validate` writes nothing, and `execute` never trusts that it
@@ -12,6 +13,7 @@
 pub(crate) mod lifecycle;
 pub(crate) mod options;
 pub(crate) mod reads;
+pub(crate) mod sellable;
 pub(crate) mod variants;
 
 use std::collections::{BTreeMap, BTreeSet};

@@ -31,6 +31,9 @@ pub struct ResolvedPrice {
     pub source: PriceSource,
     /// How a derived price was calculated; `None` for a stored one.
     pub derivation: Option<Derivation>,
+    /// Whether the variant is sellable where the price is asked, as the query gives it. A price is
+    /// resolved either way: the caller decides what an unsellable variant may do.
+    pub sellable: bool,
     /// Every list for the customer that was passed over: the candidates walked before the winner, and the lists
     /// that were not candidates, in order of precedence.
     pub skipped: Vec<SkippedList>,
@@ -179,6 +182,9 @@ pub enum PriceError {
 /// below the quantity) and, for a derived currency, an effective rate, gives the price.
 /// A derived price is `base × rate × (1 + margin)`, rounded once with the currency's
 /// rule.
+///
+/// `query.sellable` is copied into the result: a variant that is not sellable is priced all the
+/// same.
 ///
 /// Every list for the customer that is passed over is in the result's `skipped`, or in
 /// [`NoPrice`] when no list gives a price.
@@ -366,6 +372,7 @@ fn price_from(
         },
         source,
         derivation,
+        sellable: query.sellable,
         skipped: Vec::new(),
     })
 }

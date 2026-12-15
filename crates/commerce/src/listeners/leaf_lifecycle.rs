@@ -1,4 +1,5 @@
-//! The variants follow their leaf: each of core's lifecycle events becomes one dispatch of
+//! The variants follow their leaf: each of core's lifecycle events, a publish or unpublish by the
+//! scheduler included, becomes one dispatch of
 //! [`SyncLeafVariants`] as commerce's own principal, which writes commerce's tables.
 //!
 //! The listeners run inline after core's commit, so the variants are in step when core's dispatch
@@ -8,7 +9,10 @@
 //! lifecycle event of their leaf.
 
 use laravel::event::{Event, listener};
-use oxleaf::action::events::{LeafPurged, LeafRestored, LeafTrashed, TrashEmptied};
+use oxleaf::action::events::{
+    LeafDisabled, LeafEnabled, LeafPublished, LeafPurged, LeafRestored, LeafTrashed,
+    LeafUnpublished, TrashEmptied,
+};
 use oxleaf::action::{Dispatcher, Principal};
 use oxleaf::editorial::TrashKind;
 use oxleaf::id::LeafId;
@@ -47,8 +51,9 @@ pub(crate) async fn sync_purged(event: Event<LeafPurged>) -> laravel::Result<()>
     .await
 }
 
-/// `TrashEmptied`: the variants of each purged leaf item are archived, in one sync. A trash without leaf items, only assets, dispatches nothing; a nil leaf id is
-/// reported and dispatches nothing.
+/// `TrashEmptied`: the variants of each purged leaf item are archived, in one sync. A trash
+/// without leaf items, only assets, dispatches nothing; a nil leaf id is reported and dispatches
+/// nothing.
 #[listener]
 pub(crate) async fn sync_emptied(event: Event<TrashEmptied>) -> laravel::Result<()> {
     let leaves = match event
@@ -68,6 +73,50 @@ pub(crate) async fn sync_emptied(event: Event<TrashEmptied>) -> laravel::Result<
         return Ok(());
     }
     sync(LeafChange::Purged { leaves }).await
+}
+
+/// `LeafPublished`: the leaf is live on the event's site, so its variants are sellable there.
+#[listener]
+pub(crate) async fn sync_published(event: Event<LeafPublished>) -> laravel::Result<()> {
+    sync(LeafChange::Published {
+        leaf: event.leaf,
+        site: event.site.clone(),
+    })
+    .await
+}
+
+/// `LeafUnpublished`: the leaf is no longer live on the event's site.
+#[listener]
+pub(crate) async fn sync_unpublished(event: Event<LeafUnpublished>) -> laravel::Result<()> {
+    sync(LeafChange::Unpublished {
+        leaf: event.leaf,
+        site: event.site.clone(),
+    })
+    .await
+}
+
+/// `LeafEnabled`: the leaf and the descendants switched on with it can be live on the event's
+/// site again.
+#[listener]
+pub(crate) async fn sync_enabled(event: Event<LeafEnabled>) -> laravel::Result<()> {
+    sync(LeafChange::Enabled {
+        leaf: event.leaf,
+        site: event.site.clone(),
+        cascaded: event.cascaded.clone(),
+    })
+    .await
+}
+
+/// `LeafDisabled`: the leaf and the descendants switched off with it are not live on the event's
+/// site.
+#[listener]
+pub(crate) async fn sync_disabled(event: Event<LeafDisabled>) -> laravel::Result<()> {
+    sync(LeafChange::Disabled {
+        leaf: event.leaf,
+        site: event.site.clone(),
+        cascaded: event.cascaded.clone(),
+    })
+    .await
 }
 
 /// Dispatches `SyncLeafVariants` with `change` as commerce's own principal. The error of the

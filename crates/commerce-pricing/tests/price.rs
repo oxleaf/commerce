@@ -313,3 +313,30 @@ fn ac_price_11_a_usd_list_derives_gbp_through_the_cross_rate() {
     assert_eq!(derivation.rate, rate("0.7765878877400295420974889217"));
     assert_eq!(derivation.base_amount, money(1500, "USD"));
 }
+
+#[test]
+fn a_variant_that_is_sellable_where_asked_is_priced_as_sellable() {
+    let price = resolve_price(
+        &query(HO_RED, 1, "EUR", ANONYMOUS),
+        &catalog(),
+        &catalog_rates(),
+    )
+    .unwrap();
+
+    assert_eq!(price.unit_price, money(1995, "EUR"));
+    assert!(price.sellable);
+}
+
+#[test]
+fn a_variant_that_is_not_sellable_is_still_priced() {
+    let query = PriceQuery {
+        sellable: false,
+        ..query(HO_RED, 1, "EUR", ANONYMOUS)
+    };
+
+    let price = resolve_price(&query, &catalog(), &catalog_rates()).unwrap();
+
+    assert_eq!(price.unit_price, money(1995, "EUR"));
+    assert_eq!(price.price_list.handle, "retail");
+    assert!(!price.sellable);
+}

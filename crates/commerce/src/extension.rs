@@ -15,11 +15,12 @@ use crate::{actions, capabilities, messages, reads};
 pub struct Commerce;
 
 /// The tables commerce's migrations create, which only commerce's own actions write.
-const TABLES: [&str; 11] = [
+const TABLES: [&str; 12] = [
     "commerce_options",
     "commerce_option_values",
     "commerce_variants",
     "commerce_variant_option_values",
+    "commerce_leaf_sites",
     "commerce_customer_groups",
     "commerce_companies",
     "commerce_price_lists",

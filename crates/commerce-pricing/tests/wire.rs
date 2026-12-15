@@ -37,6 +37,7 @@ fn a_derived_price_serializes_with_the_members_of_the_explanation() {
                 "exact": "2160.984",
                 "rounding": { "kind": "ending", "modulus": 100, "remainder": 99 }
             },
+            "sellable": true,
             "skipped": [
                 { "handle": "acme", "kind": "company", "reason": "currency_not_offered" },
                 { "handle": "dealers", "kind": "group", "reason": "currency_not_offered" }

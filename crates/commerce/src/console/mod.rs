@@ -3,3 +3,4 @@
 
 mod exchange_rates_import;
 mod markets_prune;
+mod variants_sync;

@@ -16,7 +16,7 @@ mod prices;
 mod rates;
 
 pub(crate) use catalog::{
-    LeafState, OptionValue, ProductOption, Variant, VariantOptionValue, VariantStatus,
+    LeafSite, LeafState, OptionValue, ProductOption, Variant, VariantOptionValue, VariantStatus,
 };
 pub(crate) use customers::{Company, CustomerGroup};
 pub(crate) use prices::{

@@ -13,9 +13,11 @@ use serde_json::{Value, json};
 use super::fixture::{self, dispatch};
 use crate::catalog::options::{CreateOption, DeleteOption, UpdateOption};
 use crate::catalog::reads::{OptionList, OptionView, VariantGet, VariantList, VariantView};
+use crate::catalog::sellable::Where;
 use crate::catalog::variants::{
     ArchiveVariant, CreateVariant, ReorderVariants, UnarchiveVariant, UpdateVariant,
 };
+use crate::markets::CommerceSettings;
 use crate::models::{LeafState, Variant};
 use crate::ops::decode::decode;
 
@@ -283,7 +285,10 @@ async fn ac_variant_08_an_archived_variant_returns_inactive_and_is_never_deleted
 async fn variant_list(app: &TestApp, input: Value) -> Value {
     let list: VariantList = decode(input).expect("the input decodes");
     let page = app
-        .scope(async || list.run().await)
+        .scope(async || {
+            list.run(&app.resolve::<CommerceSettings>(), Where::AnyMarket)
+                .await
+        })
         .await
         .expect("the list runs");
     json_of(&page)
@@ -304,14 +309,16 @@ async fn id_of(app: &TestApp, sku: &str) -> Value {
     variant_list(app, json!({ "q": sku })).await["items"][0]["id"].clone()
 }
 
-/// The same calls on any database, a minute apart: the hoodie with `HO-RED` and `HO-BLUE`; the
-/// cap with `CA-1`, archived, and `ca-2`, which sorts after `HO-` by code point only; the value `green` and `HO-GREEN`; `HO-BLUE` reweighed and the hoodie
+/// The same calls on any database, a minute apart: the hoodie, live on `demo-en`, with `HO-RED`
+/// and `HO-BLUE`; the cap, live on `demo-en`, with `CA-1`, archived, and `ca-2`, which sorts after
+/// `HO-` by code point only; the value `green` and `HO-GREEN`; `HO-BLUE` reweighed and the hoodie
 /// reordered to `HO-GREEN`, `HO-RED`, `HO-BLUE`. Returns the names of the variants and leaves it
 /// made, by id.
 async fn same_calls(app: &TestApp) -> Names {
-    fixture::hoodie_with_variants(app).await;
+    fixture::live_hoodie_with_variants(app).await;
     let hoodie = leaf(app, "product.hoodie");
     let cap = cap(app).await;
+    fixture::publish(app, "product.cap", "demo-en").await;
 
     app.clock().advance(Duration::from_secs(60));
     let cap_1 = variant(app, cap, "CA-1", json!({})).await;
@@ -529,12 +536,18 @@ async fn the_variant_list_pages() {
 #[laravel::test]
 async fn a_variant_is_read_with_its_option_values_and_version() {
     let app = fixture::catalog().await;
-    fixture::hoodie_with_variants(&app).await;
+    fixture::live_hoodie_with_variants(&app).await;
     let hoodie = leaf(&app, "product.hoodie");
     let red = id_of(&app, "HO-RED").await;
     let get: VariantGet = decode(json!({ "variant": red })).expect("decodes");
 
-    let variant = app.scope(async || get.run().await).await.expect("found");
+    let variant = app
+        .scope(async || {
+            get.run(&app.resolve::<CommerceSettings>(), Where::AnyMarket)
+                .await
+        })
+        .await
+        .expect("found");
 
     assert_eq!(
         json_of(&variant),
@@ -599,7 +612,14 @@ async fn the_option_list_returns_the_options_of_the_leaf_with_their_values() {
 async fn get(app: &TestApp, sku: &str) -> Value {
     let id = id_of(app, sku).await;
     let get: VariantGet = decode(json!({ "variant": id })).expect("decodes");
-    json_of(&app.scope(async || get.run().await).await.expect("found"))
+    json_of(
+        &app.scope(async || {
+            get.run(&app.resolve::<CommerceSettings>(), Where::AnyMarket)
+                .await
+        })
+        .await
+        .expect("found"),
+    )
 }
 
 #[laravel::test]
@@ -1110,7 +1130,10 @@ async fn a_missing_variant_is_not_found() {
     let get: VariantGet = decode(json!({ "variant": missing })).expect("decodes");
 
     let error = app
-        .scope(async || get.run().await)
+        .scope(async || {
+            get.run(&app.resolve::<CommerceSettings>(), Where::AnyMarket)
+                .await
+        })
         .await
         .expect_err("missing");
 
@@ -1143,7 +1166,7 @@ async fn an_archived_variant_does_not_hold_its_combination() {
 #[laravel::test]
 async fn a_variant_of_a_trashed_leaf_is_not_sellable() {
     let app = fixture::catalog().await;
-    fixture::hoodie_with_variants(&app).await;
+    fixture::live_hoodie_with_variants(&app).await;
     let red = id_of(&app, "HO-RED").await;
     app.scope(async || {
         laravel::db::table("commerce_variants")
@@ -1161,4 +1184,182 @@ async fn a_variant_of_a_trashed_leaf_is_not_sellable() {
     assert_eq!(skus(&not_sellable), ["HO-RED"]);
     assert_eq!(not_sellable["items"][0]["id"], red);
     assert_eq!(not_sellable["items"][0]["sellable"], false);
+}
+
+/// `read` with `input`, as ada.
+async fn read_as_ada(app: &TestApp, read: &str, input: Value) -> Result<Value, oxleaf::Error> {
+    app.as_user("ada").read_json(read, input).await
+}
+
+/// Whether `commerce_variant_get` finds the variant `variant` sellable, on `site` when given.
+async fn sellable_on(app: &TestApp, variant: &Value, site: Option<&str>) -> Value {
+    let input = match site {
+        Some(site) => json!({ "variant": variant, "site": site }),
+        None => json!({ "variant": variant }),
+    };
+    read_as_ada(app, "commerce_variant_get", input)
+        .await
+        .expect("ada reads the variant")["sellable"]
+        .clone()
+}
+
+/// Creates the variant `sku` of `product.hoodie` without option values; returns its id.
+async fn hoodie_variant(app: &TestApp, sku: &str) -> Value {
+    let created = dispatch!(
+        app,
+        CreateVariant,
+        json!({ "leaf": leaf(app, "product.hoodie"), "sku": sku })
+    )
+    .expect("the variant is created")
+    .output;
+    json!(created.id)
+}
+
+#[laravel::test]
+async fn ac_csell_01_a_variant_of_a_draft_leaf_is_not_sellable() {
+    let app = fixture::catalog().await;
+    fixture::hoodie(&app).await;
+
+    let green = hoodie_variant(&app, "HO-GREEN").await;
+
+    assert_eq!(sellable_on(&app, &green, None).await, false);
+    assert_eq!(sellable_on(&app, &green, Some("demo-en")).await, false);
+    let listed = read_as_ada(&app, "commerce_variant_list", json!({ "sellable": true }))
+        .await
+        .expect("ada lists the sellable variants");
+    assert_eq!(skus(&listed), Vec::<String>::new());
+}
+
+#[laravel::test]
+async fn ac_csell_05_a_variant_of_a_leaf_published_before_it_is_sellable_at_once() {
+    let app = fixture::catalog().await;
+    fixture::live_hoodie(&app).await;
+
+    let green = hoodie_variant(&app, "HO-GREEN").await;
+
+    assert_eq!(sellable_on(&app, &green, Some("demo-en")).await, true);
+}
+
+#[laravel::test]
+async fn ac_csell_06_a_site_in_no_market_sells_nothing() {
+    let app = fixture::catalog().await;
+    fixture::hoodie_on(&app, "brand-b-en", None).await;
+    fixture::publish(&app, "product.hoodie", "brand-b-en").await;
+    let green = hoodie_variant(&app, "HO-GREEN").await;
+
+    assert_eq!(sellable_on(&app, &green, None).await, false);
+    assert_eq!(sellable_on(&app, &green, Some("brand-b-en")).await, false);
+}
+
+#[laravel::test]
+async fn a_site_the_installation_does_not_have_is_not_found() {
+    let app = fixture::catalog().await;
+    fixture::live_hoodie(&app).await;
+    let green = hoodie_variant(&app, "HO-GREEN").await;
+
+    for (read, input) in [
+        (
+            "commerce_variant_get",
+            json!({ "variant": green, "site": "demo-fr" }),
+        ),
+        ("commerce_variant_list", json!({ "site": "demo-fr" })),
+    ] {
+        let error = read_as_ada(&app, read, input).await.expect_err(read);
+
+        assert_eq!(error.kind, ErrorKind::NotFound, "{read}");
+        assert_eq!(
+            (
+                &error.to_json()["error"]["resource"],
+                &error.to_json()["error"]["id"]
+            ),
+            (&json!("site"), &json!("demo-fr")),
+            "{read}"
+        );
+    }
+}
+
+#[laravel::test]
+async fn the_sellable_filter_and_member_follow_the_site() {
+    let app = fixture::catalog().await;
+    fixture::live_hoodie(&app).await;
+    let green = hoodie_variant(&app, "HO-GREEN").await;
+    let draft_cap = cap(&app).await;
+    variant(&app, draft_cap, "CA-1", json!({})).await;
+
+    let on = |site: &'static str, sellable: bool| json!({ "site": site, "sellable": sellable });
+    let on_en = read_as_ada(&app, "commerce_variant_list", on("demo-en", true))
+        .await
+        .expect("listed on demo-en");
+    let not_on_nl = read_as_ada(&app, "commerce_variant_list", on("demo-nl", false))
+        .await
+        .expect("listed on demo-nl");
+
+    assert_eq!(skus(&on_en), ["HO-GREEN"]);
+    assert_eq!(on_en["items"][0]["sellable"], true);
+    assert_eq!(skus(&not_on_nl), ["CA-1", "HO-GREEN"]);
+    assert_eq!(not_on_nl["items"][0]["sellable"], false);
+    assert_eq!(sellable_on(&app, &green, Some("demo-nl")).await, false);
+}
+
+#[laravel::test]
+async fn the_sellable_member_is_per_variant() {
+    let app = fixture::catalog().await;
+    fixture::live_hoodie(&app).await;
+    let hoodie = leaf(&app, "product.hoodie");
+    option(&app, hoodie, "colour", &["green", "grey"]).await;
+    variant(&app, hoodie, "HO-GREEN", json!({ "colour": "green" })).await;
+    dispatch!(
+        &app,
+        CreateVariant,
+        json!({ "leaf": hoodie, "sku": "HO-GREY", "option_values": { "colour": "grey" }, "status": "inactive" })
+    )
+    .expect("the inactive variant is created");
+    let draft_cap = cap(&app).await;
+    variant(&app, draft_cap, "CA-1", json!({})).await;
+
+    let listed = read_as_ada(
+        &app,
+        "commerce_variant_list",
+        json!({ "site": "demo-en", "sort": "sku" }),
+    )
+    .await
+    .expect("listed on demo-en");
+    let sellable: Vec<(&str, &Value)> = listed["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|item| (item["sku"].as_str().expect("a sku"), &item["sellable"]))
+        .collect();
+
+    assert_eq!(
+        sellable,
+        [
+            ("CA-1", &json!(false)),
+            ("HO-GREEN", &json!(true)),
+            ("HO-GREY", &json!(false)),
+        ]
+    );
+}
+
+#[laravel::test]
+async fn a_second_variant_leaves_the_rows_of_its_leaf_to_the_sync() {
+    let app = fixture::catalog().await;
+    fixture::hoodie(&app).await;
+    let hoodie = leaf(&app, "product.hoodie");
+    option(&app, hoodie, "colour", &["red", "green"]).await;
+    let red = json!(
+        variant(&app, hoodie, "HO-RED", json!({ "colour": "red" }))
+            .await
+            .id
+    );
+    fixture::publish(&app, "product.hoodie", "demo-en").await;
+
+    let green = json!(
+        variant(&app, hoodie, "HO-GREEN", json!({ "colour": "green" }))
+            .await
+            .id
+    );
+
+    assert_eq!(sellable_on(&app, &red, Some("demo-en")).await, false);
+    assert_eq!(sellable_on(&app, &green, Some("demo-en")).await, false);
 }
