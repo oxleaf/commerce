@@ -15,8 +15,8 @@ Cargo recompile when one is added, and a site runs them with its own migrations,
 1. Create `database/migrations/<YYYY_MM_DD_HHMMSS>_<description>.rs` with the current UTC time, such
    as `2026_12_08_090000_create_commerce_variants_table.rs`. Prefix every table with `commerce_`: the
    tables share the site's database with Oxleaf and other packages.
-2. Declare every new table in `Commerce::register` with `ext.table("commerce_<name>")` (core
-   `actions.md` 3.5 rule 5). Commerce writes its tables only inside the `execute` of its own actions.
+2. Declare every new table in `Commerce::register` with `ext.table("commerce_<name>")`, so the
+   core knows which tables commerce owns. Commerce writes its tables only inside the `execute` of its own actions.
 3. Each file defines one `migrate` function and uses the schema builder, never raw SQL, so it runs on
    PostgreSQL and SQLite alike:
 
@@ -37,7 +37,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
 ```
 
    Money is an integer column of minor units plus a currency code; decimal rates are canonical
-   decimal strings in a text column (spec `catalog.md` 3, rule 8). The framework's `schema.md` lists
+   decimal strings in a text column, never a float. The framework's `schema.md` lists
    column types and indexes.
 4. Migrations are forward-only and recorded by filename. Never edit or rename a released migration;
    change a released table with a new one.

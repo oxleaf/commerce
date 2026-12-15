@@ -9,7 +9,7 @@ Adapted from the Laravel Rust package skeleton (`ryangjchandler/laravel-rust-pac
 `crates/commerce`. Applies from slice C-03 on.
 
 **First check whether it should be an action.** Every commerce action with `META.cli: true` already
-gets a generated command, `oxleaf:commerce-<resource>:<verb>` (core `actions.md` 11.2), with
+gets a generated command from the core, `oxleaf:commerce-<resource>:<verb>`, with
 authorization, validation and an audit entry. Write a console command of your own only for work that
 is not one action: a command that fetches data and then dispatches an action, or a maintenance task
 that changes no state.
@@ -21,8 +21,8 @@ Commands live in `crates/commerce/src/console/`, one file per command. `app.disc
    `src/lib.rs`. Keep the module private; tests run commands by name.
 2. Add the command and declare it in `src/console/mod.rs`. Name it `commerce:<action>`, because a
    site's command with the same name replaces the package's. A command that changes state dispatches
-   a commerce action as `Principal::extension::<Commerce>()` (core `actions.md` 3.5 rule 5); it
-   never writes a table itself.
+   a commerce action as `Principal::extension::<Commerce>()`, as the core requires of extensions;
+   it never writes a table itself.
 
 ```rust
 /// Fetch exchange rates from the configured provider now.
