@@ -9,8 +9,7 @@ Adapted from the Laravel Rust package skeleton (`ryangjchandler/laravel-rust-pac
 `crates/commerce`. Applies from slice C-03 on.
 
 **Two kinds of configuration.** What shapes the shop is configured in code, through the builder of
-`CommerceServiceProvider::new(|c| …)`: purchasable content types, markets, the rate provider (spec
-`catalog.md` 4). Environment variables are only for what differs per environment: API keys, endpoint
+`CommerceServiceProvider::new(|c| …)`: purchasable content types, markets, the rate provider. Environment variables are only for what differs per environment: API keys, endpoint
 URLs, toggles. Rates, price lists and other data that editors change are neither: they live in
 commerce's tables.
 
