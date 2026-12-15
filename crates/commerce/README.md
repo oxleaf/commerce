@@ -149,20 +149,21 @@ same, so a price can be previewed before the variant is on sale.
 
 The variants of a purchasable leaf follow it through core's trash and its live state. Commerce
 listens to core's `LeafTrashed`, `LeafRestored`, `LeafPurged`, `TrashEmptied`, `LeafPublished`,
-`LeafUnpublished`, `LeafEnabled` and `LeafDisabled` and dispatches `commerce_leaf_variants_sync` as
-commerce itself,
-for the leaf and the descendants the change reached: those that moved with it through the trash,
-except on a purge, and those an enable or disable cascaded to:
+`LeafUnpublished`, `LeafEnabled`, `LeafDisabled` and `LeafMoved` and dispatches
+`commerce_leaf_variants_sync` as commerce itself, for the leaf and the descendants the change
+reached: those that moved with it through the trash or the tree, except on a purge, and those an
+enable or disable cascaded to:
 
 | Core event | Effect on the variants |
 |---|---|
 | `LeafTrashed` | `leaf_state: trashed`; they stop being sellable |
-| `LeafRestored` | `leaf_state: present`; sellable again when active, where the leaf is live |
+| `LeafRestored` | `leaf_state: present`; sellable again when active, where the leaf is live, which a disabled parent prevents |
 | `LeafPurged`, each leaf item of `TrashEmptied` | `status: archived`, `leaf_state: trashed`; their prices stay |
 | `LeafPublished`, `LeafUnpublished` | Whether the leaf is live on the event's site, as core holds it after the change |
 | `LeafEnabled`, `LeafDisabled` | Whether the leaf, and each descendant the change cascaded to, is live on the event's site |
+| `LeafMoved` to another parent | Whether the leaf and the leaves below it are live on each site, now that they hang under another parent |
 
-The publish, unpublish, enable and disable rows change no variant, only where it is sellable, and
+The publish, unpublish, enable, disable and move rows change no variant, only where it is sellable, and
 a scheduled publish or unpublish is followed like one by hand. A first variant on a leaf that is
 already live is sellable at once: creating it reads where the leaf is live from core.
 

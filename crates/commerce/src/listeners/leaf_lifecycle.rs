@@ -10,7 +10,7 @@
 
 use laravel::event::{Event, listener};
 use oxleaf::action::events::{
-    LeafDisabled, LeafEnabled, LeafPublished, LeafPurged, LeafRestored, LeafTrashed,
+    LeafDisabled, LeafEnabled, LeafMoved, LeafPublished, LeafPurged, LeafRestored, LeafTrashed,
     LeafUnpublished, TrashEmptied,
 };
 use oxleaf::action::{Dispatcher, Principal};
@@ -31,7 +31,7 @@ pub(crate) async fn sync_trashed(event: Event<LeafTrashed>) -> laravel::Result<(
 }
 
 /// `LeafRestored`: the variants of the leaf and of the descendants that came back with it are
-/// present again.
+/// present again, and sellable where core finds the leaf reachable and live.
 #[listener]
 pub(crate) async fn sync_restored(event: Event<LeafRestored>) -> laravel::Result<()> {
     sync(LeafChange::Restored {
@@ -117,6 +117,16 @@ pub(crate) async fn sync_disabled(event: Event<LeafDisabled>) -> laravel::Result
         cascaded: event.cascaded.clone(),
     })
     .await
+}
+
+/// `LeafMoved` to another parent: core recomputed where the leaf and its subtree are reachable,
+/// so where their variants are sellable. A move within its parent dispatches nothing.
+#[listener]
+pub(crate) async fn sync_moved(event: Event<LeafMoved>) -> laravel::Result<()> {
+    if event.from_parent == event.to_parent {
+        return Ok(());
+    }
+    sync(LeafChange::Moved { leaf: event.leaf }).await
 }
 
 /// Dispatches `SyncLeafVariants` with `change` as commerce's own principal. The error of the

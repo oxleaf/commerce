@@ -3,8 +3,8 @@
 ## Unreleased
 
 - Variants are sellable per site: only where their leaf is live, enabled with every ancestor and
-  published. A site in no market sells nothing. Commerce follows core's publish, unpublish, enable
-  and disable of a leaf, scheduled or by hand, in a new `commerce_leaf_sites` table.
+  published. A site in no market sells nothing. Commerce follows core's publish, unpublish, enable,
+  disable, restore and move of a leaf, scheduled or by hand, in a new `commerce_leaf_sites` table.
 - `commerce_variant_list` and `commerce_variant_get` take an optional `site` for `sellable`;
   `commerce_price_resolve` returns `sellable` for the site or market asked for and still prices an
   unsellable variant.

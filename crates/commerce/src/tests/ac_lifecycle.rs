@@ -11,8 +11,8 @@ use laravel::event::Event;
 use oxleaf::action::Action;
 use oxleaf::action::events::LeafTrashed;
 use oxleaf::editorial::{
-    DeleteLeaf, DisableLeaf, EmptyTrash, EnableLeaf, PublishLeaf, RestoreLeaf, ScheduleLeaf,
-    UnpublishLeaf,
+    DeleteLeaf, DisableLeaf, EmptyTrash, EnableLeaf, MoveLeaf, PublishLeaf, RestoreLeaf,
+    ScheduleLeaf, UnpublishLeaf,
 };
 use oxleaf::id::LeafId;
 use oxleaf::testing::TestApp;
@@ -420,6 +420,69 @@ async fn enabling_a_parent_again_makes_the_variant_of_its_child_sellable_again()
 
     let enable: EnableLeaf = leaf_action(&app, "product.hoodie", "demo-en", false).await;
     as_ada(&app, enable).await;
+
+    assert_eq!(sellable_on(&app, "CH-ONE", Some("demo-en")).await, true);
+}
+
+#[laravel::test]
+async fn ac_csell_10_restoring_a_child_under_a_disabled_parent_leaves_its_variant_unsellable() {
+    let app = fixture::catalog().await;
+    live_child_of_hoodie(&app).await;
+    as_ada(
+        &app,
+        DeleteLeaf {
+            leaf: leaf(&app, "product.child"),
+        },
+    )
+    .await;
+    disable_hoodie(&app).await;
+
+    as_ada(
+        &app,
+        RestoreLeaf {
+            leaf: leaf(&app, "product.child"),
+        },
+    )
+    .await;
+
+    assert_eq!(
+        json!([
+            variant(&app, "CH-ONE").await["leaf_state"],
+            sellable_on(&app, "CH-ONE", Some("demo-en")).await
+        ]),
+        json!(["present", false])
+    );
+}
+
+#[laravel::test]
+async fn ac_csell_11_moving_a_leaf_out_from_under_a_disabled_parent_makes_its_variant_sellable() {
+    let app = fixture::catalog().await;
+    live_child_of_hoodie(&app).await;
+    as_ada(
+        &app,
+        DeleteLeaf {
+            leaf: leaf(&app, "product.child"),
+        },
+    )
+    .await;
+    disable_hoodie(&app).await;
+    as_ada(
+        &app,
+        RestoreLeaf {
+            leaf: leaf(&app, "product.child"),
+        },
+    )
+    .await;
+
+    as_ada(
+        &app,
+        MoveLeaf {
+            leaf: leaf(&app, "product.child"),
+            parent: None,
+            position: None,
+        },
+    )
+    .await;
 
     assert_eq!(sellable_on(&app, "CH-ONE", Some("demo-en")).await, true);
 }

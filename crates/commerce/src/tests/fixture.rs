@@ -48,9 +48,10 @@ macro_rules! dispatch {
 }
 pub(crate) use dispatch;
 
-/// The purchasable content type of the fixture, stored under the data root.
+/// The purchasable content type of the fixture, stored under the data root; a product can hold
+/// products, so a leaf moves under another.
 #[derive(ContentType)]
-#[content_type(non_routable)]
+#[content_type(children(Self), non_routable)]
 pub(crate) struct Product {
     /// The product's name.
     pub(crate) title: String,

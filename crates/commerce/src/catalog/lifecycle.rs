@@ -14,9 +14,13 @@
 //! changes nothing, so a lifecycle event that reaches commerce twice is harmless.
 //!
 //! A change of the live state (a publish, unpublish, enable or disable) writes only the rows of
-//! `commerce_leaf_sites` for its site, never a variant. A full reconcile sets both the trash state
-//! of the variants and the rows of every site; for a leaf core no longer has, it touches no
-//! variant and sets every stored row to not live.
+//! `commerce_leaf_sites` for its site, never a variant. Core recomputes whether a leaf is reachable
+//! on a restore and on a move to another parent, and an unreachable leaf is not live: a restore
+//! writes the rows of every site of its candidates besides their variants, and a move writes the
+//! rows of every site of the moved leaf and of every present leaf with variants, since core names
+//! only the root of the moved subtree. A full reconcile sets both the trash state of the variants
+//! and the rows of every site; for a leaf core no longer has, it touches no variant and sets every
+//! stored row to not live.
 //!
 //! A purge archives only the variants of the leaves its event names. Empty localizations are no
 //! proof of a purge on their own: core also answers nothing for a leaf whose site group the
@@ -89,6 +93,9 @@ pub(crate) enum LeafChange {
         site: String,
         cascaded: Vec<LeafId>,
     },
+    /// `LeafMoved` to another parent: `leaf` and its subtree may have become reachable or
+    /// unreachable on any site of its group.
+    Moved { leaf: LeafId },
     /// A full reconcile: every leaf with variants, its trash state and its live state on every
     /// site of its group.
     All,
@@ -128,9 +135,9 @@ impl SyncLeafVariants {
 
     /// Brings every candidate leaf with variants in step with core: a trash, restore, purge or
     /// full reconcile gives its variants the state of their leaf, each changed one at its next
-    /// version; a publish, unpublish, enable, disable or full reconcile writes whether the leaf is
-    /// live in `commerce_leaf_sites`, for the change's site or for every site, and touches no
-    /// variant. Unchanged, with no audit entry and no event, when everything already is in step;
+    /// version; a publish, unpublish, enable or disable writes whether the leaf is live in
+    /// `commerce_leaf_sites` for the change's site and touches no variant; a restore, move or full
+    /// reconcile writes it for every site. Unchanged, with no audit entry and no event, when everything already is in step;
     /// otherwise one audit entry about the changed variants and sites and the event
     /// [`LeafVariantsSynced`].
     ///
@@ -180,7 +187,8 @@ impl SyncLeafVariants {
     /// moved. A trash with descendants can have trashed any present leaf, a restore with
     /// descendants brought back any trashed one. A purge takes only the leaves it names; a
     /// publish or unpublish its leaf; an enable or disable its leaf and the descendants it
-    /// cascaded to; a full reconcile every leaf with variants.
+    /// cascaded to; a move its leaf and every present leaf with variants; a full reconcile every
+    /// leaf with variants.
     async fn candidates(&self) -> Result<BTreeSet<Uuid>, Error> {
         let (named, stored): (Vec<LeafId>, &[LeafState]) = match &self.change {
             LeafChange::Trashed { leaf, child_count } => (
@@ -210,6 +218,7 @@ impl SyncLeafVariants {
                     .collect(),
                 &[],
             ),
+            LeafChange::Moved { leaf } => (vec![*leaf], &[LeafState::Present]),
             LeafChange::All => (Vec::new(), &[LeafState::Present, LeafState::Trashed]),
         };
         let mut candidates: BTreeSet<Uuid> = named.iter().map(LeafId::as_uuid).collect();
@@ -238,7 +247,7 @@ impl LeafChange {
     }
 
     /// Whether the change can move the state of variants: a trash, restore, purge or full
-    /// reconcile. A change of the live state touches only `commerce_leaf_sites`.
+    /// reconcile. A change of the live state or a move touches only `commerce_leaf_sites`.
     const fn syncs_variants(&self) -> bool {
         matches!(
             self,
@@ -252,14 +261,12 @@ impl LeafChange {
     /// The rows of `commerce_leaf_sites` the change writes for each candidate.
     fn sites(&self) -> Sites<'_> {
         match self {
-            LeafChange::Trashed { .. }
-            | LeafChange::Restored { .. }
-            | LeafChange::Purged { .. } => Sites::None,
+            LeafChange::Trashed { .. } | LeafChange::Purged { .. } => Sites::None,
             LeafChange::Published { site, .. }
             | LeafChange::Unpublished { site, .. }
             | LeafChange::Enabled { site, .. }
             | LeafChange::Disabled { site, .. } => Sites::One(site),
-            LeafChange::All => Sites::All,
+            LeafChange::Restored { .. } | LeafChange::Moved { .. } | LeafChange::All => Sites::All,
         }
     }
 
@@ -273,6 +280,7 @@ impl LeafChange {
             LeafChange::Unpublished { .. } => "unpublished",
             LeafChange::Enabled { .. } => "enabled",
             LeafChange::Disabled { .. } => "disabled",
+            LeafChange::Moved { .. } => "moved",
             LeafChange::All => "all",
         }
     }
@@ -570,6 +578,7 @@ mod tests {
                 site,
                 cascaded: vec![],
             },
+            LeafChange::Moved { leaf },
             LeafChange::All,
         ]
     }
@@ -588,13 +597,14 @@ mod tests {
                 "unpublished",
                 "enabled",
                 "disabled",
+                "moved",
                 "all"
             ]
         );
     }
 
     #[test]
-    fn a_change_of_the_live_state_writes_only_its_site_and_no_variant() {
+    fn each_change_writes_its_sites_and_only_a_trash_state_change_its_variants() {
         let changes = every_change();
         let scopes: Vec<(bool, Sites<'_>)> = changes
             .iter()
@@ -605,12 +615,13 @@ mod tests {
             scopes,
             [
                 (true, Sites::None),
+                (true, Sites::All),
                 (true, Sites::None),
-                (true, Sites::None),
                 (false, Sites::One("demo-en")),
                 (false, Sites::One("demo-en")),
                 (false, Sites::One("demo-en")),
                 (false, Sites::One("demo-en")),
+                (false, Sites::All),
                 (true, Sites::All),
             ]
         );
