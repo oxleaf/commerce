@@ -638,6 +638,66 @@ async fn prices_of_a_list_that_does_not_exist_are_not_found() {
     assert_eq!(error.kind, ErrorKind::NotFound);
 }
 
+#[laravel::test]
+async fn ac_csell_09_a_price_row_without_min_quantity_is_the_tier_from_1() {
+    let app = fixture::catalog().await;
+    fixture::hoodie_with_variants(&app).await;
+    let retail = fixture::retail(&app).await;
+    let red = fixture::variant_id(&app, "HO-RED").await;
+
+    dispatch!(
+        &app,
+        SetPrices,
+        json!({
+            "price_list": retail.id,
+            "prices": [{ "variant": red, "currency": "EUR", "amount": 2095 }],
+        })
+    )
+    .expect("set");
+    let request: PriceListPrices = decode(json!({ "price_list": retail.id })).expect("decodes");
+    let page = app
+        .scope(async || request.run().await)
+        .await
+        .expect("listed");
+
+    assert_eq!(
+        json_of(&page)["items"],
+        json!([
+            { "id": format!("{red}:EUR:1"), "variant": red, "currency": "EUR", "min_quantity": 1, "amount": 2095 },
+        ])
+    );
+}
+
+#[laravel::test]
+async fn a_removal_row_without_min_quantity_removes_the_tier_from_1() {
+    let app = fixture::catalog().await;
+    fixture::hoodie_with_variants(&app).await;
+    let retail = fixture::retail(&app).await;
+    let red = fixture::variant_id(&app, "HO-RED").await;
+    dispatch!(
+        &app,
+        SetPrices,
+        json!({
+            "price_list": retail.id,
+            "prices": [{ "variant": red, "currency": "EUR", "min_quantity": 1, "amount": 1995 }],
+        })
+    )
+    .expect("set");
+
+    let removed = dispatch!(
+        &app,
+        SetPrices,
+        json!({
+            "price_list": retail.id,
+            "prices": [{ "variant": red, "currency": "EUR", "amount": null }],
+        })
+    )
+    .expect("removed");
+
+    assert_eq!(json_of(&removed.output)["removed"], 1);
+    assert_eq!(stored_prices(&app, retail.id).await, vec![]);
+}
+
 #[test]
 fn a_price_row_needs_its_amount() {
     let error = decode::<SetPrices>(json!({

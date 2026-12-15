@@ -8,12 +8,13 @@ use laravel::str::Uuid;
 use oxleaf::Error;
 use oxleaf::action::{ContentEvent, EventMeta, Outcome};
 use oxleaf::id::LeafId;
-use oxleaf::storage::Version;
+use oxleaf::storage::{LeafSummary, Version};
 use oxleaf_commerce_pricing::VariantId;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::reads::{VariantView, view_of, views};
+use super::sellable::{Where, has_sites, write_sites};
 use super::{
     LoadedOption, SKU_INDEX, checked_variant, combination_taken, combinations_of, db_failed,
     find_variant, next_version, options_of, sku_taken, taken_or_failed, variants_of,
@@ -28,7 +29,7 @@ const VARIANTS: &str = "commerce_variants";
 use crate::events::{
     VariantArchived, VariantCreated, VariantUnarchived, VariantUpdated, VariantsReordered,
 };
-use crate::ops::leaves::purchasable_leaf;
+use crate::ops::leaves::{LeafCheck, purchasable_leaf};
 use crate::ops::{OpCx, Target, changed};
 
 /// The input of `commerce_variant_create`: a variant of the purchasable `leaf` with one value of
@@ -81,13 +82,18 @@ impl CreateVariant {
     }
 
     /// Stores the variant last among the leaf's variants, at version 1, with its option values.
+    /// For a leaf that has no rows in `commerce_leaf_sites` yet, it writes them from core's
+    /// localizations first, so a leaf that was live before its first variant sells it at once.
     ///
     /// # Errors
     ///
     /// The errors of [`Self::validate`], checked again in the same transaction; `Internal` when
     /// the database fails.
     pub(crate) async fn execute(self, cx: &OpCx<'_>) -> Result<Outcome<VariantView>, Error> {
-        let values = self.check(cx).await?;
+        let (values, localizations) = self.check(cx).await?;
+        if !has_sites(self.leaf).await? {
+            write_sites(cx, self.leaf, &localizations, None).await?;
+        }
         let leaf = self.leaf.as_uuid();
         let position = variants_of(leaf)
             .await?
@@ -117,7 +123,7 @@ impl CreateVariant {
         link_values(variant.id, &values).await?;
 
         let id = variant.id;
-        let view = view_of(variant).await?;
+        let view = view_of(variant, cx.settings, Where::AnyMarket).await?;
         let label = view.sku.clone();
         let event = VariantCreated {
             meta: cx.event_meta(),
@@ -134,10 +140,14 @@ impl CreateVariant {
         ))
     }
 
-    /// The option values of the new variant, when the input is valid.
-    async fn check(&self, cx: &OpCx<'_>) -> Result<BTreeSet<Uuid>, Error> {
+    /// The option values of the new variant and core's localizations of its leaf, when the input
+    /// is valid.
+    async fn check(&self, cx: &OpCx<'_>) -> Result<(BTreeSet<Uuid>, Vec<LeafSummary>), Error> {
         let mut problems = Problems::default();
-        let leaf_problem = purchasable_leaf(cx, self.leaf).await?;
+        let LeafCheck {
+            problem: leaf_problem,
+            localizations,
+        } = purchasable_leaf(cx, self.leaf).await?;
         let purchasable = leaf_problem.is_none();
         if let Some(leaf_problem) = leaf_problem {
             problems.push(leaf_problem);
@@ -166,7 +176,7 @@ impl CreateVariant {
         if combination_taken(self.leaf.as_uuid(), &values, None).await? {
             return Err(duplicate_combination("option_values"));
         }
-        Ok(values)
+        Ok((values, localizations))
     }
 }
 
@@ -325,7 +335,9 @@ impl UpdateVariant {
             _ => None,
         };
         if changes.is_empty() {
-            return Ok(Outcome::unchanged(view_of(stored).await?));
+            return Ok(Outcome::unchanged(
+                view_of(stored, cx.settings, Where::AnyMarket).await?,
+            ));
         }
 
         next_version_of(cx, &stored, self.base_version).await?;
@@ -360,7 +372,7 @@ impl UpdateVariant {
             link_values(id, &values).await?;
         }
 
-        let view = view_of(find_variant(id).await?).await?;
+        let view = view_of(find_variant(id).await?, cx.settings, Where::AnyMarket).await?;
         let label = view.sku.clone();
         let event = VariantUpdated {
             meta: cx.event_meta(),
@@ -476,7 +488,12 @@ impl ReorderVariants {
                 moved.push(variant.sku.clone());
             }
         }
-        let items = views(variants_of(self.leaf.as_uuid()).await?).await?;
+        let items = views(
+            variants_of(self.leaf.as_uuid()).await?,
+            cx.settings,
+            Where::AnyMarket,
+        )
+        .await?;
         if moved.is_empty() {
             return Ok(Outcome::unchanged(ReorderedVariants { items }));
         }
@@ -586,7 +603,9 @@ impl UnarchiveVariant {
     pub(crate) async fn execute(self, cx: &OpCx<'_>) -> Result<Outcome<VariantView>, Error> {
         let stored = self.check().await?;
         if stored.status != VariantStatus::Archived {
-            return Ok(Outcome::unchanged(view_of(stored).await?));
+            return Ok(Outcome::unchanged(
+                view_of(stored, cx.settings, Where::AnyMarket).await?,
+            ));
         }
         set_status(
             cx,
@@ -628,7 +647,9 @@ async fn set_status<E: ContentEvent>(
     event: impl FnOnce(EventMeta, VariantId, LeafId) -> E,
 ) -> Result<Outcome<VariantView>, Error> {
     if stored.status == status {
-        return Ok(Outcome::unchanged(view_of(stored).await?));
+        return Ok(Outcome::unchanged(
+            view_of(stored, cx.settings, Where::AnyMarket).await?,
+        ));
     }
     let id = stored.id;
     next_version_of(cx, &stored, base).await?;
@@ -637,7 +658,7 @@ async fn set_status<E: ContentEvent>(
         .update(values! { status: status })
         .await
         .map_err(db_failed)?;
-    let view = view_of(find_variant(id).await?).await?;
+    let view = view_of(find_variant(id).await?, cx.settings, Where::AnyMarket).await?;
     let label = view.sku.clone();
     let event = event(cx.event_meta(), view.id, view.leaf);
     Ok(changed(

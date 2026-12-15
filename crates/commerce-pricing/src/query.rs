@@ -20,6 +20,12 @@ pub struct PriceQuery {
     pub customer: CustomerContext,
     /// The moment the price is resolved for. Passed in: this crate has no clock.
     pub at: Timestamp,
+    /// Whether the variant is sellable where the price is asked. Passed in: this crate reads no
+    /// catalogue. Resolution never refuses on it and copies it into [`ResolvedPrice`], because a
+    /// price is also previewed for a variant that is not on sale.
+    ///
+    /// [`ResolvedPrice`]: crate::ResolvedPrice
+    pub sellable: bool,
 }
 
 /// Who a price is resolved for.

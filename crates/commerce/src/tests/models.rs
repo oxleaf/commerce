@@ -10,9 +10,9 @@ use serde_json::{Value, json};
 
 use super::fixture;
 use crate::models::{
-    Company, CurrencyMode, CustomerGroup, ExchangeRate, LeafState, OptionValue, Price, PriceList,
-    PriceListCurrency, PriceListKind, PriceListMarket, PriceListStatus, ProductOption, Variant,
-    VariantOptionValue, VariantStatus,
+    Company, CurrencyMode, CustomerGroup, ExchangeRate, LeafSite, LeafState, OptionValue, Price,
+    PriceList, PriceListCurrency, PriceListKind, PriceListMarket, PriceListStatus, ProductOption,
+    Variant, VariantOptionValue, VariantStatus,
 };
 
 /// A model's JSON form without the columns the database assigns.
@@ -130,6 +130,48 @@ async fn the_catalog_models_read_back_what_was_written() {
             variant_id: variant.id,
             option_value_id: value.id,
         }]
+    );
+}
+
+#[laravel::test]
+async fn the_leaf_site_rows_read_back_what_was_written() {
+    let app = fixture::catalog().await;
+    let leaf_id = uuid();
+    let updated_at = at("2026-12-15T10:00:00Z");
+
+    let rows: Vec<LeafSite> = app
+        .scope(async || -> laravel::Result<_> {
+            db::table("commerce_leaf_sites")
+                .insert(values! { leaf_id: leaf_id, site: "demo-nl", live: false, updated_at: updated_at })
+                .await?;
+            db::table("commerce_leaf_sites")
+                .insert(values! { leaf_id: leaf_id, site: "demo-en", live: true, updated_at: updated_at })
+                .await?;
+            db::table("commerce_leaf_sites")
+                .use_write_connection()
+                .order_by("site")
+                .get()
+                .await
+        })
+        .await
+        .expect("the leaf's rows are written and read");
+
+    assert_eq!(
+        rows,
+        [
+            LeafSite {
+                leaf_id,
+                site: "demo-en".to_owned(),
+                live: true,
+                updated_at,
+            },
+            LeafSite {
+                leaf_id,
+                site: "demo-nl".to_owned(),
+                live: false,
+                updated_at,
+            },
+        ]
     );
 }
 
@@ -486,6 +528,20 @@ async fn a_second_row_with_a_unique_key_is_refused() {
             if retail().await.is_err() {
                 refused.push("price list handle");
             }
+
+            for site in ["demo-en", "demo-en", "demo-nl"] {
+                let row = db::table("commerce_leaf_sites")
+                    .insert(values! {
+                        leaf_id: leaf_id,
+                        site: site,
+                        live: true,
+                        updated_at: at("2026-12-15T10:00:00Z"),
+                    })
+                    .await;
+                if row.is_err() {
+                    refused.push("leaf site");
+                }
+            }
             Ok(refused)
         })
         .await
@@ -499,6 +555,7 @@ async fn a_second_row_with_a_unique_key_is_refused() {
             "option value handle",
             "customer group handle",
             "price list handle",
+            "leaf site",
         ]
     );
 }

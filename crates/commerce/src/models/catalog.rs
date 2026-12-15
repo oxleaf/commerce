@@ -79,3 +79,16 @@ pub(crate) struct VariantOptionValue {
     pub(crate) variant_id: Uuid,
     pub(crate) option_value_id: Uuid,
 }
+
+/// A row of `commerce_leaf_sites`: whether a leaf with variants is live on one site of its group,
+/// keyed by (`leaf_id`, `site`). Commerce keeps it in step with core's leaf events, so a read can
+/// tell where a variant is sellable without asking core per row.
+#[derive(Clone, Debug, PartialEq, Eq, db::FromRow)]
+pub(crate) struct LeafSite {
+    pub(crate) leaf_id: Uuid,
+    /// The site's handle.
+    pub(crate) site: String,
+    /// Whether the leaf's localization on the site is enabled and has a live version.
+    pub(crate) live: bool,
+    pub(crate) updated_at: Timestamp,
+}

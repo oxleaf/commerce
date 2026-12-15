@@ -299,6 +299,7 @@ async fn the_resolve_read_gives_ac_price_01_s_price_on_the_fixture() {
             "tier": { "min_quantity": 1 },
             "source": "stored",
             "derivation": null,
+            "sellable": false,
             "skipped": [],
         })
     );

@@ -30,21 +30,29 @@ pub(crate) const MAX_ROWS: usize = 500;
 pub(crate) struct SetPrices {
     pub(crate) price_list: PriceListId,
     /// The rows to set: `[{ "variant": "<id>", "currency": "EUR", "min_quantity": 1, "amount":
-    /// 4995 }, ..]`, an amount in minor units; a row with `amount` `null` removes its price.
+    /// 4995 }, ..]`, an amount in minor units; a row with `amount` `null` removes its price, and a
+    /// row without `min_quantity` is the tier from 1.
     pub(crate) prices: BoundedVec<PriceInput, MAX_ROWS>,
 }
 
 /// One row of [`SetPrices`]: the variant's unit price in `currency` from `min_quantity` on, in
-/// minor units. `amount` must be given; `null` removes the row.
+/// minor units. `min_quantity` left out is 1, for a row that sets and one that removes alike.
+/// `amount` must be given; `null` removes the row.
 #[derive(Clone, Copy, Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PriceInput {
     pub(crate) variant: VariantId,
     pub(crate) currency: Currency,
+    #[serde(default = "tier_one")]
     pub(crate) min_quantity: Quantity,
     #[serde(deserialize_with = "present")]
     #[schemars(with = "Nullable<i64>")]
     pub(crate) amount: Option<i64>,
+}
+
+/// The tier a row without `min_quantity` is: from 1 unit on.
+fn tier_one() -> Quantity {
+    Quantity::ONE
 }
 
 /// Reads a nullable field that must be present: without `#[serde(default)]`, a field read with

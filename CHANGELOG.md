@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- Variants are sellable per site: only where their leaf is live, enabled with every ancestor and
+  published. A site in no market sells nothing. Commerce follows core's publish, unpublish, enable,
+  disable, restore and move of a leaf, scheduled or by hand, in a new `commerce_leaf_sites` table.
+- `commerce_variant_list` and `commerce_variant_get` take an optional `site` for `sellable`;
+  `commerce_price_resolve` returns `sellable` for the site or market asked for and still prices an
+  unsellable variant.
+- `commerce:variants-sync` brings every variant in step after a missed sync. Run it after the
+  first `migrate` and after upgrading from `0.1.0-alpha.2`: until then every existing variant is
+  unsellable.
+- `oxleaf-commerce-pricing`: `PriceQuery` takes a required `sellable` and `ResolvedPrice` carries
+  it, so a struct literal or pattern of either needs the new field.
+- A price row without `min_quantity` is the tier from 1.
+
 ## 0.1.0-alpha.2
 
 - On crates.io: `oxleaf-commerce = "0.1.0-alpha.2"`, with `oxleaf-commerce-pricing` and `oxleaf-money`

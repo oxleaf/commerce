@@ -1,18 +1,21 @@
 //! `SyncLeafVariants` on the `catalog` fixture, run as commerce's own principal after core moved a
-//! leaf into the trash, out of it or purged it: its state changes, audit, idempotence, and the
-//! reconcile of descendants. Core's lifecycle events are faked here, so commerce's listeners stay
-//! out of the way and each test runs the sync itself; the acceptance tests through the listeners
-//! are in `ac_lifecycle`.
+//! leaf into the trash, out of it, purged it or changed where it is live: its state changes and
+//! rows of `commerce_leaf_sites`, audit, idempotence, and the reconcile of descendants. Core's
+//! lifecycle events are faked here, so commerce's listeners stay out of the way and each test runs
+//! the sync itself; the acceptance tests through the listeners are in `ac_lifecycle`.
 
 use std::time::Duration;
 
 use laravel::db::{self, col};
 use laravel::event::{self, EventFake};
 use laravel::time::Timestamp;
-use oxleaf::action::events::{LeafPurged, LeafRestored, LeafTrashed, TrashEmptied};
+use oxleaf::action::events::{
+    LeafDisabled, LeafEnabled, LeafPublished, LeafPurged, LeafRestored, LeafTrashed,
+    LeafUnpublished, TrashEmptied,
+};
 use oxleaf::action::{Actor, AuditTargetDraft, Outcome};
 use oxleaf::audit::TargetKind;
-use oxleaf::editorial::{DeleteLeaf, EmptyTrash, RestoreLeaf};
+use oxleaf::editorial::{DeleteLeaf, EmptyTrash, RestoreLeaf, ScheduleLeaf, Status};
 use oxleaf::id::LeafId;
 use oxleaf::testing::TestApp;
 use oxleaf::testing::seed::By;
@@ -21,7 +24,10 @@ use serde_json::{Value, json};
 use super::fixture::{self, dispatch, run_named};
 use crate::catalog::lifecycle::{SyncLeafVariants, SyncedVariants};
 use crate::catalog::reads::VariantList;
+use crate::catalog::sellable::SyncedSite;
+use crate::catalog::sellable::Where;
 use crate::catalog::variants::CreateVariant;
+use crate::markets::CommerceSettings;
 use crate::models::Variant;
 use crate::ops::decode::decode;
 
@@ -36,6 +42,10 @@ async fn catalog() -> (TestApp, EventFake) {
                 .only::<LeafRestored>()
                 .only::<LeafPurged>()
                 .only::<TrashEmptied>()
+                .only::<LeafPublished>()
+                .only::<LeafUnpublished>()
+                .only::<LeafEnabled>()
+                .only::<LeafDisabled>()
         })
         .await;
     (app, events)
@@ -88,7 +98,10 @@ async fn sellable(app: &TestApp) -> Vec<String> {
     let list: VariantList =
         decode(json!({ "sellable": true, "sort": "sku" })).expect("the input decodes");
     let page = app
-        .scope(async || list.run().await)
+        .scope(async || {
+            list.run(&app.resolve::<CommerceSettings>(), Where::AnyMarket)
+                .await
+        })
         .await
         .expect("the list runs");
     page.items.into_iter().map(|variant| variant.sku).collect()
@@ -164,7 +177,7 @@ async fn range_with_child(app: &TestApp) {
 
 /// The hoodie with its variants, trashed by core and followed by commerce.
 async fn trashed_hoodie(app: &TestApp) {
-    fixture::hoodie_with_variants(app).await;
+    fixture::live_hoodie_with_variants(app).await;
     delete(app, "product.hoodie").await;
     sync(
         app,
@@ -237,6 +250,7 @@ async fn a_sync_audits_the_changed_variants_and_emits_leaf_variants_synced() {
                 { "id": blue, "sku": "HO-BLUE", "status": "active", "leaf_state": "trashed" },
                 { "id": red, "sku": "HO-RED", "status": "active", "leaf_state": "trashed" },
             ],
+            "sites": [],
         })
     );
     let events: Vec<Value> = outcome.events.iter().map(|event| event.to_json()).collect();
@@ -551,6 +565,318 @@ async fn the_variants_of_a_descendant_come_back_with_their_restored_ancestor() {
         state(&app, "CH-ONE").await,
         (json!("active"), json!("present"))
     );
+}
+
+/// The rows of `commerce_leaf_sites` of the leaf `name` as `(site, live)`, by site.
+async fn rows(app: &TestApp, name: &str) -> Vec<(String, bool)> {
+    let leaf = app.id(name);
+    app.scope(async || {
+        db::table("commerce_leaf_sites")
+            .use_write_connection()
+            .select(["site", "live"])
+            .filter(col("leaf_id").eq(leaf))
+            .order_by("site")
+            .get()
+            .await
+    })
+    .await
+    .expect("the rows are read")
+}
+
+/// Deletes every row of `commerce_leaf_sites`, as a sync that never ran leaves them.
+async fn forget_sites(app: &TestApp) {
+    app.scope(async || db::table("commerce_leaf_sites").delete().await)
+        .await
+        .expect("the rows are deleted");
+}
+
+fn site(app: &TestApp, name: &str, site: &str, live: bool) -> SyncedSite {
+    SyncedSite {
+        leaf: leaf(app, name),
+        site: site.to_owned(),
+        live,
+    }
+}
+
+#[laravel::test]
+async fn a_publish_writes_only_the_row_of_its_site_and_touches_no_variant() {
+    let (app, _events) = catalog().await;
+    fixture::hoodie_with_variants(&app).await;
+    fixture::publish(&app, "product.hoodie", "demo-en").await;
+    let hoodie = app.id("product.hoodie");
+    app.scope(async || {
+        db::table("commerce_leaf_sites")
+            .filter(col("site").eq("demo-nl"))
+            .delete()
+            .await
+    })
+    .await
+    .expect("the row of demo-nl is deleted");
+
+    let outcome = sync(
+        &app,
+        json!({ "kind": "published", "leaf": hoodie, "site": "demo-en" }),
+    )
+    .await;
+
+    assert!(outcome.audit_entry);
+    assert_eq!(
+        outcome.output,
+        SyncedVariants {
+            variants: vec![],
+            sites: vec![site(&app, "product.hoodie", "demo-en", true)],
+        }
+    );
+    assert_eq!(
+        outcome.audit.target,
+        Some(AuditTargetDraft {
+            kind: TargetKind::extension("commerce.variant"),
+            id: None,
+            label: "HO-BLUE, HO-RED".to_owned(),
+        })
+    );
+    assert_eq!(
+        outcome.audit.details,
+        json!({
+            "change": "published",
+            "leaves": [hoodie],
+            "variants": [],
+            "sites": [{ "leaf": hoodie, "site": "demo-en", "live": true }],
+        })
+    );
+    let events: Vec<Value> = outcome.events.iter().map(|event| event.to_json()).collect();
+    assert_eq!(events.len(), 1);
+    assert_eq!(
+        json!([
+            events[0]["event"],
+            events[0]["leaves"],
+            events[0]["variants"]
+        ]),
+        json!(["LeafVariantsSynced", [hoodie], []])
+    );
+    assert_eq!(
+        rows(&app, "product.hoodie").await,
+        [("demo-en".to_owned(), true)]
+    );
+    for sku in ["HO-RED", "HO-BLUE"] {
+        assert_eq!(stored(&app, sku).await.version, 1, "{sku}");
+    }
+}
+
+#[laravel::test]
+async fn a_second_sync_of_the_same_publish_changes_nothing() {
+    let (app, _events) = catalog().await;
+    fixture::hoodie_with_variants(&app).await;
+    fixture::publish(&app, "product.hoodie", "demo-en").await;
+    let change =
+        json!({ "kind": "published", "leaf": app.id("product.hoodie"), "site": "demo-en" });
+    sync(&app, change.clone()).await;
+
+    let outcome = sync(&app, change).await;
+
+    assert!(!outcome.changed);
+    assert!(!outcome.audit_entry);
+    assert!(outcome.events.is_empty());
+    assert_eq!(outcome.output, SyncedVariants::default());
+}
+
+#[laravel::test]
+async fn a_late_unpublish_writes_what_core_holds_now() {
+    let (app, _events) = catalog().await;
+    fixture::live_hoodie_with_variants(&app).await;
+
+    let outcome = sync(
+        &app,
+        json!({ "kind": "unpublished", "leaf": app.id("product.hoodie"), "site": "demo-en" }),
+    )
+    .await;
+
+    assert!(!outcome.changed);
+    assert_eq!(sellable(&app).await, ["HO-BLUE", "HO-RED"]);
+}
+
+#[laravel::test]
+async fn an_enable_writes_the_rows_of_the_descendants_it_cascaded_to() {
+    let (app, _events) = catalog().await;
+    range_with_child(&app).await;
+    fixture::publish(&app, "product.range", "demo-en").await;
+    fixture::publish(&app, "product.child", "demo-en").await;
+
+    let outcome = sync(
+        &app,
+        json!({
+            "kind": "enabled",
+            "leaf": app.id("product.range"),
+            "site": "demo-en",
+            "cascaded": [app.id("product.child")],
+        }),
+    )
+    .await;
+
+    assert_eq!(
+        outcome.output.sites,
+        [site(&app, "product.child", "demo-en", true)]
+    );
+    assert_eq!(outcome.audit.details["change"], "enabled");
+    let target = outcome.audit.target.expect("a target");
+    assert_eq!(
+        (target.id, target.label.as_str()),
+        (Some(fixture::variant_id(&app, "CH-ONE").await), "CH-ONE")
+    );
+    assert_eq!(sellable(&app).await, ["CH-ONE"]);
+}
+
+#[laravel::test]
+async fn a_live_leaf_with_a_scheduled_publish_is_live() {
+    let (app, _events) = catalog().await;
+    fixture::live_hoodie_with_variants(&app).await;
+    let hoodie = leaf(&app, "product.hoodie");
+    let head = app
+        .storage()
+        .head(hoodie, "demo-en")
+        .await
+        .expect("the head is read")
+        .expect("the hoodie is on demo-en");
+    let schedule: ScheduleLeaf = serde_json::from_value(json!({
+        "leaf": hoodie,
+        "site": "demo-en",
+        "base_version": head.version.expect("a working draft"),
+        "publish_at": "2099-01-01T00:00:00Z",
+    }))
+    .expect("the input decodes");
+    app.as_user("ada")
+        .dispatch(schedule)
+        .await
+        .expect("ada schedules a publish");
+    let scheduled = app
+        .storage()
+        .head(hoodie, "demo-en")
+        .await
+        .expect("the head is read")
+        .expect("the hoodie is on demo-en");
+    assert_eq!(
+        (scheduled.status, scheduled.has_live),
+        (Status::Scheduled, true)
+    );
+    forget_sites(&app).await;
+
+    let outcome = sync(&app, json!({ "kind": "all" })).await;
+
+    assert_eq!(
+        outcome.output.sites,
+        [
+            site(&app, "product.hoodie", "demo-en", true),
+            site(&app, "product.hoodie", "demo-nl", false),
+        ]
+    );
+    assert_eq!(sellable(&app).await, ["HO-BLUE", "HO-RED"]);
+}
+
+#[laravel::test]
+async fn a_full_reconcile_sets_the_trash_state_and_the_rows_of_every_site() {
+    let (app, _events) = catalog().await;
+    fixture::live_hoodie_with_variants(&app).await;
+    range_with_child(&app).await;
+    delete(&app, "product.hoodie").await;
+    forget_sites(&app).await;
+
+    let outcome = sync(&app, json!({ "kind": "all" })).await;
+
+    assert_eq!(skus(&outcome), ["HO-BLUE", "HO-RED"]);
+    let mut sites = outcome.output.sites.clone();
+    sites.sort_by(|a, b| (a.leaf.as_uuid(), &a.site).cmp(&(b.leaf.as_uuid(), &b.site)));
+    let mut expected = vec![
+        site(&app, "product.child", "demo-en", false),
+        site(&app, "product.child", "demo-nl", false),
+        site(&app, "product.hoodie", "demo-en", true),
+        site(&app, "product.hoodie", "demo-nl", false),
+    ];
+    expected.sort_by(|a, b| (a.leaf.as_uuid(), &a.site).cmp(&(b.leaf.as_uuid(), &b.site)));
+    assert_eq!(sites, expected);
+    assert_eq!(outcome.audit.details["change"], "all");
+    assert_eq!(
+        state(&app, "HO-RED").await,
+        (json!("active"), json!("trashed"))
+    );
+    assert_eq!(
+        rows(&app, "product.hoodie").await,
+        [("demo-en".to_owned(), true), ("demo-nl".to_owned(), false)]
+    );
+    assert_eq!(
+        rows(&app, "product.child").await,
+        [("demo-en".to_owned(), false), ("demo-nl".to_owned(), false)]
+    );
+    assert!(!sync(&app, json!({ "kind": "all" })).await.changed);
+}
+
+#[laravel::test]
+async fn a_full_reconcile_brings_back_variants_whose_restore_was_missed() {
+    let (app, _events) = catalog().await;
+    trashed_hoodie(&app).await;
+    restore(&app, "product.hoodie").await;
+
+    let outcome = sync(&app, json!({ "kind": "all" })).await;
+
+    assert_eq!(skus(&outcome), ["HO-BLUE", "HO-RED"]);
+    assert_eq!(sellable(&app).await, ["HO-BLUE", "HO-RED"]);
+}
+
+#[laravel::test]
+async fn a_full_reconcile_skips_a_leaf_core_no_longer_has_and_archives_nothing() {
+    let (app, _events) = catalog().await;
+    fixture::hoodie_with_variants(&app).await;
+    delete(&app, "product.hoodie").await;
+    empty_trash(&app).await;
+
+    let outcome = sync(&app, json!({ "kind": "all" })).await;
+
+    assert!(!outcome.changed);
+    for sku in ["HO-RED", "HO-BLUE"] {
+        assert_eq!(
+            state(&app, sku).await,
+            (json!("active"), json!("present")),
+            "{sku}"
+        );
+    }
+}
+
+/// Both the trash and the purge reached commerce too late: the reconcile archives nothing, but the
+/// leaf is live nowhere, so its variants are not sellable.
+#[laravel::test]
+async fn a_full_reconcile_of_a_leaf_core_no_longer_has_clears_its_live_rows() {
+    let (app, _events) = catalog().await;
+    fixture::live_hoodie_with_variants(&app).await;
+    let hoodie = app.id("product.hoodie");
+    delete(&app, "product.hoodie").await;
+    empty_trash(&app).await;
+    assert_eq!(
+        rows(&app, "product.hoodie").await,
+        [("demo-en".to_owned(), true), ("demo-nl".to_owned(), false)]
+    );
+
+    let outcome = sync(&app, json!({ "kind": "all" })).await;
+
+    assert_eq!(
+        outcome.output,
+        SyncedVariants {
+            variants: vec![],
+            sites: vec![site(&app, "product.hoodie", "demo-en", false)],
+        }
+    );
+    assert_eq!(outcome.audit.details["leaves"], json!([hoodie]));
+    for sku in ["HO-RED", "HO-BLUE"] {
+        assert_eq!(
+            state(&app, sku).await,
+            (json!("active"), json!("present")),
+            "{sku}"
+        );
+    }
+    assert_eq!(
+        rows(&app, "product.hoodie").await,
+        [("demo-en".to_owned(), false), ("demo-nl".to_owned(), false)]
+    );
+    assert_eq!(sellable(&app).await, Vec::<String>::new());
+    assert!(!sync(&app, json!({ "kind": "all" })).await.changed);
 }
 
 #[test]

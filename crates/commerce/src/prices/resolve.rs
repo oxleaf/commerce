@@ -15,6 +15,7 @@ use serde::Deserialize;
 use super::loader::{load_price_lists, load_rates};
 use crate::access::ListScope;
 use crate::catalog::find_variant;
+use crate::catalog::sellable::Where;
 use crate::customers::{find_company, find_group};
 use crate::markets::{CommerceSettings, ConfiguredMarket};
 use crate::ops::OpCx;
@@ -51,7 +52,8 @@ fn one() -> Quantity {
 
 impl PriceResolve {
     /// The resolved price with its explanation, from the lists of `scope`: those the caller may
-    /// view.
+    /// view. Its `sellable` says whether the variant is sellable on the input's site, or in its
+    /// market; a variant that is not is priced all the same.
     ///
     /// # Errors
     ///
@@ -66,12 +68,18 @@ impl PriceResolve {
         cx: &OpCx<'_>,
         scope: &ListScope,
     ) -> Result<ResolvedPrice, Error> {
-        let market = MarketHandle::new(self.market(cx.settings)?.handle.as_str());
+        let configured = self.market(cx.settings)?;
+        let market = MarketHandle::new(configured.handle.as_str());
         let customer = self.customer().await?;
         let variant = find_variant(self.variant.0).await?;
         let provider = cx.settings.provider();
         let lists = load_price_lists(variant.id, customer, scope).await?;
         let rates = load_rates(provider.name, provider.base).await?;
+        let place = match &self.site {
+            Some(site) => Where::Site(site),
+            None => Where::Market(configured),
+        };
+        let sellable = place.sellable(cx.settings, variant.id).await?;
         let query = PriceQuery {
             variant: VariantId(variant.id),
             quantity: self.quantity,
@@ -79,6 +87,7 @@ impl PriceResolve {
             market,
             customer,
             at: self.at.unwrap_or(cx.now),
+            sellable,
         };
         resolve_price(&query, &lists, &rates).map_err(|error| match error {
             PriceError::NoPrice(no_price) => no_price_found(&no_price),

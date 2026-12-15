@@ -155,11 +155,11 @@ event! {
 
 event! {
     /// `SyncLeafVariants` made variants follow their leaf into the trash, out of it or through its
-    /// purge.
+    /// purge, or changed where the leaf is live and so where its variants are sellable.
     LeafVariantsSynced {
-        /// The leaves whose variants changed, sorted.
+        /// The leaves whose variants or live sites changed, sorted.
         leaves: Vec<LeafId>,
-        /// The changed variants, by SKU.
+        /// The changed variants, by SKU; empty when only the sites where a leaf is live changed.
         variants: Vec<VariantId>,
     }
 }

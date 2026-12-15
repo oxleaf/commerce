@@ -81,7 +81,7 @@ impl CreateOption {
     /// `NotFound` for a leaf no site has; `ValidationFailed` with the problems.
     pub(crate) async fn validate(&self, cx: &OpCx<'_>) -> Result<(), Error> {
         let mut problems = Problems::default();
-        let leaf_problem = purchasable_leaf(cx, self.leaf).await?;
+        let leaf_problem = purchasable_leaf(cx, self.leaf).await?.problem;
         if let Some(leaf_problem) = leaf_problem {
             problems.push(leaf_problem);
         }

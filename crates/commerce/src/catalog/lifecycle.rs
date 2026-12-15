@@ -1,14 +1,26 @@
 //! `SyncLeafVariants`: the variants of a leaf follow it into the trash, out
-//! of it and through its purge.
+//! of it and through its purge, and where it is live decides where they are sellable.
 //!
 //! The operation does not trust its input to name every leaf whose state moved: core's events name
 //! only the root of what moved, and a trashed subtree's descendants are hidden from core's
-//! queries. It reconciles instead. Its candidates are the leaves the change names and, when a
-//! trash or a restore moved descendants too (`child_count` above 0), the leaves of variants whose
-//! stored `leaf_state` it can have made wrong; each candidate with variants is read once through
+//! queries. It reconciles instead. Its candidates are the leaves the change names: the leaf of a
+//! publish or unpublish, the leaf of an enable or disable with the descendants it cascaded to,
+//! every leaf with variants for a full reconcile, and, when a trash or a restore moved
+//! descendants too (`child_count` above 0), the leaves of variants whose stored `leaf_state` it
+//! can have made wrong. Each candidate with variants is read once through
 //! [`StorageRead::localizations`](oxleaf::storage::StorageRead::localizations), which answers for
-//! a trashed leaf too; and only the variants whose state differs from the leaf's are written. A
-//! second run changes nothing, so a lifecycle event that reaches commerce twice is harmless.
+//! a trashed leaf too, so a repeated or late event writes what core holds now; and only the
+//! variants and the rows of `commerce_leaf_sites` that differ from core are written. A second run
+//! changes nothing, so a lifecycle event that reaches commerce twice is harmless.
+//!
+//! A change of the live state (a publish, unpublish, enable or disable) writes only the rows of
+//! `commerce_leaf_sites` for its site, never a variant. Core recomputes whether a leaf is reachable
+//! on a restore and on a move to another parent, and an unreachable leaf is not live: a restore
+//! writes the rows of every site of its candidates besides their variants, and a move writes the
+//! rows of every site of the moved leaf and of every present leaf with variants, since core names
+//! only the root of the moved subtree. A full reconcile sets both the trash state of the variants
+//! and the rows of every site; for a leaf core no longer has, it touches no variant and sets every
+//! stored row to not live.
 //!
 //! A purge archives only the variants of the leaves its event names. Empty localizations are no
 //! proof of a purge on their own: core also answers nothing for a leaf whose site group the
@@ -19,19 +31,24 @@
 //! Each variant is written guarded on the status and leaf state it was read with, not on its
 //! version, so a concurrent edit of anything else does not abort the sync; when its state itself
 //! moved meanwhile, the variant is read once more. Serializing the sync with the leaf's other
-//! writes waits for core's leaf lock.
+//! writes waits for core's leaf lock. Until then a publish that commits while `CreateVariant` runs
+//! can leave the new variant's row not live: the variant's create read the leaf before the publish,
+//! and the publish's sync ran before the variant was committed. `commerce:variants-sync` repairs
+//! it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use laravel::db::{self, col, values};
 use laravel::str::Uuid;
 use oxleaf::Error;
 use oxleaf::action::Outcome;
 use oxleaf::id::LeafId;
+use oxleaf::storage::LeafSummary;
 use oxleaf_commerce_pricing::VariantId;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use super::sellable::{SyncedSite, write_sites};
 use super::{db_failed, find_variant, leaf_id, leaves_with, variants_of};
 use crate::events::LeafVariantsSynced;
 use crate::models::{LeafState, Variant, VariantStatus};
@@ -60,12 +77,36 @@ pub(crate) enum LeafChange {
     /// `LeafPurged` or the leaf items of `TrashEmptied`: `leaves` and their descendants are gone.
     /// Only the variants of `leaves` themselves are archived.
     Purged { leaves: Vec<LeafId> },
+    /// `LeafPublished`, also by the scheduler: `leaf` has a new live version on `site`.
+    Published { leaf: LeafId, site: String },
+    /// `LeafUnpublished`, also by the scheduler: `leaf` lost its live version on `site`.
+    Unpublished { leaf: LeafId, site: String },
+    /// `LeafEnabled`: `leaf` and the descendants in `cascaded` were switched on for `site`.
+    Enabled {
+        leaf: LeafId,
+        site: String,
+        cascaded: Vec<LeafId>,
+    },
+    /// `LeafDisabled`: `leaf` and the descendants in `cascaded` were switched off for `site`.
+    Disabled {
+        leaf: LeafId,
+        site: String,
+        cascaded: Vec<LeafId>,
+    },
+    /// `LeafMoved` to another parent: `leaf` and its subtree may have become reachable or
+    /// unreachable on any site of its group.
+    Moved { leaf: LeafId },
+    /// A full reconcile: every leaf with variants, its trash state and its live state on every
+    /// site of its group.
+    All,
 }
 
-/// What `SyncLeafVariants` returns: the variants it changed, by SKU.
+/// What `SyncLeafVariants` returns: the variants it changed, by SKU, and the rows of
+/// `commerce_leaf_sites` it changed, by leaf and site.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub(crate) struct SyncedVariants {
     pub(crate) variants: Vec<SyncedVariant>,
+    pub(crate) sites: Vec<SyncedSite>,
 }
 
 /// A variant `SyncLeafVariants` changed, with its new state.
@@ -92,9 +133,12 @@ impl SyncLeafVariants {
         std::future::ready(Ok(()))
     }
 
-    /// Gives every variant of a candidate leaf the state of its leaf, each changed one at its
-    /// next version. Unchanged, with no audit entry and no event, when every variant already has
-    /// it; otherwise one audit entry about the changed variants and the event
+    /// Brings every candidate leaf with variants in step with core: a trash, restore, purge or
+    /// full reconcile gives its variants the state of their leaf, each changed one at its next
+    /// version; a publish, unpublish, enable or disable writes whether the leaf is live in
+    /// `commerce_leaf_sites` for the change's site and touches no variant; a restore, move or full
+    /// reconcile writes it for every site. Unchanged, with no audit entry and no event, when everything already is in step;
+    /// otherwise one audit entry about the changed variants and sites and the event
     /// [`LeafVariantsSynced`].
     ///
     /// # Errors
@@ -102,85 +146,98 @@ impl SyncLeafVariants {
     /// `StaleVersion` when a concurrent write moved a variant's state twice while it was synced;
     /// `Internal` when the database or storage fails.
     pub(crate) async fn execute(self, cx: &OpCx<'_>) -> Result<Outcome<SyncedVariants>, Error> {
-        let mut synced: Vec<(Uuid, SyncedVariant)> = Vec::new();
+        let mut synced = Synced::default();
         for leaf in self.candidates().await? {
             let variants = variants_of(leaf).await?;
             if variants.is_empty() {
                 continue;
             }
-            let condition = condition_of(cx, leaf_id(leaf)?).await?;
-            if condition == LeafCondition::Gone && !self.change.purges(leaf) {
+            let id = leaf_id(leaf)?;
+            let localizations = cx.storage.localizations(id).await?;
+            let condition = condition_of(&localizations);
+            // Empty localizations without a purge that names the leaf archive nothing, but the
+            // leaf is live nowhere: a full reconcile still clears its rows.
+            let unproven = condition == LeafCondition::Gone && !self.change.purges(leaf);
+            let sites = match self.change.sites() {
+                Sites::None => Vec::new(),
+                Sites::One(site) => write_sites(cx, id, &localizations, Some(site)).await?,
+                Sites::All => write_sites(cx, id, &localizations, None).await?,
+            };
+            if !sites.is_empty() {
+                synced.leaf_sites(leaf, &variants, sites);
+            }
+            if unproven || !self.change.syncs_variants() {
                 continue;
             }
             for variant in variants {
                 if let Some(written) = sync_variant(cx, variant, condition).await? {
-                    synced.push((leaf, written));
+                    synced.variant(leaf, written);
                 }
             }
         }
-        if synced.is_empty() {
+        if synced.variants.is_empty() && synced.sites.is_empty() {
             return Ok(Outcome::unchanged(SyncedVariants::default()));
         }
-
-        synced.sort_by(|(_, a), (_, b)| a.sku.cmp(&b.sku));
-        let leaves: BTreeSet<Uuid> = synced.iter().map(|(leaf, _)| *leaf).collect();
-        let leaves = leaves
-            .into_iter()
-            .map(leaf_id)
-            .collect::<Result<Vec<_>, _>>()?;
-        let variants: Vec<SyncedVariant> = synced.into_iter().map(|(_, variant)| variant).collect();
-        let id = match variants.as_slice() {
-            [only] => Some(only.id.0),
-            _ => None,
-        };
-        let label = variants
-            .iter()
-            .map(|variant| variant.sku.as_str())
-            .collect::<Vec<_>>()
-            .join(", ");
-        let details = json!({
-            "change": self.change.name(),
-            "leaves": leaves,
-            "variants": variants,
-        });
-        let event = LeafVariantsSynced {
-            meta: cx.event_meta(),
-            leaves,
-            variants: variants.iter().map(|variant| variant.id).collect(),
-        };
-        Ok(changed(
-            SyncedVariants { variants },
-            Target::Variant,
-            id,
-            label,
-            details,
-            event,
-        ))
+        synced.outcome(cx, &self.change)
     }
 
-    /// The leaves whose variants the change can have put out of step: the leaves it names, and,
-    /// when descendants moved with them, the leaves of variants whose stored `leaf_state` it can
-    /// have made wrong, since core names only the root of a subtree that moved. A trash with
-    /// descendants can have trashed any present leaf, a restore with descendants brought back any
-    /// trashed one. A purge takes only the leaves it names.
+    /// The leaves whose variants or rows the change can have put out of step: the leaves it
+    /// names, and, when descendants moved with them, the leaves of variants whose stored
+    /// `leaf_state` it can have made wrong, since core names only the root of a subtree that
+    /// moved. A trash with descendants can have trashed any present leaf, a restore with
+    /// descendants brought back any trashed one. A purge takes only the leaves it names; a
+    /// publish or unpublish its leaf; an enable or disable its leaf and the descendants it
+    /// cascaded to; a move its leaf and every present leaf with variants; a full reconcile every
+    /// leaf with variants.
     async fn candidates(&self) -> Result<BTreeSet<Uuid>, Error> {
-        let (named, stored) = match &self.change {
+        let (named, stored): (Vec<LeafId>, &[LeafState]) = match &self.change {
             LeafChange::Trashed { leaf, child_count } => (
                 vec![*leaf],
-                (*child_count > 0).then_some(LeafState::Present),
+                if *child_count > 0 {
+                    &[LeafState::Present]
+                } else {
+                    &[]
+                },
             ),
             LeafChange::Restored { leaf, child_count } => (
                 vec![*leaf],
-                (*child_count > 0).then_some(LeafState::Trashed),
+                if *child_count > 0 {
+                    &[LeafState::Trashed]
+                } else {
+                    &[]
+                },
             ),
-            LeafChange::Purged { leaves } => (leaves.clone(), None),
+            LeafChange::Purged { leaves } => (leaves.clone(), &[]),
+            LeafChange::Published { leaf, .. } | LeafChange::Unpublished { leaf, .. } => {
+                (vec![*leaf], &[])
+            }
+            LeafChange::Enabled { leaf, cascaded, .. }
+            | LeafChange::Disabled { leaf, cascaded, .. } => (
+                std::iter::once(*leaf)
+                    .chain(cascaded.iter().copied())
+                    .collect(),
+                &[],
+            ),
+            LeafChange::Moved { leaf } => (vec![*leaf], &[LeafState::Present]),
+            LeafChange::All => (Vec::new(), &[LeafState::Present, LeafState::Trashed]),
         };
         let mut candidates: BTreeSet<Uuid> = named.iter().map(LeafId::as_uuid).collect();
-        if let Some(state) = stored {
-            candidates.extend(leaves_with(state).await?);
+        for state in stored {
+            candidates.extend(leaves_with(*state).await?);
         }
         Ok(candidates)
     }
+}
+
+/// Which rows of `commerce_leaf_sites` a change writes for each candidate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Sites<'a> {
+    /// None.
+    None,
+    /// The row of this site.
+    One(&'a str),
+    /// The row of every site of the leaf's group.
+    All,
 }
 
 impl LeafChange {
@@ -189,13 +246,122 @@ impl LeafChange {
         matches!(self, LeafChange::Purged { leaves } if leaves.iter().any(|named| named.as_uuid() == leaf))
     }
 
+    /// Whether the change can move the state of variants: a trash, restore, purge or full
+    /// reconcile. A change of the live state or a move touches only `commerce_leaf_sites`.
+    const fn syncs_variants(&self) -> bool {
+        matches!(
+            self,
+            LeafChange::Trashed { .. }
+                | LeafChange::Restored { .. }
+                | LeafChange::Purged { .. }
+                | LeafChange::All
+        )
+    }
+
+    /// The rows of `commerce_leaf_sites` the change writes for each candidate.
+    fn sites(&self) -> Sites<'_> {
+        match self {
+            LeafChange::Trashed { .. } | LeafChange::Purged { .. } => Sites::None,
+            LeafChange::Published { site, .. }
+            | LeafChange::Unpublished { site, .. }
+            | LeafChange::Enabled { site, .. }
+            | LeafChange::Disabled { site, .. } => Sites::One(site),
+            LeafChange::Restored { .. } | LeafChange::Moved { .. } | LeafChange::All => Sites::All,
+        }
+    }
+
     /// The change's `kind`, which the audit details name.
     const fn name(&self) -> &'static str {
         match self {
             LeafChange::Trashed { .. } => "trashed",
             LeafChange::Restored { .. } => "restored",
             LeafChange::Purged { .. } => "purged",
+            LeafChange::Published { .. } => "published",
+            LeafChange::Unpublished { .. } => "unpublished",
+            LeafChange::Enabled { .. } => "enabled",
+            LeafChange::Disabled { .. } => "disabled",
+            LeafChange::Moved { .. } => "moved",
+            LeafChange::All => "all",
         }
+    }
+}
+
+/// What a sync changed so far: the variants, the rows of `commerce_leaf_sites`,
+/// and the variants of each leaf whose rows changed, which the audit label names.
+#[derive(Default)]
+struct Synced {
+    variants: Vec<SyncedVariant>,
+    sites: Vec<SyncedSite>,
+    labelled: BTreeMap<String, Uuid>,
+    leaves: BTreeSet<Uuid>,
+}
+
+impl Synced {
+    /// `variant` of `leaf` changed.
+    fn variant(&mut self, leaf: Uuid, variant: SyncedVariant) {
+        self.leaves.insert(leaf);
+        self.labelled.insert(variant.sku.clone(), variant.id.0);
+        self.variants.push(variant);
+    }
+
+    /// The rows `sites` of `leaf`, whose variants are `variants`, changed.
+    fn leaf_sites(&mut self, leaf: Uuid, variants: &[Variant], sites: Vec<SyncedSite>) {
+        self.leaves.insert(leaf);
+        self.labelled.extend(
+            variants
+                .iter()
+                .map(|variant| (variant.sku.clone(), variant.id)),
+        );
+        self.sites.extend(sites);
+    }
+
+    /// The changed outcome of `change`: the audit entry names the changed leaves, variants and
+    /// sites, its target the one variant it is about or none, its label the SKUs; the event names
+    /// the leaves and the changed variants.
+    fn outcome(
+        mut self,
+        cx: &OpCx<'_>,
+        change: &LeafChange,
+    ) -> Result<Outcome<SyncedVariants>, Error> {
+        self.variants.sort_by(|a, b| a.sku.cmp(&b.sku));
+        let leaves = self
+            .leaves
+            .into_iter()
+            .map(leaf_id)
+            .collect::<Result<Vec<_>, _>>()?;
+        let variants = self.variants;
+        let id = match self.labelled.values().collect::<Vec<_>>().as_slice() {
+            [only] => Some(**only),
+            _ => None,
+        };
+        let label = self
+            .labelled
+            .keys()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join(", ");
+        let details = json!({
+            "change": change.name(),
+            "leaves": leaves,
+            "variants": variants,
+            "sites": self.sites,
+        });
+        let event = LeafVariantsSynced {
+            meta: cx.event_meta(),
+            leaves,
+            variants: variants.iter().map(|variant| variant.id).collect(),
+        };
+        Ok(changed(
+            SyncedVariants {
+                variants,
+                sites: self.sites,
+            },
+            Target::Variant,
+            id,
+            label,
+            details,
+            event,
+        ))
     }
 }
 
@@ -210,12 +376,11 @@ enum LeafCondition {
     Gone,
 }
 
-/// Where `leaf` is: [`LeafCondition::Trashed`] when any of its sites has it in a trash item, so
-/// that a descendant trashed on its own before its ancestor stays trashed when the ancestor
-/// comes back.
-async fn condition_of(cx: &OpCx<'_>, leaf: LeafId) -> Result<LeafCondition, Error> {
-    let localizations = cx.storage.localizations(leaf).await?;
-    Ok(if localizations.is_empty() {
+/// Where a leaf with core's `localizations` is: [`LeafCondition::Trashed`] when any of its sites
+/// has it in a trash item, so that a descendant trashed on its own before its ancestor stays
+/// trashed when the ancestor comes back.
+fn condition_of(localizations: &[LeafSummary]) -> LeafCondition {
+    if localizations.is_empty() {
         LeafCondition::Gone
     } else if localizations
         .iter()
@@ -224,7 +389,7 @@ async fn condition_of(cx: &OpCx<'_>, leaf: LeafId) -> Result<LeafCondition, Erro
         LeafCondition::Trashed
     } else {
         LeafCondition::Present
-    })
+    }
 }
 
 /// The status and leaf state a variant now at `current` must get when its leaf is `condition`,
@@ -379,6 +544,86 @@ mod tests {
                 LeafCondition::Gone
             ),
             None
+        );
+    }
+
+    fn every_change() -> Vec<LeafChange> {
+        let leaf = LeafId::from_uuid(Uuid::from_u128(1)).expect("a leaf id");
+        let site = "demo-en".to_owned();
+        vec![
+            LeafChange::Trashed {
+                leaf,
+                child_count: 0,
+            },
+            LeafChange::Restored {
+                leaf,
+                child_count: 0,
+            },
+            LeafChange::Purged { leaves: vec![leaf] },
+            LeafChange::Published {
+                leaf,
+                site: site.clone(),
+            },
+            LeafChange::Unpublished {
+                leaf,
+                site: site.clone(),
+            },
+            LeafChange::Enabled {
+                leaf,
+                site: site.clone(),
+                cascaded: vec![],
+            },
+            LeafChange::Disabled {
+                leaf,
+                site,
+                cascaded: vec![],
+            },
+            LeafChange::Moved { leaf },
+            LeafChange::All,
+        ]
+    }
+
+    #[test]
+    fn each_change_names_its_kind() {
+        let names: Vec<&str> = every_change().iter().map(LeafChange::name).collect();
+
+        assert_eq!(
+            names,
+            [
+                "trashed",
+                "restored",
+                "purged",
+                "published",
+                "unpublished",
+                "enabled",
+                "disabled",
+                "moved",
+                "all"
+            ]
+        );
+    }
+
+    #[test]
+    fn each_change_writes_its_sites_and_only_a_trash_state_change_its_variants() {
+        let changes = every_change();
+        let scopes: Vec<(bool, Sites<'_>)> = changes
+            .iter()
+            .map(|change| (change.syncs_variants(), change.sites()))
+            .collect();
+
+        assert_eq!(
+            scopes,
+            [
+                (true, Sites::None),
+                (true, Sites::All),
+                (true, Sites::None),
+                (false, Sites::One("demo-en")),
+                (false, Sites::One("demo-en")),
+                (false, Sites::One("demo-en")),
+                (false, Sites::One("demo-en")),
+                (false, Sites::All),
+                (true, Sites::All),
+            ]
         );
     }
 }

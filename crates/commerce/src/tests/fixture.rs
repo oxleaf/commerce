@@ -48,9 +48,10 @@ macro_rules! dispatch {
 }
 pub(crate) use dispatch;
 
-/// The purchasable content type of the fixture, stored under the data root.
+/// The purchasable content type of the fixture, stored under the data root; a product can hold
+/// products, so a leaf moves under another.
 #[derive(ContentType)]
-#[content_type(non_routable)]
+#[content_type(children(Self), non_routable)]
 pub(crate) struct Product {
     /// The product's name.
     pub(crate) title: String,
@@ -373,24 +374,53 @@ pub(crate) async fn fake_ecb(
     .await
 }
 
-/// Seeds `product.hoodie`, the purchasable leaf, on `demo-en` under the data root.
+/// Seeds `product.hoodie`, the purchasable leaf, on `demo-en` under the data root: a draft.
 pub(crate) async fn hoodie(app: &TestApp) {
     hoodie_under(app, None).await;
 }
 
 /// Seeds `product.hoodie` on `demo-en` under `parent`, or under the data root when `None`.
 async fn hoodie_under(app: &TestApp, parent: Option<&str>) {
+    hoodie_on(app, "demo-en", parent).await;
+}
+
+/// Seeds `product.hoodie` as a draft on `site` under `parent`, or under the data root of the
+/// site's group when `None`.
+pub(crate) async fn hoodie_on(app: &TestApp, site: &str, parent: Option<&str>) {
     app.seed()
         .leaf(
             "product.hoodie",
             "product",
             parent,
-            "demo-en",
+            site,
             "hoodie",
             json!({ "title": "Hoodie" }),
             By::User("user.ada"),
         )
         .await;
+}
+
+/// Publishes the seeded leaf `leaf` on `site` through the seed, which writes core's storage
+/// directly: no core action runs, so no event reaches commerce.
+pub(crate) async fn publish(app: &TestApp, leaf: &str, site: &str) {
+    app.seed().publish(leaf, site, By::User("user.ada")).await;
+}
+
+/// Seeds `product.hoodie` live on `demo-en`: published before it has a variant, so the variants
+/// created after it are sellable in the market `eu`.
+pub(crate) async fn live_hoodie(app: &TestApp) {
+    hoodie(app).await;
+    publish(app, "product.hoodie", "demo-en").await;
+}
+
+/// [`hoodie_with_variants`] on the [`live_hoodie`]: `HO-RED` and `HO-BLUE` are sellable.
+///
+/// # Panics
+///
+/// Panics when an operation fails.
+pub(crate) async fn live_hoodie_with_variants(app: &TestApp) {
+    live_hoodie(app).await;
+    hoodie_variants(app).await;
 }
 
 /// Seeds `product.hoodie` with its variants: the option `colour` with the values `red` and `blue`,
