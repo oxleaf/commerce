@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.0-alpha.3
+
 - Variants are sellable per site: only where their leaf is live, enabled with every ancestor and
   published. A site in no market sells nothing. Commerce follows core's publish, unpublish, enable,
   disable, restore and move of a leaf, scheduled or by hand, in a new `commerce_leaf_sites` table.
@@ -14,6 +16,7 @@
 - `oxleaf-commerce-pricing`: `PriceQuery` takes a required `sellable` and `ResolvedPrice` carries
   it, so a struct literal or pattern of either needs the new field.
 - A price row without `min_quantity` is the tier from 1.
+- Builds on `oxleaf` `0.1.0-alpha.4`.
 
 ## 0.1.0-alpha.2
 

@@ -10,8 +10,8 @@ Add the crate next to `oxleaf`:
 
 ```toml
 [dependencies]
-oxleaf = "0.1.0-alpha.3"
-oxleaf-commerce = "0.1.0-alpha.2"
+oxleaf = "0.1.0-alpha.4"
+oxleaf-commerce = "0.1.0-alpha.3"
 ```
 
 Then install commerce with two lines:
