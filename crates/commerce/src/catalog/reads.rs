@@ -73,22 +73,7 @@ async fn views_with(
     sellable: impl Fn(Uuid) -> bool,
 ) -> Result<Vec<VariantView>, Error> {
     let ids: Vec<Uuid> = variants.iter().map(|variant| variant.id).collect();
-    let rows: Vec<(Uuid, String, String)> = db::table("commerce_variant_option_values as vov")
-        .use_write_connection()
-        .join(
-            "commerce_option_values as ov",
-            col("ov.id").eq(col("vov.option_value_id")),
-        )
-        .join("commerce_options as o", col("o.id").eq(col("ov.option_id")))
-        .select(["vov.variant_id", "o.handle", "ov.handle"])
-        .filter(col("vov.variant_id").is_in(&ids))
-        .get()
-        .await
-        .map_err(db_failed)?;
-    let mut values: BTreeMap<Uuid, BTreeMap<String, String>> = BTreeMap::new();
-    for (variant, option, value) in rows {
-        values.entry(variant).or_default().insert(option, value);
-    }
+    let mut values = option_values_of(&ids).await?;
     variants
         .into_iter()
         .map(|variant| {
@@ -97,6 +82,34 @@ async fn views_with(
             view(variant, option_values, sellable)
         })
         .collect()
+}
+
+/// The value of each option of each of the variants `ids`, in one query: option handle to value
+/// handle, by variant. A variant without option values is left out.
+///
+/// # Errors
+///
+/// `Internal` when the database fails.
+pub(crate) async fn option_values_of(
+    ids: &[Uuid],
+) -> Result<BTreeMap<Uuid, BTreeMap<String, String>>, Error> {
+    let rows: Vec<(Uuid, String, String)> = db::table("commerce_variant_option_values as vov")
+        .use_write_connection()
+        .join(
+            "commerce_option_values as ov",
+            col("ov.id").eq(col("vov.option_value_id")),
+        )
+        .join("commerce_options as o", col("o.id").eq(col("ov.option_id")))
+        .select(["vov.variant_id", "o.handle", "ov.handle"])
+        .filter(col("vov.variant_id").is_in(ids))
+        .get()
+        .await
+        .map_err(db_failed)?;
+    let mut values: BTreeMap<Uuid, BTreeMap<String, String>> = BTreeMap::new();
+    for (variant, option, value) in rows {
+        values.entry(variant).or_default().insert(option, value);
+    }
+    Ok(values)
 }
 
 /// The view of one variant, with `sellable` at `place` under `settings`.

@@ -23,7 +23,7 @@ pub use query::{CustomerContext, InvalidQuantity, PriceQuery, Quantity};
 pub use rates::{EffectiveRate, ExchangeRate, RateLookup, RateSet, RateSource};
 pub use resolve::{
     Derivation, NoPrice, PriceError, PriceListRef, PriceSource, ResolvedPrice, SkipReason,
-    SkippedList, Tier, resolve_price,
+    SkippedList, Tier, needs_rates, resolve_price,
 };
 pub use snapshot::{
     CurrencyMode, CurrencyOffer, PriceListAudience, PriceListKind, PriceListSnapshot,

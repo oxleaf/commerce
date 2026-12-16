@@ -208,6 +208,189 @@ pub async fn refresh_prices(event: Event<PricesSet>) -> laravel::Result<()> {
 A queued listener stores the event's `serde` form, so a member added to an event later carries
 `#[serde(default)]`.
 
+## Prices on a site's pages
+
+Commerce shows a visitor the variants, prices and sellability of a purchasable leaf through core's
+props extensions: `oxleaf_commerce::storefront::ProductData` for the leaf's own page, and
+`oxleaf_commerce::storefront::offers` for an overview. There is no HTTP endpoint of its own.
+
+### The product page
+
+Register `ProductData` on the renderer, once per purchasable content type with pages:
+
+```rust
+// src/oxleaf.rs, in configure
+ox.renderer(renderer).extend("shirt", oxleaf_commerce::storefront::ProductData);
+```
+
+The content type must be routable, or the boot stops. Its pages then carry `data.commerce`:
+
+```json
+{
+  "commerce": {
+    "currencies": [
+      { "code": "EUR", "exponent": 2 },
+      { "code": "USD", "exponent": 2 },
+      { "code": "GBP", "exponent": 2 }
+    ],
+    "default_currency": "EUR",
+    "options": [
+      {
+        "handle": "colour",
+        "label": "Colour",
+        "values": [
+          { "handle": "red", "label": "Red" },
+          { "handle": "blue", "label": "Blue" }
+        ]
+      }
+    ],
+    "variants": [
+      {
+        "id": "0193a5b2-7c1e-7d3a-9f00-4b6c2e8d1a01",
+        "sku": "TEE-RED",
+        "option_values": { "colour": "red" },
+        "sellable": true,
+        "prices": {
+          "EUR": { "amount": 1995, "currency": "EUR", "prices_include_tax": true },
+          "GBP": { "amount": 1762, "currency": "GBP", "prices_include_tax": true },
+          "USD": { "amount": 2199, "currency": "USD", "prices_include_tax": true }
+        }
+      },
+      {
+        "id": "0193a5b2-7c1e-7d3a-9f00-4b6c2e8d1a02",
+        "sku": "TEE-BLUE",
+        "option_values": { "colour": "blue" },
+        "sellable": true,
+        "prices": {
+          "EUR": { "amount": 1795, "currency": "EUR", "prices_include_tax": true },
+          "GBP": { "amount": 1585, "currency": "GBP", "prices_include_tax": true },
+          "USD": { "amount": 1999, "currency": "USD", "prices_include_tax": true }
+        }
+      }
+    ]
+  }
+}
+```
+
+- `currencies` are those of the site's market in configured order; `exponent` is the number of
+  decimals of the currency (EUR 2, JPY 0). `default_currency` is the one to start on.
+- `options` are the leaf's options by position, and `variants` its `active` variants by position;
+  `option_values` maps an option handle to a value handle. A leaf without variants has empty
+  `variants`.
+- `prices` has one key per currency of `currencies`: the price of one unit in minor units (1995 is
+  € 19.95), or `null`.
+
+The page carries every currency of the market, so a currency dropdown in the site's template
+switches between `prices.<CODE>` in the browser, without a request. Formatting money is the
+template's: divide by `10 ** exponent`, as in
+
+```js
+const { commerce } = props.data; // null on a site in no market
+let code = commerce?.default_currency;
+
+function priceOf(variant) {
+  const price = variant.prices[code];
+  if (price === null) return null;
+  const { exponent } = commerce.currencies.find((currency) => currency.code === code);
+  return new Intl.NumberFormat(props.site.locale, {
+    style: "currency",
+    currency: code,
+    minimumFractionDigits: exponent,
+    maximumFractionDigits: exponent,
+  }).format(price.amount / 10 ** exponent);
+}
+
+// the dropdown's change handler sets `code` and renders the prices again
+```
+
+### Overviews
+
+`offers(site, leaves)` gives one `Offer` per leaf, in the order given, for a site's own props
+extension on a page that lists products, such as a category page. Here a `Shelf` content type has a
+field `products: Vec<Rel<Shirt>>`:
+
+```rust
+use oxleaf::action::{ErrorData, ErrorKind};
+use oxleaf::delivery::{BoxFuture, LeafProps, PropValue, PropsContext};
+use oxleaf::id::LeafId;
+use oxleaf::Error;
+use serde_json::{Map, Value};
+
+fn shelf_offers<'a>(
+    cx: &'a PropsContext<'a>,
+    props: &'a LeafProps,
+) -> BoxFuture<'a, Result<Map<String, Value>, Error>> {
+    Box::pin(async move {
+        let leaves: Vec<LeafId> = match props.fields.get("products") {
+            Some(PropValue::Leaves(shirts)) => shirts.iter().map(|shirt| shirt.id).collect(),
+            _ => Vec::new(),
+        };
+        let offers = oxleaf_commerce::storefront::offers(cx.site(), &leaves).await?;
+        let offers = serde_json::to_value(offers)
+            .map_err(|error| Error::new(ErrorKind::Internal, error.to_string(), ErrorData::None))?;
+        Ok(Map::from_iter([("offers".to_owned(), offers)]))
+    })
+}
+
+// src/oxleaf.rs, in configure
+ox.renderer(renderer)
+    .extend("shirt", oxleaf_commerce::storefront::ProductData)
+    .extend("shelf", shelf_offers);
+```
+
+An offer serializes as the page data does:
+
+```json
+{
+  "leaf": "0193a5b2-6f00-7a10-8c00-2d4e6f8a0b01",
+  "sellable": true,
+  "from": {
+    "EUR": { "amount": 1795, "currency": "EUR", "prices_include_tax": true },
+    "GBP": { "amount": 1585, "currency": "GBP", "prices_include_tax": true },
+    "USD": { "amount": 1999, "currency": "USD", "prices_include_tax": true }
+  },
+  "varies": { "EUR": true, "GBP": true, "USD": true }
+}
+```
+
+`from` is, per currency of the market, the lowest price among the leaf's sellable variants, or
+`null`; `varies` says whether those variants have different prices there, so the template writes
+"from € 17.95" or "€ 19.95". The lowest price compares amounts as stored, also when one list
+includes tax and another does not. A leaf that is unknown or has no active variant gives an offer
+that is not sellable, with `null` and `false` for each currency.
+
+### The rules
+
+- **Anonymous unit prices from default lists only.** Prices are those of one unit for a visitor who
+  is not signed in, at the app's now, in the market of the site, from the `default` price lists:
+  the same as `commerce_price_resolve` gives for that input. Group and company lists, and quantity
+  tiers, are not shown.
+- **The same for every visitor.** The data depends on the site and the leaves only, never on a
+  cookie, header, session or query string, and it names no price list, rate, margin or reason, nor
+  an inactive or archived variant.
+- **`null` when there is no price.** A currency in which no list gives a price is `null`. So is a
+  price whose calculation fails on a list's stored data, such as an invalid rounding rule: the
+  failure is reported through the framework's error reporting, once per list and currency; the
+  page still renders, and no other list stands in. A failing database fails the page, as for every props extension.
+- **`sellable` per site.** `sellable` is whether the variant is sellable on the request's site (see
+  [Where a variant is sellable](#where-a-variant-is-sellable)); it says nothing about the price. A
+  variant can be bought in a currency when it is `sellable` and has a price in it. A preview
+  carries the same data, so the variants of a draft show with `sellable: false`.
+- **A site in no market** gets `commerce: null` on the page, and offers that are not sellable and
+  have no prices.
+- **A fixed number of queries.** One page, or one call of `offers`, runs the same number of queries
+  however many variants, leaves, currencies and stored rates there are; it reads exchange rates
+  only when a list in play derives a currency, and then only the rates that can decide the price
+  now, not their history. `offers` with no leaves runs none.
+
+### Caching these pages
+
+Commerce cannot yet tell a shared page cache when a page with prices goes stale. A site that puts
+its own shared cache in front of these pages must purge it after a change to a price, variant,
+option, price list or exchange rate (the events of `oxleaf_commerce::events` mark each one), and
+when a price list starts or ends, which no event marks: bound the cached page's lifetime by the
+next `starts_at` or `ends_at` of the lists in play, or keep it short.
+
 ## Configuration
 
 What shapes the shop is configured in code, in the closure of `CommerceServiceProvider::new`:

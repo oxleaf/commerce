@@ -174,6 +174,18 @@ pub(crate) async fn variants_of(leaf: Uuid) -> Result<Vec<Variant>, Error> {
         .map_err(db_failed)
 }
 
+/// The `active` variants of the leaves `leaves`, in one query, by position and then SKU.
+pub(crate) async fn active_variants_of(leaves: &[Uuid]) -> Result<Vec<Variant>, Error> {
+    Variant::query()
+        .use_write_connection()
+        .filter(Variant::leaf_id.is_in(leaves) & Variant::status.eq(VariantStatus::Active))
+        .order_by(Variant::position.asc())
+        .order_by(Variant::sku.asc())
+        .get()
+        .await
+        .map_err(db_failed)
+}
+
 /// The leaves that have a variant whose stored `leaf_state` is `state`.
 pub(crate) async fn leaves_with(state: LeafState) -> Result<BTreeSet<Uuid>, Error> {
     let leaves: Vec<Uuid> = Variant::query()

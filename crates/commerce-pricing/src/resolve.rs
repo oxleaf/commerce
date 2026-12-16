@@ -6,7 +6,7 @@ use std::cmp::Reverse;
 use jiff::Timestamp;
 use oxleaf_money::{Currency, Decimal, Money, MoneyError, Rate, RoundingRule};
 
-use crate::ids::PriceListId;
+use crate::ids::{MarketHandle, PriceListId};
 use crate::query::{CustomerContext, PriceQuery, Quantity};
 use crate::rates::{RateLookup, RateSource};
 use crate::snapshot::{
@@ -236,6 +236,32 @@ pub fn resolve_price(
         Some(price) => Ok(ResolvedPrice { skipped, ..price }),
         None => Err(NoPrice { skipped }.into()),
     }
+}
+
+/// Whether [`resolve_price`] may need an exchange rate to price for `customer` in `market` at `at`
+/// in one of `currencies`: whether a list for the customer that is in effect at `at` and prices
+/// for the market derives one of them from its base currency. When it does not, every price comes
+/// from stored amounts and the rates need not be read.
+#[must_use]
+pub fn needs_rates(
+    lists: &[PriceListSnapshot],
+    customer: CustomerContext,
+    market: &MarketHandle,
+    currencies: &[Currency],
+    at: Timestamp,
+) -> bool {
+    lists
+        .iter()
+        .filter(|list| {
+            is_for(list.audience, customer)
+                && is_in_effect(list, at)
+                && list.markets.contains(market)
+        })
+        .any(|list| {
+            currencies
+                .iter()
+                .any(|&currency| matches!(offer(list, currency), Some(Offer::Derived { .. })))
+        })
 }
 
 /// The order lists are walked in: company, group, default; then higher priority; then

@@ -73,7 +73,7 @@ impl PriceResolve {
         let customer = self.customer().await?;
         let variant = find_variant(self.variant.0).await?;
         let provider = cx.settings.provider();
-        let lists = load_price_lists(variant.id, customer, scope).await?;
+        let lists = load_price_lists(&[variant.id], customer, scope).await?;
         let rates = load_rates(provider.name, provider.base).await?;
         let place = match &self.site {
             Some(site) => Where::Site(site),
