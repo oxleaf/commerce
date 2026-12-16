@@ -2618,7 +2618,7 @@ checksum = "7e036b411754132fd6b74e94b74e9a13c5cf606fa93d1885c35860d3060820b1"
 [[package]]
 name = "oxleaf"
 version = "0.1.0-alpha.4"
-source = "git+https://github.com/oxleaf/cms?rev=778fc1ec104a3221bffd154e372fa15cef9d789b#778fc1ec104a3221bffd154e372fa15cef9d789b"
+source = "git+https://github.com/oxleaf/cms?rev=0ed426fd3c4af47774d67f5b7ca2028d9b147986#0ed426fd3c4af47774d67f5b7ca2028d9b147986"
 dependencies = [
  "argon2",
  "async-trait",
@@ -2685,7 +2685,7 @@ dependencies = [
 [[package]]
 name = "oxleaf-macros"
 version = "0.1.0-alpha.4"
-source = "git+https://github.com/oxleaf/cms?rev=778fc1ec104a3221bffd154e372fa15cef9d789b#778fc1ec104a3221bffd154e372fa15cef9d789b"
+source = "git+https://github.com/oxleaf/cms?rev=0ed426fd3c4af47774d67f5b7ca2028d9b147986#0ed426fd3c4af47774d67f5b7ca2028d9b147986"
 dependencies = [
  "proc-macro2",
  "quote",

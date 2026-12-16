@@ -54,4 +54,4 @@ opt-level = 1
 
 # Remove when the first CMS release on Laravel Rust 0.4 is available on crates.io.
 [patch.crates-io]
-oxleaf = { git = "https://github.com/oxleaf/cms", rev = "778fc1ec104a3221bffd154e372fa15cef9d789b" }
+oxleaf = { git = "https://github.com/oxleaf/cms", rev = "0ed426fd3c4af47774d67f5b7ca2028d9b147986" }
