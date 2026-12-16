@@ -33,7 +33,9 @@ pub struct Offer {
 /// there, as stored: also when one list includes tax and another does not. Of equal amounts the
 /// first variant by position gives the price. A leaf that is unknown, has no active variant or is
 /// on a site in no market gives an offer that is not sellable and has no prices. The number of
-/// queries does not depend on the number of leaves, and an empty `leaves` runs none.
+/// queries does not depend on the number of leaves, and an empty `leaves` runs none. The queries
+/// bind one parameter per leaf, never one per variant: pass a long overview in pages of a few
+/// thousand leaves at most.
 ///
 /// # Errors
 ///

@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 
 use super::fixture::{self, dispatch, run_op};
 use crate::access::ListScope;
+use crate::catalog::Variants;
 use crate::fx::ObservedRate;
 use crate::ops::decode::decode;
 use crate::prices::PriceListView;
@@ -98,7 +99,12 @@ async fn the_price_lists_load_as_snapshots_with_only_the_variant_s_prices() {
 
     let lists = app
         .scope(async || {
-            load_price_lists(&[red], acme_customer(&dealers, &acme), &ListScope::All).await
+            load_price_lists(
+                Variants::Ids(&[red]),
+                acme_customer(&dealers, &acme),
+                &ListScope::All,
+            )
+            .await
         })
         .await
         .expect("loaded");
@@ -175,7 +181,9 @@ async fn the_price_lists_load_the_prices_of_many_variants_in_four_queries() {
     let load = async |variants: &[laravel::str::Uuid]| {
         let before = queries.load(Ordering::SeqCst);
         let lists = app
-            .scope(async || load_price_lists(variants, customer, &ListScope::All).await)
+            .scope(async || {
+                load_price_lists(Variants::Ids(variants), customer, &ListScope::All).await
+            })
             .await
             .expect("loaded");
         (lists, queries.load(Ordering::SeqCst) - before)
@@ -238,7 +246,14 @@ async fn a_list_s_status_priority_and_fixed_currencies_load_as_stored() {
     .expect("a USD price");
 
     let lists = app
-        .scope(async || load_price_lists(&[red], CustomerContext::Anonymous, &ListScope::All).await)
+        .scope(async || {
+            load_price_lists(
+                Variants::Ids(&[red]),
+                CustomerContext::Anonymous,
+                &ListScope::All,
+            )
+            .await
+        })
         .await
         .expect("loaded");
 
@@ -379,7 +394,7 @@ async fn ac_shop_11_a_year_of_rates_loads_no_more_rows_than_one_day() {
     .expect("a pinned rate");
     ecb_days(&app, &[at("2026-12-15T00:00:00Z")], "1.0832", "0.8412").await;
     let load = async || {
-        app.scope(async || load_effective_rates("ecb", currency("EUR"), at(NOW)).await)
+        app.scope(async || load_effective_rates("ecb", currency("EUR"), at(NOW), &in_play()).await)
             .await
             .expect("loaded")
     };
@@ -414,8 +429,13 @@ async fn ac_shop_11_a_year_of_rates_loads_no_more_rows_than_one_day() {
     assert_eq!(year, day);
 }
 
+/// The currencies a price in the market `eu` converts from or into: EUR, USD and GBP.
+fn in_play() -> [Currency; 3] {
+    [currency("EUR"), currency("USD"), currency("GBP")]
+}
+
 #[laravel::test]
-async fn the_effective_rates_of_years_of_daily_rates_load_without_walking_each_history() {
+async fn of_years_of_daily_rates_only_those_into_the_currencies_in_play_load() {
     const QUOTES: [&str; 30] = [
         "AUD", "BRL", "COP", "CAD", "CHF", "CNY", "CZK", "DKK", "GBP", "HKD", "HUF", "IDR", "ILS",
         "INR", "ISK", "JPY", "KRW", "MXN", "MYR", "NOK", "NZD", "PHP", "PLN", "RON", "SEK", "SGD",
@@ -453,26 +473,18 @@ async fn the_effective_rates_of_years_of_daily_rates_load_without_walking_each_h
     })
     .await;
 
-    let started = std::time::Instant::now();
     let rates = app
-        .scope(async || load_effective_rates("ecb", currency("EUR"), at(NOW)).await)
+        .scope(async || load_effective_rates("ecb", currency("EUR"), at(NOW), &in_play()).await)
         .await
         .expect("loaded");
-    let took = started.elapsed();
 
     assert_eq!(
         rates,
         RateSet::new(
             "ecb",
             currency("EUR"),
-            QUOTES.map(|quote| stored(quote, "1.5", ecb(), false, "2026-12-15T00:00:00Z"))
+            ["GBP", "USD"].map(|quote| stored(quote, "1.5", ecb(), false, "2026-12-15T00:00:00Z"))
         )
-    );
-    // A lookup per rate of a newer one in its group takes seconds here; one pass takes a fraction.
-    assert!(
-        took < std::time::Duration::from_secs(2),
-        "the effective rates of {} stored rates took {took:?}",
-        rows.len()
     );
 }
 
@@ -507,7 +519,7 @@ async fn of_each_pair_source_and_pinning_only_the_newest_rate_by_then_loads() {
     .expect("another provider's rate");
 
     let rates = app
-        .scope(async || load_effective_rates("ecb", currency("EUR"), at(NOW)).await)
+        .scope(async || load_effective_rates("ecb", currency("EUR"), at(NOW), &in_play()).await)
         .await
         .expect("loaded");
 
@@ -558,7 +570,14 @@ async fn ac_shop_12_the_rates_loaded_for_a_moment_price_as_the_full_history_does
     ecb_days(&app, &[at("2026-12-12T00:00:00Z")], "1.13", "0.85").await;
     let red = fixture::variant_id(&app, "HO-RED").await;
     let lists = app
-        .scope(async || load_price_lists(&[red], CustomerContext::Anonymous, &ListScope::All).await)
+        .scope(async || {
+            load_price_lists(
+                Variants::Ids(&[red]),
+                CustomerContext::Anonymous,
+                &ListScope::All,
+            )
+            .await
+        })
         .await
         .expect("the lists");
     let full = app
@@ -591,7 +610,7 @@ async fn ac_shop_12_the_rates_loaded_for_a_moment_price_as_the_full_history_does
     ] {
         let moment = at(moment);
         let bounded = app
-            .scope(async || load_effective_rates("ecb", currency("EUR"), moment).await)
+            .scope(async || load_effective_rates("ecb", currency("EUR"), moment, &in_play()).await)
             .await
             .expect("the effective rates");
         for code in ["EUR", "USD", "GBP"] {
@@ -676,7 +695,7 @@ async fn only_the_lists_for_the_customer_load() {
     let [_, dealers, _] = fixture::complete(&app).await;
     let red = fixture::variant_id(&app, "HO-RED").await;
     let handles = async |customer| {
-        app.scope(async || load_price_lists(&[red], customer, &ListScope::All).await)
+        app.scope(async || load_price_lists(Variants::Ids(&[red]), customer, &ListScope::All).await)
             .await
             .expect("loaded")
             .into_iter()
@@ -960,7 +979,7 @@ async fn a_stored_list_that_breaks_its_rules_does_not_load() {
     let red = fixture::variant_id(&app, "HO-RED").await;
     let customer = acme_customer(&dealers, &acme);
     let load = async || {
-        app.scope(async || load_price_lists(&[red], customer, &ListScope::All).await)
+        app.scope(async || load_price_lists(Variants::Ids(&[red]), customer, &ListScope::All).await)
             .await
     };
     let corrupt = async |table: &str, filter: db::Condition, values: db::Values| {

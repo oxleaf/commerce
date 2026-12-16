@@ -14,7 +14,7 @@ use oxleaf_commerce_pricing::VariantId;
 use serde::{Deserialize, Serialize};
 
 use super::sellable::Where;
-use super::{LoadedOption, db_failed, find_variant, leaf_id, options_of};
+use super::{LoadedOption, Variants, db_failed, find_variant, leaf_id, options_of};
 use crate::markets::CommerceSettings;
 use crate::models::{LeafState, Variant, VariantStatus};
 use crate::ops::input::{Paging, WireTime, stored_version};
@@ -58,7 +58,7 @@ pub(crate) async fn views(
     place: Where<'_>,
 ) -> Result<Vec<VariantView>, Error> {
     let ids: Vec<Uuid> = variants.iter().map(|variant| variant.id).collect();
-    let sellable = place.sellable_among(settings, &ids).await?;
+    let sellable = place.sellable_among(settings, Variants::Ids(&ids)).await?;
     views_with(variants, |id| sellable.contains(&id)).await
 }
 

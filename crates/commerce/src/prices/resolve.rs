@@ -14,8 +14,8 @@ use serde::Deserialize;
 
 use super::loader::{load_price_lists, load_rates};
 use crate::access::ListScope;
-use crate::catalog::find_variant;
 use crate::catalog::sellable::Where;
+use crate::catalog::{Variants, find_variant};
 use crate::customers::{find_company, find_group};
 use crate::markets::{CommerceSettings, ConfiguredMarket};
 use crate::ops::OpCx;
@@ -73,7 +73,7 @@ impl PriceResolve {
         let customer = self.customer().await?;
         let variant = find_variant(self.variant.0).await?;
         let provider = cx.settings.provider();
-        let lists = load_price_lists(&[variant.id], customer, scope).await?;
+        let lists = load_price_lists(Variants::Ids(&[variant.id]), customer, scope).await?;
         let rates = load_rates(provider.name, provider.base).await?;
         let place = match &self.site {
             Some(site) => Where::Site(site),

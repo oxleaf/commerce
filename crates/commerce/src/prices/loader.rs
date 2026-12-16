@@ -19,7 +19,7 @@ use oxleaf_money::{Currency, Money};
 
 use super::{offered_currency, stored_currency, within_scope};
 use crate::access::ListScope;
-use crate::catalog::db_failed;
+use crate::catalog::{Variants, db_failed};
 use crate::models::{
     CurrencyMode, ExchangeRate, Price, PriceList, PriceListCurrency, PriceListKind,
     PriceListMarket, PriceListStatus,
@@ -41,7 +41,7 @@ use crate::ops::errors;
 /// does not match its kind, a `derived_margin` currency without a margin, a code or a quantity no
 /// snapshot can hold.
 pub(crate) async fn load_price_lists(
-    variants: &[Uuid],
+    variants: Variants<'_>,
     customer: CustomerContext,
     scope: &ListScope,
 ) -> Result<Vec<PriceListSnapshot>, Error> {
@@ -93,7 +93,7 @@ struct Children {
 impl Children {
     /// The markets in market order and the offered currencies of the lists `ids`, and their
     /// prices of `variants` by variant, currency and quantity.
-    async fn load(variants: &[Uuid], ids: &[Uuid]) -> Result<Children, Error> {
+    async fn load(variants: Variants<'_>, ids: &[Uuid]) -> Result<Children, Error> {
         if ids.is_empty() {
             return Ok(Children {
                 markets: HashMap::new(),
@@ -116,7 +116,7 @@ impl Children {
             .map_err(db_failed)?;
         let prices: Vec<Price> = db::table("commerce_prices")
             .use_write_connection()
-            .filter(col("variant_id").is_in(variants) & col("price_list_id").is_in(ids))
+            .filter(variants.condition("variant_id") & col("price_list_id").is_in(ids))
             .order_by(col("variant_id"))
             .order_by(col("currency"))
             .order_by(col("min_quantity"))
@@ -235,14 +235,18 @@ pub(crate) async fn load_rates(provider: &str, base: Currency) -> Result<RateSet
     Ok(RateSet::new(provider, base, stored_rates().await?))
 }
 
-/// The stored exchange rates that can decide an effective rate at `at`, oldest first, as the
-/// [`RateSet`] of the provider `provider` with base `base`: what [`load_rates`] gives for `at`,
-/// without the history no rate at `at` can come from.
+/// The stored exchange rates that can decide an effective rate at `at` into one of `quotes`,
+/// oldest first, as the [`RateSet`] of the provider `provider` with base `base`: what
+/// [`load_rates`] gives for `at` and those currencies, without the history no rate at `at` can
+/// come from.
 ///
-/// An effective rate is always the newest rate observed at or before `at` among the rates of one
-/// pair, source and pinning, and of two observed at once the one stored last. So of each such
-/// group only that rate is read, in one query whose cost grows with the rates stored by `at`, never
-/// with their square.
+/// A rate into a currency is a manual rate whose quote it is, or a provider rate from `base` to it
+/// or to the currency converted from; so `quotes` holds both the currencies asked for and those
+/// converted from, and a rate into any other currency is never read. An effective rate is always
+/// the newest rate observed at or before `at` among the rates of one pair, source and pinning,
+/// and of two observed at once the one stored last. So of each such group only that rate is read,
+/// in one query whose cost grows with the rates of `quotes` stored by `at`, never with their
+/// square.
 ///
 /// # Errors
 ///
@@ -251,7 +255,9 @@ pub(crate) async fn load_effective_rates(
     provider: &str,
     base: Currency,
     at: Timestamp,
+    quotes: &[Currency],
 ) -> Result<RateSet, Error> {
+    let quotes: Vec<&str> = quotes.iter().map(Currency::code).collect();
     // Numbered per group, newest first, in one pass over the rates by then: a correlated lookup
     // of a newer rate would walk a group's history once per rate in it.
     let numbered = db::table("commerce_exchange_rates")
@@ -261,8 +267,8 @@ pub(crate) async fn load_effective_rates(
              order by observed_at desc, seq desc)"
         )
         .alias("newest")])
-        .filter(col("observed_at").le(at));
-    let rows: Vec<ExchangeRate> = db::table(db::sub(numbered, "rate"))
+        .filter(col("observed_at").le(at) & col("quote").is_in(quotes));
+    let rows: Vec<ExchangeRate> = db::table(db::sub(numbered, "ranked"))
         .use_write_connection()
         .select([
             "id",

@@ -388,6 +388,26 @@ async fn ac_shop_09_an_offer_gives_the_lowest_price_of_a_leaf_s_sellable_variant
 }
 
 #[laravel::test]
+async fn an_offer_of_a_leaf_that_is_not_live_is_not_sellable_and_names_no_price() {
+    let app = fixture::storefront_booted(fixture::storefront_builder(|_| {})).await;
+    fixture::tee(&app).await;
+    fixture::tee_variants(&app).await;
+    fixture::tee_prices(&app).await;
+
+    let offers = offers_on(&app, "demo-en", &["shirt.tee"]).await;
+
+    assert_eq!(
+        offers,
+        json!([{
+            "leaf": app.id("shirt.tee"),
+            "sellable": false,
+            "from": { "EUR": null, "USD": null, "GBP": null },
+            "varies": { "EUR": false, "USD": false, "GBP": false },
+        }])
+    );
+}
+
+#[laravel::test]
 async fn ac_shop_10_an_inactive_variant_does_not_count_for_an_offer() {
     let (app, _) = fixture::storefront().await;
     let blue = fixture::variant_id(&app, "TEE-BLUE").await;
@@ -528,9 +548,11 @@ async fn page_load(variants: usize, days: i64) -> PageLoad {
     );
     assert_eq!(commerce["variants"][0]["prices"]["USD"], price(2199, "USD"));
     let eur = Currency::from_code("EUR").expect("EUR");
+    let usd = Currency::from_code("USD").expect("USD");
+    let gbp = Currency::from_code("GBP").expect("GBP");
     let (bounded_rates, bounded_read) = listener
         .during(async || {
-            app.scope(async || load_effective_rates("ecb", eur, at(NOW)).await)
+            app.scope(async || load_effective_rates("ecb", eur, at(NOW), &[eur, usd, gbp]).await)
                 .await
                 .expect("the rates")
         })

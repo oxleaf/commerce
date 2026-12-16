@@ -276,7 +276,9 @@ The content type must be routable, or the boot stops. Its pages then carry `data
   decimals of the currency (EUR 2, JPY 0). `default_currency` is the one to start on.
 - `options` are the leaf's options by position, and `variants` its `active` variants by position;
   `option_values` maps an option handle to a value handle. A leaf without variants has empty
-  `variants`.
+  `variants`. `options` lists every value of an option, also one whose only variants are inactive
+  or archived, so a template that builds a picker from it offers only the values some entry of
+  `variants` has.
 - `prices` has one key per currency of `currencies`: the price of one unit in minor units (1995 is
   € 19.95), or `null`.
 
@@ -370,8 +372,9 @@ that is not sellable, with `null` and `false` for each currency.
   an inactive or archived variant.
 - **`null` when there is no price.** A currency in which no list gives a price is `null`. So is a
   price whose calculation fails on a list's stored data, such as an invalid rounding rule: the
-  failure is reported through the framework's error reporting, once per list and currency; the
-  page still renders, and no other list stands in. A failing database fails the page, as for every props extension.
+  failure is reported through the framework's error reporting, once per page for each list and
+  currency, so every view of such a page reports it again; the page still renders, and no other
+  list stands in. A failing database fails the page, as for every props extension.
 - **`sellable` per site.** `sellable` is whether the variant is sellable on the request's site (see
   [Where a variant is sellable](#where-a-variant-is-sellable)); it says nothing about the price. A
   variant can be bought in a currency when it is `sellable` and has a price in it. A preview
@@ -380,16 +383,18 @@ that is not sellable, with `null` and `false` for each currency.
   have no prices.
 - **A fixed number of queries.** One page, or one call of `offers`, runs the same number of queries
   however many variants, leaves, currencies and stored rates there are; it reads exchange rates
-  only when a list in play derives a currency, and then only the rates that can decide the price
-  now, not their history. `offers` with no leaves runs none.
+  only when a list in play derives a currency, and then only the rates into the currencies in play
+  that can decide the price now, not their history. `offers` with no leaves runs none. Its queries
+  bind one parameter per leaf, so pass a long overview in pages of a few thousand leaves at most.
 
 ### Caching these pages
 
 Commerce cannot yet tell a shared page cache when a page with prices goes stale. A site that puts
 its own shared cache in front of these pages must purge it after a change to a price, variant,
 option, price list or exchange rate (the events of `oxleaf_commerce::events` mark each one), and
-when a price list starts or ends, which no event marks: bound the cached page's lifetime by the
-next `starts_at` or `ends_at` of the lists in play, or keep it short.
+when a price list starts or ends, or a manual exchange rate set with a future `observed_at` takes
+effect, which no event marks: bound the cached page's lifetime by the next `starts_at` or
+`ends_at` of the lists in play and the next such rate, or keep it short.
 
 ## Configuration
 

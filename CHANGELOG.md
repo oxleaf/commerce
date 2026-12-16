@@ -2,13 +2,10 @@
 
 ## Unreleased
 
-- Prices on a site's pages: `storefront::ProductData`, a props extension a site registers on a
-  purchasable page type, adds `data.commerce` with the market's currencies, the leaf's options and
-  its active variants, each with whether it is sellable on the site and its price of one unit in
-  every currency; `storefront::offers` gives an overview of some leaves. Prices are those of a
-  visitor who is not signed in, from the `default` lists, `null` where there is none, and the
-  same for every visitor. A site with its own shared cache in front of these pages purges it
-  after a price, variant, option, list or rate change, and when a list starts or ends.
+- Prices on a site's pages: `storefront::ProductData` puts a product's options, variants and
+  their prices in every currency of the market on its page, and `storefront::offers` gives the
+  lowest prices for an overview of products. The README shows the data and how to cache these
+  pages.
 - `oxleaf_commerce_pricing::needs_rates` says whether resolving a price may need an exchange rate,
   so a caller reads the rates only then.
 
