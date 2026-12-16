@@ -51,3 +51,7 @@ pedantic = { level = "warn", priority = -1 }
 # exchange rate import together exceed the default test thread stack on macOS.
 [profile.test.package.laravel-rust-schedule]
 opt-level = 1
+
+# Remove when the first CMS release on Laravel Rust 0.4 is available on crates.io.
+[patch.crates-io]
+oxleaf = { git = "https://github.com/oxleaf/cms", rev = "778fc1ec104a3221bffd154e372fa15cef9d789b" }
