@@ -29,14 +29,8 @@ limits.
 
 ## Installing
 
-`oxleaf-commerce` is on crates.io. How a site adds it, configures its markets and roles, and what it registers, is in
-[crates/commerce/README.md](crates/commerce/README.md).
-
-```toml
-[dependencies]
-oxleaf = "0.1.0-alpha.4"
-oxleaf-commerce = "0.1.0-alpha.3"
-```
+Commerce 0.1.0-alpha.4 uses [Oxleaf CMS 0.1.0-alpha.5](https://github.com/oxleaf/cms/releases/tag/v0.1.0-alpha.5)
+and Laravel Rust 0.4.0. See the [installation guide](crates/commerce/README.md) for setup, markets and roles.
 
 ## Where things live
 
