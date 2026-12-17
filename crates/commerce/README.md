@@ -6,15 +6,12 @@ tables, configuration, actions, reads, capabilities, events and the daily rate i
 
 ## Installing
 
-This checkout uses `oxleaf = "0.1.0-alpha.5"` and Laravel Rust 0.4.0.
-
-The published `oxleaf-commerce` 0.1.0-alpha.3 uses Laravel Rust 0.3. For that release, use
-this pair so Cargo keeps both crates on the same framework.
+Use these versions together in a Laravel Rust 0.4.0 application.
 
 ```toml
 [dependencies]
-oxleaf = "=0.1.0-alpha.4"
-oxleaf-commerce = "=0.1.0-alpha.3"
+oxleaf = "=0.1.0-alpha.5"
+oxleaf-commerce = "=0.1.0-alpha.4"
 ```
 
 Then install commerce with two lines:
