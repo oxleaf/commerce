@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Prices on a site's pages: `storefront::ProductData` puts a product's options, variants and
+  their prices in every currency of the market on its page, and `storefront::offers` gives the
+  lowest prices for an overview of products. The README shows the data and how to cache these
+  pages.
+- `oxleaf_commerce_pricing::needs_rates` says whether resolving a price may need an exchange rate,
+  so a caller reads the rates only then.
+
 ## 0.1.0-alpha.4
 
 - Requires Oxleaf CMS `0.1.0-alpha.5` and Laravel Rust `0.4.0`.

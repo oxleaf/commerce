@@ -3,10 +3,16 @@
 
 use laravel::foundation::ApplicationBuilder;
 use laravel::testing::prelude::*;
+use oxleaf::action::{ErrorData, ErrorKind};
 use oxleaf::auth::{Capability, Role};
-use oxleaf::testing::{Fixture, TestApp};
-use oxleaf::{ContentType, OxleafServiceProvider};
+use oxleaf::delivery::{BoxFuture, LeafProps, PropValue, PropsContext};
+use oxleaf::id::LeafId;
+use oxleaf::schema::Rel;
+use oxleaf::testing::{Fixture, PropsJsonRenderer, TestApp};
+use oxleaf::{ContentType, Error, OxleafServiceProvider};
+use oxleaf_commerce::storefront::{ProductData, offers};
 use oxleaf_commerce::{Commerce, CommerceServiceProvider};
+use serde_json::{Map, Value};
 
 /// A purchasable content type of the test site.
 #[derive(ContentType)]
@@ -42,6 +48,77 @@ fn configure() -> ApplicationBuilder {
 
 fn create() -> Application {
     configure().create()
+}
+
+/// A routable, purchasable content type of the test site, whose pages carry commerce's data.
+#[derive(ContentType)]
+pub struct Shirt {
+    /// The shirt's name.
+    pub title: String,
+}
+
+/// A routable page that lists some shirts, with an overview of their prices.
+#[derive(ContentType)]
+pub struct Shelf {
+    /// The shelf's name.
+    pub title: String,
+    /// The shirts on the shelf.
+    pub products: Vec<Rel<Shirt>>,
+}
+
+/// The site's own props extension of a shelf: `data.offers`, one offer per listed shirt.
+fn shelf_offers<'a>(
+    cx: &'a PropsContext<'a>,
+    props: &'a LeafProps,
+) -> BoxFuture<'a, Result<Map<String, Value>, Error>> {
+    Box::pin(async move {
+        let leaves: Vec<LeafId> = match props.fields.get("products") {
+            Some(PropValue::Leaves(shirts)) => shirts.iter().map(|shirt| shirt.id).collect(),
+            _ => Vec::new(),
+        };
+        let offers = offers(cx.site(), &leaves).await?;
+        let offers = serde_json::to_value(offers)
+            .map_err(|error| Error::new(ErrorKind::Internal, error.to_string(), ErrorData::None))?;
+        Ok(Map::from_iter([("offers".to_owned(), offers)]))
+    })
+}
+
+/// The site of [`configure`] with `Shirt` purchasable, its pages extended with [`ProductData`] and
+/// the pages of `Shelf` with [`shelf_offers`], through the public registration a site uses.
+fn create_with_storefront() -> Application {
+    Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_envs([
+            ("APP_URL", "http://lab.test"),
+            ("OXLEAF_SITE_LAB_EN_URL", "http://lab.test"),
+            ("DATABASE_URL", "sqlite::memory:"),
+        ])
+        .with_providers(|providers| {
+            providers.add(OxleafServiceProvider::new(|ox| {
+                ox.content_type::<Shirt>()
+                    .content_type::<Shelf>()
+                    .site_group("lab", |group| {
+                        group.site("lab-en", |site| site.locale("en"));
+                    })
+                    .role(Role::new("lab-admin").capabilities([Capability::UsersManage]))
+                    .extension::<Commerce>();
+                ox.renderer(PropsJsonRenderer::new())
+                    .extend("shirt", ProductData)
+                    .extend("shelf", shelf_offers);
+            }));
+            providers.add(CommerceServiceProvider::new(|c| {
+                c.purchasable::<Shirt>();
+            }));
+        })
+        .refresh_database()
+        .create()
+}
+
+#[laravel::test]
+async fn the_app_boots_with_the_storefront_on_a_sites_pages() {
+    let booted = create_with_storefront().boot().await;
+
+    assert!(booted.is_ok(), "boot failed: {:?}", booted.err());
 }
 
 #[laravel::test]

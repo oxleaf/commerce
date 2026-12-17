@@ -18,7 +18,7 @@ pub(crate) mod variants;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use laravel::db::{self, col};
+use laravel::db::{self, Condition, col};
 use laravel::str::Uuid;
 use oxleaf::Error;
 use oxleaf::id::LeafId;
@@ -172,6 +172,44 @@ pub(crate) async fn variants_of(leaf: Uuid) -> Result<Vec<Variant>, Error> {
         .get()
         .await
         .map_err(db_failed)
+}
+
+/// The `active` variants of the leaves `leaves`, in one query, by position and then SKU.
+pub(crate) async fn active_variants_of(leaves: &[Uuid]) -> Result<Vec<Variant>, Error> {
+    Variant::query()
+        .use_write_connection()
+        .filter(Variant::leaf_id.is_in(leaves) & Variant::status.eq(VariantStatus::Active))
+        .order_by(Variant::position.asc())
+        .order_by(Variant::sku.asc())
+        .get()
+        .await
+        .map_err(db_failed)
+}
+
+/// Which variants a query reads.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Variants<'a> {
+    /// The variants with these ids.
+    Ids(&'a [Uuid]),
+    /// The active variants of these leaves, selected by the database: the query binds one
+    /// parameter per leaf, never one per variant.
+    ActiveOf(&'a [Uuid]),
+}
+
+impl Variants<'_> {
+    /// The condition that holds for a row whose column `column` names one of these variants.
+    pub(crate) fn condition(self, column: &str) -> Condition {
+        match self {
+            Variants::Ids(ids) => col(column).is_in(ids),
+            Variants::ActiveOf(leaves) => col(column).is_in(
+                Variant::query()
+                    .filter(
+                        Variant::leaf_id.is_in(leaves) & Variant::status.eq(VariantStatus::Active),
+                    )
+                    .select_column(Variant::id),
+            ),
+        }
+    }
 }
 
 /// The leaves that have a variant whose stored `leaf_state` is `state`.

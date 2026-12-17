@@ -1,5 +1,6 @@
 //! The `catalog` fixture: core's UX fixture with the purchasable content type `Product` and
-//! commerce configured with the market `eu`.
+//! commerce configured with the market `eu`. The `storefront` fixture adds the routable,
+//! purchasable content type `Shirt` with a live tee.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -11,6 +12,7 @@ use oxleaf::schema::Label;
 use oxleaf::testing::seed::By;
 use oxleaf::testing::{Fixture, SeedUser, TestApp, TestAppBuilder};
 use oxleaf::{ContentType, Oxleaf};
+use oxleaf_commerce_pricing::PriceError;
 use serde_json::{Value, json};
 
 use crate::catalog::options::{CreateOption, UpdateOption};
@@ -26,6 +28,7 @@ use crate::prices::PriceListView;
 use crate::prices::lists::CreatePriceList;
 use crate::prices::set_prices::SetPrices;
 use crate::rates::store_provider_rates;
+use crate::storefront::ProductData;
 use crate::{Commerce, CommerceBuilder, CommerceServiceProvider, Market, capabilities};
 
 /// Decodes `$input` into the write `$op` and runs its `validate` and `execute` in one framework
@@ -293,12 +296,13 @@ pub(crate) async fn catalog() -> TestApp {
     builder(configure).build().await
 }
 
-/// What the app reported through the framework's error handler: every error, and the
-/// [`ProviderError`]s among them.
+/// What the app reported through the framework's error handler: every error, the
+/// [`ProviderError`]s among them, and the [`PriceError`]s themselves.
 #[derive(Clone, Default)]
 pub(crate) struct Reports {
     total: Arc<AtomicUsize>,
     provider: Arc<AtomicUsize>,
+    prices: Arc<Mutex<Vec<PriceError>>>,
 }
 
 impl Reports {
@@ -310,6 +314,14 @@ impl Reports {
     /// How many of them were a [`ProviderError`].
     pub(crate) fn provider_errors(&self) -> usize {
         self.provider.load(Ordering::SeqCst)
+    }
+
+    /// The [`PriceError`]s reported, in order.
+    pub(crate) fn price_errors(&self) -> Vec<PriceError> {
+        self.prices
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 }
 
@@ -329,6 +341,13 @@ pub(crate) async fn with_reports(builder: TestAppBuilder) -> (TestApp, Reports) 
                 counted.total.fetch_add(1, Ordering::SeqCst);
                 if error.is::<ProviderError>() {
                     counted.provider.fetch_add(1, Ordering::SeqCst);
+                }
+                if let Some(price) = error.downcast_ref::<PriceError>() {
+                    counted
+                        .prices
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .push(price.clone());
                 }
             });
         })
@@ -737,4 +756,173 @@ pub(crate) async fn complete(app: &TestApp) -> [PriceListView; 3] {
     let lists = price_lists(app).await;
     ecb_rates(app).await;
     lists
+}
+
+/// The `storefront` fixture's now: 2026-12-15T12:00Z.
+pub(crate) const STOREFRONT_NOW: &str = "2026-12-15T12:00:00Z";
+
+/// The routable, purchasable content type of the `storefront` fixture, whose pages carry
+/// [`ProductData`].
+#[derive(ContentType)]
+pub(crate) struct Shirt {
+    /// The shirt's name.
+    pub(crate) title: String,
+}
+
+/// The `storefront` fixture's app before it is built: the `catalog` fixture's app with `Shirt`
+/// registered in Oxleaf and purchasable, its pages extended with [`ProductData`] on the kit's
+/// renderer, and commerce configured further by `commerce`.
+pub(crate) fn storefront_builder(
+    commerce: impl FnOnce(&mut CommerceBuilder) + 'static,
+) -> TestAppBuilder {
+    builder(move |c| {
+        configure(c);
+        c.purchasable::<Shirt>();
+        commerce(c);
+    })
+    .configure(|ox: &mut Oxleaf| {
+        registration(ox);
+        ox.content_type::<Shirt>().extension::<Commerce>();
+    })
+    .delivery(|delivery| {
+        delivery.extend("shirt", ProductData);
+    })
+}
+
+/// The app of `builder` booted, with its clock at [`STOREFRONT_NOW`] and nothing seeded yet.
+pub(crate) async fn storefront_booted(builder: TestAppBuilder) -> TestApp {
+    let app = builder.build().await;
+    app.clock()
+        .set(STOREFRONT_NOW.parse().expect("the fixture's now"));
+    app
+}
+
+/// Seeds the leaf `name`, a shirt titled `title`, as a draft on `site` under `parent` with the
+/// slug `slug`.
+pub(crate) async fn shirt(app: &TestApp, name: &str, site: &str, parent: &str, slug: &str) {
+    app.seed()
+        .leaf(
+            name,
+            "shirt",
+            Some(parent),
+            site,
+            slug,
+            json!({ "title": slug }),
+            By::User("user.ada"),
+        )
+        .await;
+}
+
+/// Seeds `shirt.tee` as a draft on `demo-en` under `leaf.home`: its page is `/tee`.
+pub(crate) async fn tee(app: &TestApp) {
+    shirt(app, "shirt.tee", "demo-en", "leaf.home", "tee").await;
+}
+
+/// The option `colour` (`red`, `blue`) and the variants `TEE-RED` and `TEE-BLUE`, in that order,
+/// of the seeded `shirt.tee`.
+///
+/// # Panics
+///
+/// Panics when an operation fails.
+pub(crate) async fn tee_variants(app: &TestApp) {
+    let leaf = app.id("shirt.tee");
+    dispatch!(
+        app,
+        CreateOption,
+        json!({
+            "leaf": leaf,
+            "handle": "colour",
+            "label": "Colour",
+            "values": [{ "handle": "red", "label": "Red" }, { "handle": "blue", "label": "Blue" }],
+        })
+    )
+    .expect("the option colour");
+    for (sku, colour) in [("TEE-RED", "red"), ("TEE-BLUE", "blue")] {
+        dispatch!(
+            app,
+            CreateVariant,
+            json!({ "leaf": leaf, "sku": sku, "option_values": { "colour": colour } })
+        )
+        .expect(sku);
+    }
+}
+
+/// Sets `prices` (SKU, minimum quantity, amount in EUR cents) on the list `list`.
+///
+/// # Panics
+///
+/// Panics when a SKU is unknown or the operation fails.
+pub(crate) async fn set_eur_prices(
+    app: &TestApp,
+    list: &PriceListView,
+    prices: &[(&str, i64, i64)],
+) {
+    let mut rows = Vec::new();
+    for &(sku, min_quantity, amount) in prices {
+        let variant = variant_id(app, sku).await;
+        rows.push(json!({ "variant": variant, "currency": "EUR", "min_quantity": min_quantity, "amount": amount }));
+    }
+    dispatch!(
+        app,
+        SetPrices,
+        json!({ "price_list": list.id, "prices": rows })
+    )
+    .expect("the prices");
+}
+
+/// The lists of the `storefront` fixture with their tee prices, then the [`ecb_rates`]: `retail`
+/// gives `TEE-RED` 1995 EUR for 1 unit and 1750 EUR from 10, and `TEE-BLUE` 1795 EUR; `dealers`,
+/// for the group `dealers` and excluding tax, gives `TEE-RED` 1200 EUR. Returns `retail`.
+///
+/// # Panics
+///
+/// Panics when an operation fails.
+pub(crate) async fn tee_prices(app: &TestApp) -> PriceListView {
+    let retail = retail(app).await;
+    let group = dealers(app).await;
+    let dealers = dispatch!(
+        app,
+        CreatePriceList,
+        json!({
+            "handle": "dealers",
+            "name": "Dealers",
+            "kind": "group",
+            "customer_group": group.id,
+            "base_currency": "EUR",
+            "prices_include_tax": false,
+            "markets": ["eu"],
+        })
+    )
+    .expect("the list dealers")
+    .output;
+    set_eur_prices(
+        app,
+        &retail,
+        &[
+            ("TEE-RED", 1, 1995),
+            ("TEE-RED", 10, 1750),
+            ("TEE-BLUE", 1, 1795),
+        ],
+    )
+    .await;
+    set_eur_prices(app, &dealers, &[("TEE-RED", 1, 1200)]).await;
+    ecb_rates(app).await;
+    retail
+}
+
+/// Seeds the `storefront` fixture on `app`: `shirt.tee` live on `demo-en`, published before its
+/// variants are created so that they are sellable in the market `eu`, with its option, variants,
+/// lists and rates. Returns `retail`.
+pub(crate) async fn seed_storefront(app: &TestApp) -> PriceListView {
+    tee(app).await;
+    publish(app, "shirt.tee", "demo-en").await;
+    tee_variants(app).await;
+    tee_prices(app).await
+}
+
+/// The `storefront` fixture, booted and seeded. Returns the app and `retail`.
+pub(crate) async fn storefront() -> (TestApp, PriceListView) {
+    let app = storefront_booted(storefront_builder(|_| {})).await;
+    let retail = seed_storefront(&app).await;
+    (app, retail)
 }

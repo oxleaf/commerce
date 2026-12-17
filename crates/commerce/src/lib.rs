@@ -38,6 +38,7 @@ mod prices;
 mod provider;
 mod rates;
 mod reads;
+pub mod storefront;
 #[cfg(test)]
 mod tests;
 

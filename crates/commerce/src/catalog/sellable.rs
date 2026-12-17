@@ -19,7 +19,7 @@ use oxleaf::id::LeafId;
 use oxleaf::storage::LeafSummary;
 use serde::Serialize;
 
-use super::db_failed;
+use super::{Variants, db_failed};
 use crate::markets::{CommerceSettings, ConfiguredMarket};
 use crate::models::{LeafState, Variant, VariantStatus};
 use crate::ops::OpCx;
@@ -181,10 +181,13 @@ impl<'a> Where<'a> {
         settings: &CommerceSettings,
         id: Uuid,
     ) -> Result<bool, Error> {
-        Ok(self.sellable_among(settings, &[id]).await?.contains(&id))
+        Ok(self
+            .sellable_among(settings, Variants::Ids(&[id]))
+            .await?
+            .contains(&id))
     }
 
-    /// Which of the variants `ids` are sellable here.
+    /// Which of the variants `variants` are sellable here.
     ///
     /// # Errors
     ///
@@ -192,11 +195,11 @@ impl<'a> Where<'a> {
     pub(crate) async fn sellable_among(
         self,
         settings: &CommerceSettings,
-        ids: &[Uuid],
+        variants: Variants<'_>,
     ) -> Result<BTreeSet<Uuid>, Error> {
         let sellable: Vec<Uuid> = Variant::query()
             .use_write_connection()
-            .filter(Variant::id.is_in(ids) & self.condition(settings))
+            .filter(variants.condition("commerce_variants.id") & self.condition(settings))
             .pluck(Variant::id)
             .await
             .map_err(db_failed)?;

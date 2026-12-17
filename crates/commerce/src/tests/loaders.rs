@@ -1,26 +1,33 @@
 //! The loaders that feed `resolve_price` and the read `commerce_price_resolve`, on the complete
 //! `catalog` fixture.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use laravel::db::{self, col};
 use laravel::time::Timestamp;
 use oxleaf::action::ErrorKind;
 use oxleaf::testing::TestApp;
 use oxleaf_commerce_pricing::{
     CurrencyMode, CurrencyOffer, CustomerContext, ExchangeRate, MarketHandle, PriceListAudience,
-    PriceListSnapshot, PriceListStatus, PriceRow, Quantity, RateSet, RateSource, VariantId,
+    PriceListSnapshot, PriceListStatus, PriceQuery, PriceRow, Quantity, RateSet, RateSource,
+    VariantId, resolve_price,
 };
 use oxleaf_money::{Currency, Money, RoundingRule};
 use serde_json::{Value, json};
 
 use super::fixture::{self, dispatch, run_op};
 use crate::access::ListScope;
+use crate::catalog::Variants;
+use crate::fx::ObservedRate;
 use crate::ops::decode::decode;
 use crate::prices::PriceListView;
 use crate::prices::lists::CreatePriceList;
-use crate::prices::loader::{load_price_lists, load_rates};
+use crate::prices::loader::{load_effective_rates, load_price_lists, load_rates};
 use crate::prices::resolve::PriceResolve;
 use crate::prices::set_prices::SetPrices;
 use crate::rates::actions::SetExchangeRate;
+use crate::rates::store_provider_rates;
 
 fn at(text: &str) -> Timestamp {
     text.parse().expect("a time")
@@ -92,7 +99,12 @@ async fn the_price_lists_load_as_snapshots_with_only_the_variant_s_prices() {
 
     let lists = app
         .scope(async || {
-            load_price_lists(red, acme_customer(&dealers, &acme), &ListScope::All).await
+            load_price_lists(
+                Variants::Ids(&[red]),
+                acme_customer(&dealers, &acme),
+                &ListScope::All,
+            )
+            .await
         })
         .await
         .expect("loaded");
@@ -136,6 +148,72 @@ async fn the_price_lists_load_as_snapshots_with_only_the_variant_s_prices() {
     );
 }
 
+/// A counter of the queries `app` runs from now on, on every connection. A listener cannot be
+/// removed, so a test compares the counts before and after what it measures.
+async fn query_counter(app: &TestApp) -> Arc<AtomicUsize> {
+    let queries = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&queries);
+    app.scope(async move || {
+        db::listen(move |_| {
+            counter.fetch_add(1, Ordering::SeqCst);
+        });
+    })
+    .await;
+    queries
+}
+
+#[laravel::test]
+async fn the_price_lists_load_the_prices_of_many_variants_in_four_queries() {
+    let app = fixture::catalog().await;
+    let [retail, dealers, acme] = fixture::complete(&app).await;
+    let red = fixture::variant_id(&app, "HO-RED").await;
+    let blue = fixture::variant_id(&app, "HO-BLUE").await;
+    dispatch!(
+        &app,
+        SetPrices,
+        json!({ "price_list": retail.id, "prices": [
+            { "variant": blue, "currency": "EUR", "min_quantity": 1, "amount": 2095 },
+        ]})
+    )
+    .expect("a HO-BLUE price");
+    let customer = acme_customer(&dealers, &acme);
+    let queries = query_counter(&app).await;
+    let load = async |variants: &[laravel::str::Uuid]| {
+        let before = queries.load(Ordering::SeqCst);
+        let lists = app
+            .scope(async || {
+                load_price_lists(Variants::Ids(variants), customer, &ListScope::All).await
+            })
+            .await
+            .expect("loaded");
+        (lists, queries.load(Ordering::SeqCst) - before)
+    };
+    let row = |variant, min_quantity: i64, amount: i64| PriceRow {
+        variant: VariantId(variant),
+        min_quantity: quantity(min_quantity),
+        amount: eur(amount),
+    };
+
+    let (_, one) = load(&[red]).await;
+    let (lists, both) = load(&[red, blue]).await;
+
+    assert_eq!((one, both), (4, 4));
+    let retail_prices = &lists
+        .iter()
+        .find(|list| list.handle == "retail")
+        .expect("retail")
+        .prices;
+    let of = |variant| {
+        retail_prices
+            .iter()
+            .filter(|row| row.variant == VariantId(variant))
+            .copied()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(of(red), [row(red, 1, 1995), row(red, 10, 1750)]);
+    assert_eq!(of(blue), [row(blue, 1, 2095)]);
+}
+
 #[laravel::test]
 async fn a_list_s_status_priority_and_fixed_currencies_load_as_stored() {
     let app = fixture::catalog().await;
@@ -168,7 +246,14 @@ async fn a_list_s_status_priority_and_fixed_currencies_load_as_stored() {
     .expect("a USD price");
 
     let lists = app
-        .scope(async || load_price_lists(red, CustomerContext::Anonymous, &ListScope::All).await)
+        .scope(async || {
+            load_price_lists(
+                Variants::Ids(&[red]),
+                CustomerContext::Anonymous,
+                &ListScope::All,
+            )
+            .await
+        })
         .await
         .expect("loaded");
 
@@ -251,6 +336,305 @@ async fn the_rates_load_in_insertion_order_for_the_provider_given() {
     );
 }
 
+/// Stores the ECB rates EUR→USD `usd` and EUR→GBP `gbp` for each moment of `days`, oldest first,
+/// as the import does.
+async fn ecb_days(app: &TestApp, days: &[Timestamp], usd: &str, gbp: &str) {
+    let rates: Vec<ObservedRate> = days
+        .iter()
+        .flat_map(|&observed_at| {
+            [("USD", usd), ("GBP", gbp)].map(|(quote, rate)| ObservedRate {
+                quote: currency(quote),
+                rate: rate.parse().expect("a rate"),
+                observed_at,
+            })
+        })
+        .collect();
+    run_op(app, async |cx| {
+        store_provider_rates(&cx, "ecb", currency("EUR"), &rates).await
+    })
+    .await
+    .expect("the ECB rates");
+}
+
+/// The moment `days` whole days before `moment`.
+fn days_before(moment: &str, days: i64) -> Timestamp {
+    Timestamp::from_second(at(moment).as_second() - days * 86_400).expect("a moment")
+}
+
+/// A stored rate as a [`RateSet`] holds it.
+fn stored(
+    quote: &str,
+    rate: &str,
+    source: RateSource,
+    pinned: bool,
+    observed_at: &str,
+) -> ExchangeRate {
+    ExchangeRate {
+        base: currency("EUR"),
+        quote: currency(quote),
+        rate: rate.parse().expect("a rate"),
+        source,
+        pinned,
+        observed_at: at(observed_at),
+    }
+}
+
+fn ecb() -> RateSource {
+    RateSource::Provider("ecb".to_owned())
+}
+
+#[laravel::test]
+async fn ac_shop_11_a_year_of_rates_loads_no_more_rows_than_one_day() {
+    let app = fixture::catalog().await;
+    dispatch!(
+        &app,
+        SetExchangeRate,
+        json!({ "base": "EUR", "quote": "USD", "rate": "1.10", "pinned": true, "observed_at": "2026-12-01T00:00:00Z" })
+    )
+    .expect("a pinned rate");
+    ecb_days(&app, &[at("2026-12-15T00:00:00Z")], "1.0832", "0.8412").await;
+    let load = async || {
+        app.scope(async || load_effective_rates("ecb", currency("EUR"), at(NOW), &in_play()).await)
+            .await
+            .expect("loaded")
+    };
+    let day = load().await;
+    let older: Vec<Timestamp> = (1..365)
+        .rev()
+        .map(|days| days_before("2026-12-15T00:00:00Z", days))
+        .collect();
+    ecb_days(&app, &older, "1.05", "0.85").await;
+    ecb_days(&app, &[at("2026-12-16T00:00:00Z")], "1.20", "0.90").await;
+
+    let year = load().await;
+
+    assert_eq!(
+        day,
+        RateSet::new(
+            "ecb",
+            currency("EUR"),
+            [
+                stored(
+                    "USD",
+                    "1.1",
+                    RateSource::Manual,
+                    true,
+                    "2026-12-01T00:00:00Z"
+                ),
+                stored("USD", "1.0832", ecb(), false, "2026-12-15T00:00:00Z"),
+                stored("GBP", "0.8412", ecb(), false, "2026-12-15T00:00:00Z"),
+            ]
+        )
+    );
+    assert_eq!(year, day);
+}
+
+/// The currencies a price in the market `eu` converts from or into: EUR, USD and GBP.
+fn in_play() -> [Currency; 3] {
+    [currency("EUR"), currency("USD"), currency("GBP")]
+}
+
+#[laravel::test]
+async fn of_years_of_daily_rates_only_those_into_the_currencies_in_play_load() {
+    const QUOTES: [&str; 30] = [
+        "AUD", "BRL", "COP", "CAD", "CHF", "CNY", "CZK", "DKK", "GBP", "HKD", "HUF", "IDR", "ILS",
+        "INR", "ISK", "JPY", "KRW", "MXN", "MYR", "NOK", "NZD", "PHP", "PLN", "RON", "SEK", "SGD",
+        "THB", "TRY", "USD", "ZAR",
+    ];
+    let app = fixture::catalog().await;
+    let days: Vec<Timestamp> = (0..3 * 365)
+        .rev()
+        .map(|days| days_before("2026-12-15T00:00:00Z", days))
+        .collect();
+    let rows: Vec<_> = days
+        .iter()
+        .flat_map(|&observed_at| {
+            QUOTES.map(|quote| {
+                db::values! {
+                    id: laravel::str::Uuid::new_v4(),
+                    base: "EUR",
+                    quote: quote,
+                    rate: "1.5",
+                    source: "provider:ecb",
+                    pinned: false,
+                    observed_at: observed_at,
+                    created_at: observed_at,
+                }
+            })
+        })
+        .collect();
+    app.scope(async || {
+        for chunk in rows.chunks(1_000) {
+            db::table("commerce_exchange_rates")
+                .insert(chunk.to_vec())
+                .await
+                .expect("the rates");
+        }
+    })
+    .await;
+
+    let rates = app
+        .scope(async || load_effective_rates("ecb", currency("EUR"), at(NOW), &in_play()).await)
+        .await
+        .expect("loaded");
+
+    assert_eq!(
+        rates,
+        RateSet::new(
+            "ecb",
+            currency("EUR"),
+            ["GBP", "USD"].map(|quote| stored(quote, "1.5", ecb(), false, "2026-12-15T00:00:00Z"))
+        )
+    );
+}
+
+#[laravel::test]
+async fn of_each_pair_source_and_pinning_only_the_newest_rate_by_then_loads() {
+    let app = fixture::catalog().await;
+    for (rate, pinned, observed_at) in [
+        ("1.20", true, "2026-12-08T09:00:00Z"),
+        ("1.10", true, "2026-12-08T09:00:00Z"),
+        ("1.14", false, "2026-12-09T00:00:00Z"),
+        ("1.15", false, "2026-12-10T00:00:00Z"),
+        ("1.16", false, "2026-12-20T00:00:00Z"),
+    ] {
+        dispatch!(
+            &app,
+            SetExchangeRate,
+            json!({ "base": "EUR", "quote": "USD", "rate": rate, "pinned": pinned, "observed_at": observed_at })
+        )
+        .expect("a manual rate");
+    }
+    fixture::ecb_rates(&app).await;
+    ecb_days(&app, &[at("2026-12-14T00:00:00Z")], "1.09", "0.85").await;
+    let other = [ObservedRate {
+        quote: currency("USD"),
+        rate: "1.3".parse().expect("a rate"),
+        observed_at: at("2026-12-14T00:00:00Z"),
+    }];
+    run_op(&app, async |cx| {
+        store_provider_rates(&cx, "test", currency("EUR"), &other).await
+    })
+    .await
+    .expect("another provider's rate");
+
+    let rates = app
+        .scope(async || load_effective_rates("ecb", currency("EUR"), at(NOW), &in_play()).await)
+        .await
+        .expect("loaded");
+
+    assert_eq!(
+        rates,
+        RateSet::new(
+            "ecb",
+            currency("EUR"),
+            [
+                stored(
+                    "USD",
+                    "1.1",
+                    RateSource::Manual,
+                    true,
+                    "2026-12-08T09:00:00Z"
+                ),
+                stored(
+                    "USD",
+                    "1.15",
+                    RateSource::Manual,
+                    false,
+                    "2026-12-10T00:00:00Z"
+                ),
+                stored("USD", "1.09", ecb(), false, "2026-12-14T00:00:00Z"),
+                stored("GBP", "0.85", ecb(), false, "2026-12-14T00:00:00Z"),
+                stored(
+                    "USD",
+                    "1.3",
+                    RateSource::Provider("test".to_owned()),
+                    false,
+                    "2026-12-14T00:00:00Z"
+                ),
+            ]
+        )
+    );
+}
+
+#[laravel::test]
+async fn ac_shop_12_the_rates_loaded_for_a_moment_price_as_the_full_history_does() {
+    let app = fixture::catalog().await;
+    fixture::complete(&app).await;
+    dispatch!(
+        &app,
+        SetExchangeRate,
+        json!({ "base": "EUR", "quote": "USD", "rate": "1.10", "pinned": true, "observed_at": "2026-12-10T00:00:00Z" })
+    )
+    .expect("a pinned rate");
+    ecb_days(&app, &[at("2026-12-12T00:00:00Z")], "1.13", "0.85").await;
+    let red = fixture::variant_id(&app, "HO-RED").await;
+    let lists = app
+        .scope(async || {
+            load_price_lists(
+                Variants::Ids(&[red]),
+                CustomerContext::Anonymous,
+                &ListScope::All,
+            )
+            .await
+        })
+        .await
+        .expect("the lists");
+    let full = app
+        .scope(async || load_rates("ecb", currency("EUR")).await)
+        .await
+        .expect("every rate");
+    let price = |code: &str, moment: Timestamp, rates: &RateSet| {
+        let query = PriceQuery {
+            variant: VariantId(red),
+            quantity: Quantity::ONE,
+            currency: currency(code),
+            market: MarketHandle::new("eu"),
+            customer: CustomerContext::Anonymous,
+            at: moment,
+            sellable: true,
+        };
+        resolve_price(&query, &lists, rates).map(|price| {
+            let price = serde_json::to_value(price).expect("serializes");
+            json!([price["unit_price"], price["derivation"]["rate"]])
+        })
+    };
+
+    let mut pinned = None;
+    for moment in [
+        "2026-12-07T00:00:00Z",
+        "2026-12-08T00:00:00Z",
+        "2026-12-11T00:00:00Z",
+        "2026-12-12T00:00:00Z",
+        NOW,
+    ] {
+        let moment = at(moment);
+        let bounded = app
+            .scope(async || load_effective_rates("ecb", currency("EUR"), moment, &in_play()).await)
+            .await
+            .expect("the effective rates");
+        for code in ["EUR", "USD", "GBP"] {
+            let expected = price(code, moment, &full);
+
+            assert_eq!(
+                price(code, moment, &bounded),
+                expected,
+                "{code} at {moment}"
+            );
+            if moment == at(NOW) && code == "USD" {
+                pinned = Some(expected);
+            }
+        }
+    }
+    assert_eq!(
+        pinned.expect("priced at now").expect("a USD price"),
+        json!([{ "amount": 2199, "currency": "USD" }, "1.1"])
+    );
+}
+
+/// The fixture's now: 2026-12-15T12:00Z.
+const NOW: &str = "2026-12-15T12:00:00Z";
+
 /// Runs `commerce_price_resolve` with `input`, at 2026-12-15T12:00Z and in the market `eu` unless
 /// the input says otherwise.
 async fn resolve(app: &TestApp, input: Value) -> Result<Value, oxleaf::Error> {
@@ -311,7 +695,7 @@ async fn only_the_lists_for_the_customer_load() {
     let [_, dealers, _] = fixture::complete(&app).await;
     let red = fixture::variant_id(&app, "HO-RED").await;
     let handles = async |customer| {
-        app.scope(async || load_price_lists(red, customer, &ListScope::All).await)
+        app.scope(async || load_price_lists(Variants::Ids(&[red]), customer, &ListScope::All).await)
             .await
             .expect("loaded")
             .into_iter()
@@ -595,7 +979,7 @@ async fn a_stored_list_that_breaks_its_rules_does_not_load() {
     let red = fixture::variant_id(&app, "HO-RED").await;
     let customer = acme_customer(&dealers, &acme);
     let load = async || {
-        app.scope(async || load_price_lists(red, customer, &ListScope::All).await)
+        app.scope(async || load_price_lists(Variants::Ids(&[red]), customer, &ListScope::All).await)
             .await
     };
     let corrupt = async |table: &str, filter: db::Condition, values: db::Values| {

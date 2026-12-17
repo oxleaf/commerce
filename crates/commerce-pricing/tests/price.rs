@@ -4,8 +4,9 @@ mod common;
 
 use common::*;
 use oxleaf_commerce_pricing::{
-    CurrencyMode, CurrencyOffer, PriceError, PriceListAudience, PriceListId, PriceListKind,
-    PriceListSnapshot, PriceQuery, PriceSource, RateSource, SkipReason, SkippedList, resolve_price,
+    CurrencyMode, CurrencyOffer, MarketHandle, PriceError, PriceListAudience, PriceListId,
+    PriceListKind, PriceListSnapshot, PriceListStatus, PriceQuery, PriceSource, RateSource,
+    SkipReason, SkippedList, needs_rates, resolve_price,
 };
 use oxleaf_money::RoundingRule;
 use uuid::Uuid;
@@ -339,4 +340,84 @@ fn a_variant_that_is_not_sellable_is_still_priced() {
     assert_eq!(price.unit_price, money(1995, "EUR"));
     assert_eq!(price.price_list.handle, "retail");
     assert!(!price.sellable);
+}
+
+#[test]
+fn only_a_derived_currency_of_a_list_in_play_needs_the_rates() {
+    let needs = |lists: &[PriceListSnapshot], customer, codes: &[&str], moment: &str| {
+        let currencies: Vec<_> = codes.iter().map(|code| currency(code)).collect();
+        needs_rates(
+            lists,
+            customer,
+            &MarketHandle::new("eu"),
+            &currencies,
+            at(moment),
+        )
+    };
+    let fixed_usd = PriceListSnapshot {
+        currencies: vec![CurrencyOffer {
+            currency: currency("USD"),
+            mode: CurrencyMode::Fixed,
+        }],
+        ..retail()
+    };
+    let dated = PriceListSnapshot {
+        starts_at: Some(at("2026-12-01T00:00:00Z")),
+        ends_at: Some(at("2027-01-01T00:00:00Z")),
+        ..retail()
+    };
+    let derived_for_dealers = PriceListSnapshot {
+        currencies: retail().currencies,
+        ..dealers()
+    };
+
+    assert!(needs(&catalog(), ANONYMOUS, &["EUR", "USD"], AT));
+    assert!(needs(&catalog(), ANONYMOUS, &["GBP"], AT));
+    assert!(needs(
+        std::slice::from_ref(&dated),
+        ANONYMOUS,
+        &["USD"],
+        "2026-12-01T00:00:00Z"
+    ));
+    assert!(needs(
+        std::slice::from_ref(&derived_for_dealers),
+        DEALER,
+        &["USD"],
+        AT
+    ));
+    assert!(!needs(&[], ANONYMOUS, &["USD"], AT));
+    assert!(!needs(&catalog(), ANONYMOUS, &["EUR"], AT));
+    assert!(!needs(&catalog(), ANONYMOUS, &["JPY"], AT));
+    assert!(!needs(&[fixed_usd], ANONYMOUS, &["USD"], AT));
+    assert!(!needs(
+        std::slice::from_ref(&dated),
+        ANONYMOUS,
+        &["USD"],
+        "2027-01-01T00:00:00Z"
+    ));
+    assert!(!needs(
+        &[dated],
+        ANONYMOUS,
+        &["USD"],
+        "2026-11-30T23:59:59Z"
+    ));
+    assert!(!needs(&[derived_for_dealers], ANONYMOUS, &["USD"], AT));
+    assert!(!needs(
+        &[PriceListSnapshot {
+            status: PriceListStatus::Inactive,
+            ..retail()
+        }],
+        ANONYMOUS,
+        &["USD"],
+        AT
+    ));
+    assert!(!needs(
+        &[PriceListSnapshot {
+            markets: vec![MarketHandle::new("uk")],
+            ..retail()
+        }],
+        ANONYMOUS,
+        &["USD"],
+        AT
+    ));
 }
