@@ -31,7 +31,7 @@ Money, currencies and rounding are `oxleaf-money` in its own repository
 ([`oxleaf/money`](https://github.com/oxleaf/money), its own version line), a git dependency at its
 tag. A change there is made and tagged in that repository first.
 
-**Versions:** `oxleaf` is the published crate (`oxleaf = "0.1.0-alpha.4"`), and `Cargo.lock`,
+**Versions:** `oxleaf` is the published crate (`oxleaf = "0.1.0-alpha.5"`), and `Cargo.lock`,
 committed, holds what a site installs. Dependency requirements are carets of the locked version
 written in full (`1.43.0`), as in the core; the workspace's own crates are `=x.y.z` with a `path`.
 `sh scripts/check-core-main.sh` and CI's `core-main` job build against the core's `main` in a

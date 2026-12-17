@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Requires Oxleaf CMS `0.1.0-alpha.5` and Laravel Rust `0.4.0`.
+
 ## 0.1.0-alpha.3
 
 - Variants are sellable per site: only where their leaf is live, enabled with every ancestor and
