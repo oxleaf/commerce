@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Requires Laravel Rust 0.4.0 and an Oxleaf CMS release built on the same framework version.
+- Requires Oxleaf CMS `0.1.0-alpha.5` and Laravel Rust `0.4.0`.
 
 ## 0.1.0-alpha.3
 

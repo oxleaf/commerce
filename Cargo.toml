@@ -20,7 +20,7 @@ oxleaf-money = "0.1.0-alpha.2"
 # commerce forces none on it. Without a driver `oxleaf` does not compile, so the workspace builds
 # through its test targets (which enable `testing`): `cargo clippy --all-targets` and `cargo test`,
 # never a plain `cargo build` or `check`.
-oxleaf = { version = "0.1.0-alpha.4", default-features = false }
+oxleaf = { version = "0.1.0-alpha.5", default-features = false }
 # Keep the framework in step with core. Each crate enables only the features it uses.
 laravel-rust = { version = "0.4.0", default-features = false }
 # Instants (`at`, `observed_at`) use the same jiff type as `laravel::time::Timestamp`.
@@ -51,7 +51,3 @@ pedantic = { level = "warn", priority = -1 }
 # exchange rate import together exceed the default test thread stack on macOS.
 [profile.test.package.laravel-rust-schedule]
 opt-level = 1
-
-# Remove when the first CMS release on Laravel Rust 0.4 is available on crates.io.
-[patch.crates-io]
-oxleaf = { git = "https://github.com/oxleaf/cms", rev = "0ed426fd3c4af47774d67f5b7ca2028d9b147986" }

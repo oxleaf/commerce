@@ -68,7 +68,7 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 ```
 
-The tests run on SQLite. To run them on PostgreSQL 14 or newer as well, set `OXLEAF_TEST_DB=postgres`
+The tests run on SQLite. To run them on PostgreSQL 16 or newer as well, set `OXLEAF_TEST_DB=postgres`
 and `OXLEAF_TEST_PG_URL` to a server where the user may create databases, for example
 `postgres://oxleaf@127.0.0.1:5432/postgres`.
 
