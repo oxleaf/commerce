@@ -29,9 +29,8 @@ limits.
 
 ## Installing
 
-This branch uses [Oxleaf CMS 0.1.0-alpha.5](https://github.com/oxleaf/cms/releases/tag/v0.1.0-alpha.5)
-and Laravel Rust 0.4.0. The published `oxleaf-commerce` 0.1.0-alpha.3 still uses Laravel Rust 0.3.
-See the [installation guide](crates/commerce/README.md) for compatible versions, markets and roles.
+Commerce 0.1.0-alpha.4 uses [Oxleaf CMS 0.1.0-alpha.5](https://github.com/oxleaf/cms/releases/tag/v0.1.0-alpha.5)
+and Laravel Rust 0.4.0. See the [installation guide](crates/commerce/README.md) for setup, markets and roles.
 
 ## Where things live
 
