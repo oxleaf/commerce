@@ -29,8 +29,13 @@ pub(crate) const EXCHANGE_RATES_IMPORTED: &str = "commerce.exchange_rates_import
 /// `PruneMarkets`.
 pub(crate) const MARKETS_PRUNED: &str = "commerce.markets_pruned";
 
+/// `DeleteTaxZone`.
+pub(crate) const TAX_ZONE_DELETED: &str = "commerce.tax_zone_deleted";
+/// `DeleteTaxRate`.
+pub(crate) const TAX_RATE_DELETED: &str = "commerce.tax_rate_deleted";
+
 /// Every code with its English and Dutch text.
-const CODES: [(&str, &str, &str); 12] = [
+const CODES: [(&str, &str, &str); 14] = [
     (OPTION_DELETED, "Option deleted", "Optie verwijderd"),
     (VARIANT_ARCHIVED, "Variant archived", "Variant gearchiveerd"),
     (
@@ -74,6 +79,12 @@ const CODES: [(&str, &str, &str); 12] = [
         MARKETS_PRUNED,
         "Removed markets cleaned up",
         "Verwijderde markten opgeruimd",
+    ),
+    (TAX_ZONE_DELETED, "Tax zone deleted", "Btw-zone verwijderd"),
+    (
+        TAX_RATE_DELETED,
+        "Tax rate deleted",
+        "Btw-tarief verwijderd",
     ),
 ];
 

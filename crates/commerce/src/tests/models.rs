@@ -12,7 +12,7 @@ use super::fixture;
 use crate::models::{
     Company, CurrencyMode, CustomerGroup, ExchangeRate, LeafSite, LeafState, OptionValue, Price,
     PriceList, PriceListCurrency, PriceListKind, PriceListMarket, PriceListStatus, ProductOption,
-    Variant, VariantOptionValue, VariantStatus,
+    TaxRate, TaxZone, TaxZoneMember, Variant, VariantOptionValue, VariantStatus,
 };
 
 /// A model's JSON form without the columns the database assigns.
@@ -114,6 +114,7 @@ async fn the_catalog_models_read_back_what_was_written() {
             "sku": "HO-RED",
             "status": "active",
             "leaf_state": "present",
+            "tax_category": "standard",
             "weight_g": 450,
             "length_mm": null,
             "width_mm": null,
@@ -614,4 +615,219 @@ async fn a_price_list_has_a_group_or_company_exactly_for_its_kind() {
         refused,
         ["acme", "no-group", "default-group", "company-group"]
     );
+}
+
+/// The zone `es` with the members ES and ES-CN, as the tax actions store them: no region is `''`.
+async fn spain() -> laravel::Result<TaxZone> {
+    let zone = create!(TaxZone {
+        handle: "es",
+        name: "Spain",
+        version: 1,
+        updated_by_kind: "system",
+        updated_by_id: None,
+    })
+    .await?;
+    for region in ["", "ES-CN"] {
+        db::table("commerce_tax_zone_members")
+            .insert(values! { zone_id: zone.id, country: "ES", region: region })
+            .await?;
+    }
+    Ok(zone)
+}
+
+#[laravel::test]
+async fn the_tax_models_read_back_what_was_written() {
+    let app = fixture::catalog().await;
+
+    let (zone, members, rates) = app
+        .scope(async || -> laravel::Result<_> {
+            let zone = spain().await?;
+            create!(TaxRate {
+                zone_id: zone.id,
+                category: "standard",
+                rate: "21",
+                starts_at: None,
+                ends_at: at("2027-01-01T00:00:00Z"),
+                version: 1,
+                updated_by_kind: "system",
+                updated_by_id: None,
+            })
+            .await?;
+            create!(TaxRate {
+                zone_id: zone.id,
+                category: "reduced",
+                rate: "5.5",
+                starts_at: at("2026-12-01T00:00:00Z"),
+                ends_at: None,
+                version: 1,
+                updated_by_kind: "system",
+                updated_by_id: None,
+            })
+            .await?;
+
+            let zone = TaxZone::query()
+                .use_write_connection()
+                .filter(TaxZone::handle.eq("es"))
+                .first_or_fail()
+                .await?;
+            let members: Vec<TaxZoneMember> = db::table("commerce_tax_zone_members")
+                .use_write_connection()
+                .order_by("region")
+                .get()
+                .await?;
+            let rates = TaxRate::query()
+                .use_write_connection()
+                .filter(TaxRate::zone_id.eq(zone.id))
+                .order_by(TaxRate::category.asc())
+                .get()
+                .await?;
+            Ok((zone, members, rates))
+        })
+        .await
+        .expect("the tax rows are written and read");
+
+    assert_eq!(
+        written(&zone),
+        json!({
+            "handle": "es", "name": "Spain", "version": 1,
+            "updated_by_kind": "system", "updated_by_id": null,
+        })
+    );
+    assert_eq!(
+        members,
+        [
+            TaxZoneMember {
+                zone_id: zone.id,
+                country: "ES".to_owned(),
+                region: String::new(),
+            },
+            TaxZoneMember {
+                zone_id: zone.id,
+                country: "ES".to_owned(),
+                region: "ES-CN".to_owned(),
+            },
+        ]
+    );
+    let rates: Vec<Value> = rates.iter().map(written).collect();
+    assert_eq!(
+        rates,
+        [
+            json!({
+                "zone_id": zone.id, "category": "reduced", "rate": "5.5",
+                "starts_at": "2026-12-01T00:00:00Z", "ends_at": null, "version": 1,
+                "updated_by_kind": "system", "updated_by_id": null,
+            }),
+            json!({
+                "zone_id": zone.id, "category": "standard", "rate": "21",
+                "starts_at": null, "ends_at": "2027-01-01T00:00:00Z", "version": 1,
+                "updated_by_kind": "system", "updated_by_id": null,
+            }),
+        ]
+    );
+}
+
+#[laravel::test]
+async fn a_variant_written_without_a_tax_category_is_standard() {
+    let app = fixture::catalog().await;
+
+    let variant = app
+        .scope(async || variant(uuid(), "HO-RED", 0).await)
+        .await
+        .expect("the variant is written");
+
+    assert_eq!(variant.tax_category, "standard");
+}
+
+#[laravel::test]
+async fn a_zone_handle_and_a_zone_member_are_unique() {
+    let app = fixture::catalog().await;
+
+    let refused = app
+        .scope(async || -> laravel::Result<Vec<&str>> {
+            let mut refused = Vec::new();
+            spain().await?;
+            let again = create!(TaxZone {
+                handle: "es",
+                name: "Spain again",
+                version: 1,
+                updated_by_kind: "system",
+                updated_by_id: None,
+            })
+            .await;
+            match again {
+                Err(error) if db::is_unique_violation(&error) => refused.push("zone handle"),
+                Err(error) => return Err(error),
+                Ok(_) => {}
+            }
+            let other = create!(TaxZone {
+                handle: "es-too",
+                name: "Spain too",
+                version: 1,
+                updated_by_kind: "system",
+                updated_by_id: None,
+            })
+            .await?;
+            for (label, country, region) in [
+                ("member without a region", "ES", ""),
+                ("member with a region", "ES", "ES-CN"),
+                ("new member", "PT", ""),
+            ] {
+                let row = db::table("commerce_tax_zone_members")
+                    .insert(values! { zone_id: other.id, country: country, region: region })
+                    .await;
+                match row {
+                    Err(error) if db::is_unique_violation(&error) => refused.push(label),
+                    Err(error) => return Err(error),
+                    Ok(_) => {}
+                }
+            }
+            Ok(refused)
+        })
+        .await
+        .expect("the first rows are written");
+
+    assert_eq!(
+        refused,
+        [
+            "zone handle",
+            "member without a region",
+            "member with a region"
+        ]
+    );
+}
+
+#[laravel::test]
+async fn deleting_a_zone_deletes_its_members_and_rates() {
+    let app = fixture::catalog().await;
+
+    let (members, rates) = app
+        .scope(async || -> laravel::Result<_> {
+            let zone = spain().await?;
+            create!(TaxRate {
+                zone_id: zone.id,
+                category: "standard",
+                rate: "21",
+                version: 1,
+                updated_by_kind: "system",
+                updated_by_id: None,
+            })
+            .await?;
+            db::table("commerce_tax_zones")
+                .filter(col("id").eq(zone.id))
+                .delete()
+                .await?;
+            let members = db::table("commerce_tax_zone_members")
+                .use_write_connection()
+                .count()
+                .await?;
+            let rates = db::table("commerce_tax_rates")
+                .use_write_connection()
+                .count()
+                .await?;
+            Ok((members, rates))
+        })
+        .await
+        .expect("the zone is written and deleted");
+
+    assert_eq!((members, rates), (0, 0));
 }

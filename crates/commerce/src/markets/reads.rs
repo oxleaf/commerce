@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use oxleaf_commerce_pricing::Country;
 use oxleaf_money::Currency;
 use serde::{Deserialize, Serialize};
 
@@ -34,6 +35,8 @@ pub(crate) struct MarketView {
     /// Its currencies, in declaration order.
     pub(crate) currencies: Vec<Currency>,
     pub(crate) default_currency: Currency,
+    /// The country whose tax rates its prices that include tax contain; `null` when not set.
+    pub(crate) tax_origin: Option<Country>,
 }
 
 impl MarketList {
@@ -60,6 +63,7 @@ impl From<&ConfiguredMarket> for MarketView {
             sites: market.sites.clone(),
             currencies: market.currencies.clone(),
             default_currency: market.default_currency,
+            tax_origin: market.tax_origin,
         }
     }
 }

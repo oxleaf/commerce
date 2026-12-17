@@ -93,17 +93,21 @@ pub(crate) enum Target {
     Company,
     PriceList,
     ExchangeRate,
+    TaxZone,
+    TaxRate,
 }
 
 impl Target {
     /// Every target kind, for the extension's registration.
-    pub(crate) const ALL: [Target; 6] = [
+    pub(crate) const ALL: [Target; 8] = [
         Target::Option,
         Target::Variant,
         Target::CustomerGroup,
         Target::Company,
         Target::PriceList,
         Target::ExchangeRate,
+        Target::TaxZone,
+        Target::TaxRate,
     ];
 
     /// The key: `commerce.variant`.
@@ -115,6 +119,8 @@ impl Target {
             Target::Company => "commerce.company",
             Target::PriceList => "commerce.price_list",
             Target::ExchangeRate => "commerce.exchange_rate",
+            Target::TaxZone => "commerce.tax_zone",
+            Target::TaxRate => "commerce.tax_rate",
         }
     }
 
@@ -132,6 +138,8 @@ impl Target {
             Target::Company => ("Company", "Bedrijf"),
             Target::PriceList => ("Price list", "Prijslijst"),
             Target::ExchangeRate => ("Exchange rate", "Wisselkoers"),
+            Target::TaxZone => ("Tax zone", "Btw-zone"),
+            Target::TaxRate => ("Tax rate", "Btw-tarief"),
         };
         Label::new(en).with("nl", nl)
     }
@@ -189,6 +197,8 @@ mod tests {
                 "commerce.company",
                 "commerce.price_list",
                 "commerce.exchange_rate",
+                "commerce.tax_zone",
+                "commerce.tax_rate",
             ]
         );
         assert_eq!(Target::Variant.kind().as_str(), "commerce.variant");

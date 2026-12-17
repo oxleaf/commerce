@@ -2,7 +2,7 @@
 //! `validate` and `execute` to the operation of its module, which knows nothing of principals and
 //! runs in the dispatch's transaction.
 //!
-//! The catalog, customer and rate actions need an install-wide capability, so a denial carries the
+//! The catalog, customer, exchange rate and tax actions need an install-wide capability, so a denial carries the
 //! site `null`. The price list actions need `commerce.prices.manage` on every site of the list's
 //! markets, so a denial names the first site where it is not held. Every action has
 //! `user_only: false` and both transports; only the deletes are `destructive`.
@@ -18,7 +18,9 @@ use oxleaf::action::{
 use oxleaf::auth::{Capability, ExtensionCapability};
 
 use crate::access::{all_sites, require, require_on_every_site};
-use crate::capabilities::{CATALOG_MANAGE, CUSTOMERS_MANAGE, PRICES_MANAGE, RATES_MANAGE};
+use crate::capabilities::{
+    CATALOG_MANAGE, CUSTOMERS_MANAGE, PRICES_MANAGE, RATES_MANAGE, TAX_MANAGE,
+};
 use crate::catalog::lifecycle::{SyncLeafVariants, SyncedVariants};
 use crate::catalog::options::{CreateOption, DeleteOption, UpdateOption};
 use crate::catalog::reads::{OptionView, VariantView};
@@ -34,7 +36,8 @@ use crate::ops::OpCx;
 use crate::ops::audit::{
     COMPANY_DELETED, CUSTOMER_GROUP_DELETED, EXCHANGE_RATE_CLEARED, EXCHANGE_RATE_SET,
     EXCHANGE_RATES_IMPORTED, LEAF_VARIANTS_SYNCED, MARKETS_PRUNED, OPTION_DELETED,
-    PRICE_LIST_DELETED, PRICES_SET, VARIANT_ARCHIVED, VARIANT_UNARCHIVED,
+    PRICE_LIST_DELETED, PRICES_SET, TAX_RATE_DELETED, TAX_ZONE_DELETED, VARIANT_ARCHIVED,
+    VARIANT_UNARCHIVED,
 };
 use crate::prices::PriceListView;
 use crate::prices::lists::{CreatePriceList, DeletePriceList, UpdatePriceList};
@@ -44,6 +47,9 @@ use crate::rates::ExchangeRateView;
 use crate::rates::actions::{ClearExchangeRate, ClearedRates, SetExchangeRate};
 use crate::rates::import::{ImportExchangeRates, ImportedRates};
 use crate::reads::settings;
+use crate::tax::rates::{CreateTaxRate, DeleteTaxRate, UpdateTaxRate};
+use crate::tax::reads::{TaxRateView, TaxZoneView};
+use crate::tax::zones::{CreateTaxZone, DeleteTaxZone, UpdateTaxZone};
 
 /// Registers every action of commerce with the extension.
 pub(crate) fn register(ext: &mut ExtensionBuilder) {
@@ -69,6 +75,12 @@ pub(crate) fn register(ext: &mut ExtensionBuilder) {
         .action::<ClearExchangeRate>()
         .action::<ImportExchangeRates>()
         .action::<PruneMarkets>()
+        .action::<CreateTaxZone>()
+        .action::<UpdateTaxZone>()
+        .action::<DeleteTaxZone>()
+        .action::<CreateTaxRate>()
+        .action::<UpdateTaxRate>()
+        .action::<DeleteTaxRate>()
         .action::<SyncLeafVariants>();
 }
 
@@ -404,6 +416,74 @@ action!(
     "Stores rates of the site's rate provider, each from the provider's base currency.",
     needs: RATES_MANAGE,
     destructive: false
+);
+
+action!(
+    CreateTaxZone -> TaxZoneView,
+    "commerce_tax_zone_create",
+    audit_code: "created",
+    event: "TaxZoneCreated",
+    "Create a tax zone",
+    "Adds a tax zone such as de, with the countries and regions it covers; a country or region \
+     belongs to at most one zone.",
+    needs: TAX_MANAGE,
+    destructive: false
+);
+
+action!(
+    UpdateTaxZone -> TaxZoneView,
+    "commerce_tax_zone_update",
+    audit_code: "updated",
+    event: "TaxZoneUpdated",
+    "Update a tax zone",
+    "Changes a tax zone's handle or name, or replaces its countries and regions as a whole.",
+    needs: TAX_MANAGE,
+    destructive: false
+);
+
+action!(
+    DeleteTaxZone -> TaxZoneView,
+    "commerce_tax_zone_delete",
+    audit_code: TAX_ZONE_DELETED,
+    event: "TaxZoneDeleted",
+    "Delete a tax zone",
+    "Deletes a tax zone with its countries, regions and rates.",
+    needs: TAX_MANAGE,
+    destructive: true
+);
+
+action!(
+    CreateTaxRate -> TaxRateView,
+    "commerce_tax_rate_create",
+    audit_code: "created",
+    event: "TaxRateCreated",
+    "Create a tax rate",
+    "Adds the percentage a tax zone charges on a tax category, from an optional start until an \
+     optional end that no other rate of the zone and category overlaps.",
+    needs: TAX_MANAGE,
+    destructive: false
+);
+
+action!(
+    UpdateTaxRate -> TaxRateView,
+    "commerce_tax_rate_update",
+    audit_code: "updated",
+    event: "TaxRateUpdated",
+    "Update a tax rate",
+    "Changes a tax rate's percentage, start or end.",
+    needs: TAX_MANAGE,
+    destructive: false
+);
+
+action!(
+    DeleteTaxRate -> TaxRateView,
+    "commerce_tax_rate_delete",
+    audit_code: TAX_RATE_DELETED,
+    event: "TaxRateDeleted",
+    "Delete a tax rate",
+    "Deletes a tax rate.",
+    needs: TAX_MANAGE,
+    destructive: true
 );
 
 /// The context of an operation that an action runs, for the action `action`: the dispatch's now,

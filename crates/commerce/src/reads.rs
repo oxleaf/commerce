@@ -5,7 +5,8 @@
 //! `commerce.prices.view` on at least one site of its markets, and the list read leaves out the
 //! lists of the markets the principal may not view. The exchange rates are readable with
 //! `commerce.rates.manage` or with `commerce.prices.view` on any site. The markets describe the
-//! site's code, so any principal may list them.
+//! site's code, so any principal may list them; the tax categories, though code too, need
+//! `commerce.tax.view`, as every tax read does.
 
 use laravel::container::Inject;
 use oxleaf::Error;
@@ -13,13 +14,13 @@ use oxleaf::action::{ErrorKind, ExtensionBuilder, Permission, Read, ReadCx, Read
 use oxleaf::auth::{Capability, ExtensionCapability};
 use oxleaf::query::Page;
 use oxleaf::site::Site;
-use oxleaf_commerce_pricing::ResolvedPrice;
+use oxleaf_commerce_pricing::{ResolvedPrice, TaxResult};
 
 use crate::access::{
     all_sites, has_removed_market, holds_on_any_site, list_scope, require, require_on_every_site,
     sites_of_markets,
 };
-use crate::capabilities::{CATALOG_VIEW, CUSTOMERS_VIEW, PRICES_VIEW, RATES_MANAGE};
+use crate::capabilities::{CATALOG_VIEW, CUSTOMERS_VIEW, PRICES_VIEW, RATES_MANAGE, TAX_VIEW};
 use crate::catalog::reads::{OptionList, OptionListView, VariantGet, VariantList, VariantView};
 use crate::catalog::sellable::Where;
 use crate::customers::reads::{
@@ -31,6 +32,9 @@ use crate::prices::PriceListView;
 use crate::prices::reads::{PriceListGet, PriceListList, PriceListPrices, PriceView};
 use crate::prices::resolve::PriceResolve;
 use crate::rates::reads::{EffectiveRateView, ExchangeRateList};
+use crate::tax::calculate::TaxCalculate;
+use crate::tax::reads::{TaxRateList, TaxRateView, TaxZoneGet, TaxZoneList, TaxZoneView};
+use crate::tax::{TaxCategoryList, TaxCategoryListView};
 
 /// Registers every read of commerce with the extension.
 pub(crate) fn register(ext: &mut ExtensionBuilder) {
@@ -46,7 +50,12 @@ pub(crate) fn register(ext: &mut ExtensionBuilder) {
         .read::<PriceListGet>()
         .read::<PriceListPrices>()
         .read::<PriceResolve>()
-        .read::<ExchangeRateList>();
+        .read::<ExchangeRateList>()
+        .read::<TaxCategoryList>()
+        .read::<TaxZoneList>()
+        .read::<TaxZoneGet>()
+        .read::<TaxRateList>()
+        .read::<TaxCalculate>();
 }
 
 /// The permission of `capability`, for a read's `needs`.
@@ -271,6 +280,70 @@ read!(
         }
         let settings = settings().await?;
         read.run(&op_cx(cx, &settings, ExchangeRateList::META.struct_name)).await
+    }
+);
+
+read!(
+    TaxCategoryList -> TaxCategoryListView,
+    "commerce_tax_category_list",
+    "List the tax categories",
+    "The tax categories of the site's commerce configuration with their labels, standard first, \
+     then in the order the site declares them.",
+    needs: [TAX_VIEW],
+    |read, cx| {
+        require(cx, TAX_VIEW).await?;
+        Ok(read.run(&*settings().await?))
+    }
+);
+
+read!(
+    TaxZoneList -> Page<TaxZoneView>,
+    "commerce_tax_zone_list",
+    "List tax zones",
+    "A page of tax zones with the countries and regions they cover, found by the start of their \
+     handle or name.",
+    needs: [TAX_VIEW],
+    |read, cx| {
+        require(cx, TAX_VIEW).await?;
+        read.run().await
+    }
+);
+
+read!(
+    TaxZoneGet -> TaxZoneView,
+    "commerce_tax_zone_get",
+    "Get a tax zone",
+    "A tax zone with the countries and regions it covers and its version.",
+    needs: [TAX_VIEW],
+    |read, cx| {
+        require(cx, TAX_VIEW).await?;
+        read.run().await
+    }
+);
+
+read!(
+    TaxRateList -> Page<TaxRateView>,
+    "commerce_tax_rate_list",
+    "List tax rates",
+    "A page of tax rates, filtered by zone, category and the moment they are in effect at.",
+    needs: [TAX_VIEW],
+    |read, cx| {
+        require(cx, TAX_VIEW).await?;
+        read.run().await
+    }
+);
+
+read!(
+    TaxCalculate -> TaxResult,
+    "commerce_tax_calculate",
+    "Calculate tax",
+    "The net, tax and gross of lines of variants and a shipping cost for a market or site, a \
+     destination and a buyer, with each line priced as for an anonymous customer and taxed at the \
+     rate in effect for its tax category.",
+    needs: [TAX_VIEW],
+    |read, cx| {
+        require(cx, TAX_VIEW).await?;
+        read.run(&*settings().await?, cx.now()).await
     }
 );
 

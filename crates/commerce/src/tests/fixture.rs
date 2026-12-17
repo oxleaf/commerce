@@ -180,7 +180,7 @@ pub(crate) async fn commerce_access() -> (TestApp, [PriceListView; 4]) {
 }
 
 /// The names of commerce's events, which [`listen`] records.
-pub(crate) const COMMERCE_EVENTS: [&str; 22] = [
+pub(crate) const COMMERCE_EVENTS: [&str; 28] = [
     "OptionCreated",
     "OptionUpdated",
     "OptionDeleted",
@@ -203,6 +203,12 @@ pub(crate) const COMMERCE_EVENTS: [&str; 22] = [
     "ExchangeRateCleared",
     "ExchangeRatesImported",
     "LeafVariantsSynced",
+    "TaxZoneCreated",
+    "TaxZoneUpdated",
+    "TaxZoneDeleted",
+    "TaxRateCreated",
+    "TaxRateUpdated",
+    "TaxRateDeleted",
 ];
 
 /// The commerce events an app emitted after its commits, in emission order, by name with their
@@ -925,4 +931,78 @@ pub(crate) async fn storefront() -> (TestApp, PriceListView) {
     let app = storefront_booted(storefront_builder(|_| {})).await;
     let retail = seed_storefront(&app).await;
     (app, retail)
+}
+
+/// The commerce configuration of the `taxes` fixture: the `catalog` fixture's, with the tax
+/// categories `reduced` and `zero`, and `NL` as the tax origin of `eu`.
+pub(crate) fn configure_taxes(c: &mut CommerceBuilder) {
+    c.purchasable::<Product>()
+        .tax_category("reduced", Label::new("Reduced").with("nl", "Verlaagd"))
+        .tax_category("zero", Label::new("Zero").with("nl", "Nul"))
+        .market(eu().tax_origin("NL"));
+}
+
+/// A tax zone of the `taxes` fixture: its handle, its name, its members as (country, region), and
+/// its `standard` and `reduced` rates in percent, always in effect.
+type FixtureZone = (
+    &'static str,
+    &'static str,
+    &'static [(&'static str, Option<&'static str>)],
+    &'static str,
+    &'static str,
+);
+
+/// The tax zones of the `taxes` fixture.
+const TAX_ZONES: [FixtureZone; 6] = [
+    ("nl", "Netherlands", &[("NL", None)], "21", "9"),
+    ("de", "Germany", &[("DE", None)], "19", "7"),
+    ("be", "Belgium", &[("BE", None)], "21", "6"),
+    ("es", "Spain", &[("ES", None)], "21", "10"),
+    (
+        "es-canarias",
+        "Canary Islands",
+        &[("ES", Some("ES-CN"))],
+        "0",
+        "0",
+    ),
+    ("export", "Export", &[("US", None)], "0", "0"),
+];
+
+/// Creates the zones of [`TAX_ZONES`] with their rates as `ada`, through the actions.
+///
+/// # Panics
+///
+/// Panics when an action fails.
+pub(crate) async fn tax_zones(app: &TestApp) {
+    let ada = app.as_user("ada");
+    for (handle, name, members, standard, reduced) in TAX_ZONES {
+        let members: Vec<Value> = members
+            .iter()
+            .map(|(country, region)| json!({ "country": country, "region": region }))
+            .collect();
+        let zone = ada
+            .dispatch_json(
+                "commerce_tax_zone_create",
+                json!({ "handle": handle, "name": name, "members": members }),
+            )
+            .await
+            .unwrap_or_else(|error| panic!("the zone {handle}: {error:?}"));
+        for (category, rate) in [("standard", standard), ("reduced", reduced)] {
+            ada.dispatch_json(
+                "commerce_tax_rate_create",
+                json!({ "zone": zone["id"], "category": category, "rate": rate }),
+            )
+            .await
+            .unwrap_or_else(|error| panic!("the rate {handle}/{category}: {error:?}"));
+        }
+    }
+}
+
+/// The `taxes` fixture, booted and seeded: the complete `catalog` fixture configured by
+/// [`configure_taxes`], with the [`tax_zones`], its clock at [`STOREFRONT_NOW`].
+pub(crate) async fn taxes() -> TestApp {
+    let app = storefront_booted(builder(configure_taxes)).await;
+    complete(&app).await;
+    tax_zones(&app).await;
+    app
 }

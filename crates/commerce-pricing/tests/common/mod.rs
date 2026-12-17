@@ -1,4 +1,4 @@
-//! The `catalog` fixture as in-memory snapshots and rates.
+//! The `catalog` fixture as in-memory snapshots and rates, and the tax fixture's zones.
 
 // Each test file compiles this module on its own and uses only part of it, so the helpers a
 // file does not use are dead code there. `#[expect]` would fail in the files that use them all
@@ -6,10 +6,11 @@
 #![allow(dead_code)]
 
 use oxleaf_commerce_pricing::{
-    CompanyId, CurrencyMode, CurrencyOffer, CustomerContext, CustomerGroupId, ExchangeRate,
-    MarketHandle, PriceListAudience, PriceListId, PriceListKind, PriceListSnapshot,
-    PriceListStatus, PriceQuery, PriceRow, Quantity, RateSet, RateSource, SkipReason, SkippedList,
-    Timestamp, VariantId,
+    Buyer, CompanyId, Country, CurrencyMode, CurrencyOffer, CustomerContext, CustomerGroupId,
+    Destination, ExchangeRate, MarketHandle, PriceListAudience, PriceListId, PriceListKind,
+    PriceListSnapshot, PriceListStatus, PriceQuery, PriceRow, Quantity, RatePeriod, RateSet,
+    RateSource, Region, SkipReason, SkippedList, TaxInput, TaxLineInput, TaxPercent, TaxTable,
+    TaxZone, Timestamp, VariantId, ZoneRate,
 };
 use oxleaf_money::{Currency, Decimal, Money, Rate, RoundingRule};
 use uuid::Uuid;
@@ -206,5 +207,63 @@ pub fn default_list(n: u128, handle: &str, priority: i32, minor: i64) -> PriceLi
             handle,
             PriceListAudience::Default,
         )
+    }
+}
+
+/// The tax fixture's zones: NL standard 21 / reduced 9, DE 19 / 7, BE 21 / 6, US 0 / 0,
+/// ES 21 / 10 and the Canary Islands (ES-CN) 0 / 0, every rate open-ended.
+pub fn tax_table() -> TaxTable {
+    let zone =
+        |handle: &str, country: &str, region: Option<&str>, standard: &str, reduced: &str| {
+            let country: Country = country.parse().expect("an assigned country");
+            let region = region.map(|code| code.parse::<Region>().expect("a valid region"));
+            let rate = |category: &str, value: &str| ZoneRate {
+                category: category.to_string(),
+                rate: value.parse::<TaxPercent>().expect("a valid tax rate"),
+                period: RatePeriod::OPEN,
+            };
+            TaxZone {
+                handle: handle.to_string(),
+                members: vec![Destination::new(country, region).expect("a region of the country")],
+                rates: vec![rate("standard", standard), rate("reduced", reduced)],
+            }
+        };
+    TaxTable::new([
+        zone("nl", "NL", None, "21", "9"),
+        zone("de", "DE", None, "19", "7"),
+        zone("be", "BE", None, "21", "6"),
+        zone("export", "US", None, "0", "0"),
+        zone("es", "ES", None, "21", "10"),
+        zone("es-canarias", "ES", Some("ES-CN"), "0", "0"),
+    ])
+}
+
+/// A destination in `country`, without a region.
+pub fn to(country: &str) -> Destination {
+    Destination::in_country(country.parse().expect("an assigned country"))
+}
+
+/// A line of `amount` minor units in `category`, keyed by the category.
+pub fn tax_line(category: &str, amount: i64, includes_tax: bool) -> TaxLineInput {
+    TaxLineInput {
+        key: category.to_string(),
+        category: category.to_string(),
+        amount,
+        includes_tax,
+    }
+}
+
+/// The input of the tax ACs unless an AC states otherwise: EUR, origin NL, a consumer, the
+/// categories `standard`, `reduced` and `zero`, no shipping, at [`AT`].
+pub fn tax_input(destination: Destination, lines: Vec<TaxLineInput>) -> TaxInput {
+    TaxInput {
+        currency: currency("EUR"),
+        origin: Some("NL".parse().expect("an assigned country")),
+        destination,
+        buyer: Buyer::Consumer,
+        categories: vec!["standard".into(), "reduced".into(), "zero".into()],
+        lines,
+        shipping: None,
+        at: at(AT),
     }
 }

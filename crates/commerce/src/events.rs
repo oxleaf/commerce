@@ -289,3 +289,57 @@ event! {
         changed: Vec<PriceListId>,
     }
 }
+
+event! {
+    /// `CreateTaxZone` created a tax zone with its members.
+    TaxZoneCreated {
+        /// The zone.
+        tax_zone: Uuid,
+    }
+}
+
+event! {
+    /// `UpdateTaxZone` changed a tax zone's handle, name or members.
+    TaxZoneUpdated {
+        /// The zone.
+        tax_zone: Uuid,
+    }
+}
+
+event! {
+    /// `DeleteTaxZone` deleted a tax zone with its members and rates.
+    TaxZoneDeleted {
+        /// The zone.
+        tax_zone: Uuid,
+    }
+}
+
+event! {
+    /// `CreateTaxRate` created a rate of a tax zone.
+    TaxRateCreated {
+        /// The rate.
+        tax_rate: Uuid,
+        /// Its zone.
+        tax_zone: Uuid,
+    }
+}
+
+event! {
+    /// `UpdateTaxRate` changed a tax rate's percentage or period.
+    TaxRateUpdated {
+        /// The rate.
+        tax_rate: Uuid,
+        /// Its zone.
+        tax_zone: Uuid,
+    }
+}
+
+event! {
+    /// `DeleteTaxRate` deleted a tax rate.
+    TaxRateDeleted {
+        /// The rate.
+        tax_rate: Uuid,
+        /// Its zone.
+        tax_zone: Uuid,
+    }
+}

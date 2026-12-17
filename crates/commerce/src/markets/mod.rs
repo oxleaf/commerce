@@ -1,4 +1,5 @@
-//! What a site configures in code: its purchasable content types and its markets.
+//! What a site configures in code: its purchasable content types, its markets and its tax
+//! categories.
 //!
 //! A site describes them with a [`CommerceBuilder`] in the closure of
 //! [`crate::CommerceServiceProvider::new`]. At boot, [`check`] turns the builder into the
@@ -11,15 +12,18 @@ use std::fmt;
 use std::sync::Arc;
 
 use oxleaf::schema::{ContentType, Label};
+use oxleaf_commerce_pricing::Country;
 use oxleaf_money::Currency;
 
 use crate::fx::{EcbProvider, RateProvider};
 use crate::rates::Provider;
+use crate::tax::TaxCategory;
 
 pub(crate) use check::{check, scheduled_rate_import};
 pub(crate) use reads::{MarketList, MarketListView};
 
-/// A market: a handle, a label, the sites it sells on and the currencies it prices in.
+/// A market: a handle, a label, the sites it sells on, the currencies it prices in and the country
+/// whose tax its prices that include tax contain.
 ///
 /// ```ignore
 /// Market::new("eu")
@@ -27,6 +31,7 @@ pub(crate) use reads::{MarketList, MarketListView};
 ///     .sites(&["demo-en", "demo-nl"])
 ///     .currencies(&["EUR", "USD", "GBP"])
 ///     .default_currency("EUR")
+///     .tax_origin("NL")
 /// ```
 ///
 /// Nothing is checked until the app boots.
@@ -37,6 +42,7 @@ pub struct Market {
     sites: Vec<String>,
     currencies: Vec<String>,
     default_currency: Option<String>,
+    tax_origin: Option<String>,
 }
 
 impl Market {
@@ -50,6 +56,7 @@ impl Market {
             sites: Vec::new(),
             currencies: Vec::new(),
             default_currency: None,
+            tax_origin: None,
         }
     }
 
@@ -81,6 +88,15 @@ impl Market {
         self.default_currency = Some(code.to_owned());
         self
     }
+
+    /// The ISO 3166-1 alpha-2 code, in upper case, of the country whose tax rates the market's
+    /// prices that include tax contain, such as `"NL"`. Without it the market still prices its
+    /// pages, but a tax calculation with a price that includes tax fails.
+    #[must_use]
+    pub fn tax_origin(mut self, country: &str) -> Market {
+        self.tax_origin = Some(country.to_owned());
+        self
+    }
 }
 
 /// How a site configures commerce in code, in the closure of
@@ -90,7 +106,8 @@ impl Market {
 /// ```ignore
 /// CommerceServiceProvider::new(|c| {
 ///     c.purchasable::<Product>();
-///     c.market(Market::new("eu").sites(&["demo-en"]).currencies(&["EUR"]));
+///     c.market(Market::new("eu").sites(&["demo-en"]).currencies(&["EUR"]).tax_origin("NL"));
+///     c.tax_category("reduced", Label::new("Reduced").with("nl", "Verlaagd"));
 ///     c.rate_provider(EcbProvider::default());
 /// })
 /// ```
@@ -98,6 +115,7 @@ impl Market {
 pub struct CommerceBuilder {
     purchasable: Vec<&'static str>,
     markets: Vec<Market>,
+    tax_categories: Vec<TaxCategory>,
     rate_provider: SharedProvider,
     rate_import: RateImport,
 }
@@ -125,6 +143,17 @@ impl CommerceBuilder {
     /// Adds a market.
     pub fn market(&mut self, market: Market) -> &mut Self {
         self.markets.push(market);
+        self
+    }
+
+    /// Adds a tax category besides `standard`, which always exists: a handle
+    /// (`^[a-z][a-z0-9-]{0,31}$`) that variants and tax rates name, and its label in English and
+    /// Dutch. Categories are listed `standard` first, then in the order they are added.
+    pub fn tax_category(&mut self, handle: &str, label: Label) -> &mut Self {
+        self.tax_categories.push(TaxCategory {
+            handle: handle.to_owned(),
+            label,
+        });
         self
     }
 
@@ -184,6 +213,7 @@ impl Eq for SharedProvider {}
 pub(crate) struct CommerceSettings {
     purchasable: Vec<&'static str>,
     markets: Vec<ConfiguredMarket>,
+    tax_categories: Vec<TaxCategory>,
     rate_provider: SharedProvider,
 }
 
@@ -195,6 +225,8 @@ pub(crate) struct ConfiguredMarket {
     pub(crate) sites: Vec<String>,
     pub(crate) currencies: Vec<Currency>,
     pub(crate) default_currency: Currency,
+    /// The country whose tax rates its prices that include tax contain; `None` when not set.
+    pub(crate) tax_origin: Option<Country>,
 }
 
 impl CommerceSettings {
@@ -213,6 +245,11 @@ impl CommerceSettings {
         self.markets
             .iter()
             .find(|market| market.sites.iter().any(|candidate| candidate == site))
+    }
+
+    /// The tax categories: `standard` first, then in declaration order.
+    pub(crate) fn tax_categories(&self) -> &[TaxCategory] {
+        &self.tax_categories
     }
 
     /// Whether leaves of this content type can have variants.

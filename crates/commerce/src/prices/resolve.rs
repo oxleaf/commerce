@@ -100,30 +100,12 @@ impl PriceResolve {
     ///
     /// # Errors
     ///
-    /// `InvalidInput` when neither or both of `site` and `market` are given; `NotFound` for a
-    /// market, or a site in no market, that `settings` does not have.
+    /// The errors of [`configured_market`].
     pub(crate) fn market<'s>(
         &self,
         settings: &'s CommerceSettings,
     ) -> Result<&'s ConfiguredMarket, Error> {
-        match (&self.site, &self.market) {
-            (None, None) => Err(errors::invalid_input(
-                "/market",
-                "missing",
-                "Give a site or a market.",
-            )),
-            (Some(_), Some(_)) => Err(errors::invalid_input(
-                "/site",
-                "format",
-                "Give a site or a market, not both.",
-            )),
-            (Some(site), None) => settings
-                .market_of_site(site)
-                .ok_or_else(|| errors::not_found("site", site)),
-            (None, Some(handle)) => settings
-                .market(handle)
-                .ok_or_else(|| errors::not_found("market", handle)),
-        }
+        configured_market(settings, self.site.as_deref(), self.market.as_deref())
     }
 
     /// Who the price is for: a company with its own group, a group, or nobody.
@@ -149,10 +131,41 @@ impl PriceResolve {
     }
 }
 
+/// The configured market a read asks for, given as the market itself or as one of its sites.
+///
+/// # Errors
+///
+/// `InvalidInput` when neither or both of `site` and `market` are given; `NotFound` for a market,
+/// or a site in no market, that `settings` does not have.
+pub(crate) fn configured_market<'s>(
+    settings: &'s CommerceSettings,
+    site: Option<&str>,
+    market: Option<&str>,
+) -> Result<&'s ConfiguredMarket, Error> {
+    match (site, market) {
+        (None, None) => Err(errors::invalid_input(
+            "/market",
+            "missing",
+            "Give a site or a market.",
+        )),
+        (Some(_), Some(_)) => Err(errors::invalid_input(
+            "/site",
+            "format",
+            "Give a site or a market, not both.",
+        )),
+        (Some(site), None) => settings
+            .market_of_site(site)
+            .ok_or_else(|| errors::not_found("site", site)),
+        (None, Some(handle)) => settings
+            .market(handle)
+            .ok_or_else(|| errors::not_found("market", handle)),
+    }
+}
+
 /// `NotFound` with the resource `price` when no list gives a price. Core's `not_found` payload has
 /// no `details` yet, so the lists passed over and their reasons are in the message:
 /// `There is no price. The lists passed over: retail (default): no_rate.`.
-fn no_price_found(no_price: &NoPrice) -> Error {
+pub(crate) fn no_price_found(no_price: &NoPrice) -> Error {
     let mut message = "There is no price.".to_owned();
     let passed_over: Vec<String> = no_price
         .skipped

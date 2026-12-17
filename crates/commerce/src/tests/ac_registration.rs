@@ -14,7 +14,7 @@ use crate::Commerce;
 /// The actions by wire name: struct name, the capability they need (`commerce.<needs>.manage`, or
 /// `-` for none and no transport, as for commerce's own `SyncLeafVariants`), audit code and whether
 /// they are destructive.
-const ACTIONS: [&str; 23] = [
+const ACTIONS: [&str; 29] = [
     "commerce_company_create CreateCompany customers created no",
     "commerce_company_delete DeleteCompany customers commerce.company_deleted yes",
     "commerce_company_update UpdateCompany customers updated no",
@@ -33,6 +33,12 @@ const ACTIONS: [&str; 23] = [
     "commerce_price_list_delete DeletePriceList prices commerce.price_list_deleted yes",
     "commerce_price_list_update UpdatePriceList prices updated no",
     "commerce_prices_set SetPrices prices commerce.prices_set no",
+    "commerce_tax_rate_create CreateTaxRate tax created no",
+    "commerce_tax_rate_delete DeleteTaxRate tax commerce.tax_rate_deleted yes",
+    "commerce_tax_rate_update UpdateTaxRate tax updated no",
+    "commerce_tax_zone_create CreateTaxZone tax created no",
+    "commerce_tax_zone_delete DeleteTaxZone tax commerce.tax_zone_deleted yes",
+    "commerce_tax_zone_update UpdateTaxZone tax updated no",
     "commerce_variant_archive ArchiveVariant catalog commerce.variant_archived no",
     "commerce_variant_create CreateVariant catalog created no",
     "commerce_variant_unarchive UnarchiveVariant catalog commerce.variant_unarchived no",
@@ -76,6 +82,7 @@ fn reads() -> Value {
     let catalog = json!(["commerce.catalog.view"]);
     let customers = json!(["commerce.customers.view"]);
     let prices = json!(["commerce.prices.view"]);
+    let tax = json!(["commerce.tax.view"]);
     json!([
         read("commerce_company_get", customers.clone()),
         read("commerce_company_list", customers.clone()),
@@ -91,6 +98,11 @@ fn reads() -> Value {
         read("commerce_price_list_list", prices.clone()),
         read("commerce_price_list_prices", prices.clone()),
         read("commerce_price_resolve", prices),
+        read("commerce_tax_calculate", tax.clone()),
+        read("commerce_tax_category_list", tax.clone()),
+        read("commerce_tax_rate_list", tax.clone()),
+        read("commerce_tax_zone_get", tax.clone()),
+        read("commerce_tax_zone_list", tax),
         read("commerce_variant_get", catalog.clone()),
         read("commerce_variant_list", catalog),
     ])
@@ -142,6 +154,8 @@ async fn ac_creg_01_extension_list_shows_what_commerce_registers() {
                 { "key": "commerce.prices.manage", "scope": "site", "token_with": "edit" },
                 { "key": "commerce.prices.view", "scope": "site", "token_with": "view" },
                 { "key": "commerce.rates.manage", "scope": "install", "token_with": "edit" },
+                { "key": "commerce.tax.manage", "scope": "install", "token_with": "edit" },
+                { "key": "commerce.tax.view", "scope": "install", "token_with": "view" },
             ],
             "target_kinds": [
                 "commerce.company",
@@ -149,6 +163,8 @@ async fn ac_creg_01_extension_list_shows_what_commerce_registers() {
                 "commerce.exchange_rate",
                 "commerce.option",
                 "commerce.price_list",
+                "commerce.tax_rate",
+                "commerce.tax_zone",
                 "commerce.variant",
             ],
             "tables": [
@@ -162,6 +178,9 @@ async fn ac_creg_01_extension_list_shows_what_commerce_registers() {
                 "commerce_price_list_markets",
                 "commerce_price_lists",
                 "commerce_prices",
+                "commerce_tax_rates",
+                "commerce_tax_zone_members",
+                "commerce_tax_zones",
                 "commerce_variant_option_values",
                 "commerce_variants",
             ],
@@ -336,6 +355,8 @@ async fn assert_commerce_transports(app: &TestApp, secret: &str) {
             "commerce_markets_prune",
             "commerce_option_delete",
             "commerce_price_list_delete",
+            "commerce_tax_rate_delete",
+            "commerce_tax_zone_delete",
         ]
     );
     assert!(

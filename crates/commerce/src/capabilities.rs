@@ -1,7 +1,7 @@
 //! The capabilities of commerce.
 //!
 //! A site's own roles hold them, as every key Oxleaf knows: commerce declares no roles, and by
-//! default only the administrator holds them. Catalog, customers and rates are install-wide;
+//! default only the administrator holds them. Catalog, customers, rates and tax are install-wide;
 //! prices are held per site, because a price list is for the sites of its markets. An agent token
 //! carries a view capability when its scopes have `view`, and a manage capability when they have
 //! `edit`.
@@ -46,8 +46,16 @@ pub const CUSTOMERS_VIEW: ExtensionCapability =
 pub const CUSTOMERS_MANAGE: ExtensionCapability =
     ExtensionCapability::install("commerce.customers.manage").token_with(LeafAction::Edit);
 
+/// `commerce.tax.view`, install-wide: reading tax categories, zones and rates, and calculating tax.
+pub const TAX_VIEW: ExtensionCapability =
+    ExtensionCapability::install("commerce.tax.view").token_with(LeafAction::View);
+
+/// `commerce.tax.manage`, install-wide: writing tax zones and rates.
+pub const TAX_MANAGE: ExtensionCapability =
+    ExtensionCapability::install("commerce.tax.manage").token_with(LeafAction::Edit);
+
 /// Every capability of commerce: a role that holds all of them manages the whole shop.
-pub const ALL: [ExtensionCapability; 7] = [
+pub const ALL: [ExtensionCapability; 9] = [
     CATALOG_VIEW,
     CATALOG_MANAGE,
     PRICES_VIEW,
@@ -55,10 +63,12 @@ pub const ALL: [ExtensionCapability; 7] = [
     RATES_MANAGE,
     CUSTOMERS_VIEW,
     CUSTOMERS_MANAGE,
+    TAX_VIEW,
+    TAX_MANAGE,
 ];
 
 /// The English and Dutch label of each capability of [`ALL`], in its order.
-const LABELS: [(&str, &str); 7] = [
+const LABELS: [(&str, &str); 9] = [
     ("View the catalog", "Catalogus bekijken"),
     ("Manage the catalog", "Catalogus beheren"),
     ("View prices", "Prijzen bekijken"),
@@ -72,6 +82,8 @@ const LABELS: [(&str, &str); 7] = [
         "Manage customer groups and companies",
         "Klantgroepen en bedrijven beheren",
     ),
+    ("View tax", "Btw bekijken"),
+    ("Manage tax", "Btw beheren"),
 ];
 
 /// Every capability with its English and Dutch label, for the extension's registration.
@@ -113,6 +125,8 @@ mod tests {
                     "install",
                     Some(LeafAction::Edit)
                 ),
+                ("commerce.tax.view", "install", Some(LeafAction::View)),
+                ("commerce.tax.manage", "install", Some(LeafAction::Edit)),
             ]
         );
     }
