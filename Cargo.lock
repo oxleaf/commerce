@@ -2617,9 +2617,9 @@ checksum = "7e036b411754132fd6b74e94b74e9a13c5cf606fa93d1885c35860d3060820b1"
 
 [[package]]
 name = "oxleaf"
-version = "0.1.0-alpha.5"
+version = "0.1.0-alpha.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "78e62009cf85039aa3dccc6f4c2faaae4fdea12bc2236452b142e44b71b84e3d"
+checksum = "f9dfc266d3407da3cf68a267caf4de70b41ecb17d9b40b0d18ff29480422427c"
 dependencies = [
  "argon2",
  "async-trait",
@@ -2685,9 +2685,9 @@ dependencies = [
 
 [[package]]
 name = "oxleaf-macros"
-version = "0.1.0-alpha.5"
+version = "0.1.0-alpha.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "afa8bf47588df30bfb30ac329e56df622b86ea5691d94346aa4a429f417b0684"
+checksum = "e924df73f6e3b996c97673d59b08106389394d9c454314b9142bdf5ef6178cb2"
 dependencies = [
  "proc-macro2",
  "quote",

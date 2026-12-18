@@ -11,7 +11,7 @@ Use these versions together in a Laravel Rust 0.4.0 application.
 
 ```toml
 [dependencies]
-oxleaf = "=0.1.0-alpha.5"
+oxleaf = "=0.1.0-alpha.6"
 oxleaf-commerce = "=0.1.0-alpha.4"
 ```
 
