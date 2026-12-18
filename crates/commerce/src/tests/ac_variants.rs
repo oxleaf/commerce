@@ -559,6 +559,7 @@ async fn a_variant_is_read_with_its_option_values_and_version() {
             "status": "active",
             "leaf_state": "present",
             "tax_category": "standard",
+            "stock": null,
             "sellable": true,
             "option_values": { "colour": "red" },
             "weight_g": 450,
@@ -1457,4 +1458,56 @@ async fn an_update_to_the_stored_tax_category_is_a_no_op() {
 
     assert!(!outcome.changed);
     assert_eq!(get(&app, "HO-RED").await["version"], 1);
+}
+
+#[laravel::test]
+async fn ac_cart_06_stock_can_be_set_kept_and_cleared_but_never_set_negative() {
+    let app = fixture::catalog().await;
+    fixture::hoodie(&app).await;
+    let ada = app.as_user("ada");
+    let variant = ada
+        .dispatch_json(
+            "commerce_variant_create",
+            json!({
+                "leaf": app.id("product.hoodie"), "sku": "HO-RED", "stock": 3
+            }),
+        )
+        .await
+        .expect("create with stock");
+    let id = &variant["id"];
+    assert_eq!(variant["stock"], 3);
+    for (version, edit, stock) in [
+        (1, json!({"weight_g": 450}), json!(3)),
+        (2, json!({"stock": 0}), json!(0)),
+        (3, json!({"stock": null}), Value::Null),
+    ] {
+        let mut input = edit;
+        input["variant"] = id.clone();
+        input["base_version"] = json!(version);
+        ada.dispatch_json("commerce_variant_update", input)
+            .await
+            .expect("change variant");
+        let read = ada
+            .read_json("commerce_variant_get", json!({"variant": id}))
+            .await
+            .expect("get variant");
+        assert_eq!(read.get("stock"), Some(&stock));
+        assert_eq!(read["version"], version + 1);
+    }
+    let failure = ada
+        .dispatch_json(
+            "commerce_variant_update",
+            json!({
+                "variant": id, "base_version": 4, "stock": -1
+            }),
+        )
+        .await
+        .expect_err("cannot enter negative stock");
+    assert_eq!(problems(&failure)[0]["path"], "stock");
+    let list = ada
+        .read_json("commerce_variant_list", json!({}))
+        .await
+        .expect("list variants");
+    assert_eq!(list["items"][0]["version"], 4);
+    assert_eq!(list["items"][0].get("stock"), Some(&Value::Null));
 }

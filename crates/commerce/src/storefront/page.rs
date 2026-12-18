@@ -82,6 +82,7 @@ struct PageVariant {
     sku: String,
     option_values: BTreeMap<String, String>,
     sellable: bool,
+    in_stock: bool,
     prices: Prices,
 }
 
@@ -139,6 +140,7 @@ async fn product_page(site: &Site, leaf: LeafId) -> Result<Option<ProductPage>, 
                 id: quoted.variant.id,
                 sku: quoted.variant.sku,
                 sellable: quoted.sellable,
+                in_stock: quoted.variant.stock.is_none_or(|units| units > 0),
                 prices: quoted.prices,
             })
             .collect(),

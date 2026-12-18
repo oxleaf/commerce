@@ -46,6 +46,9 @@ pub(crate) struct CreateVariant {
     pub(crate) status: Option<SettableStatus>,
     /// The handle of a configured tax category; `standard` when left out.
     pub(crate) tax_category: Option<String>,
+    /// Available units, untracked when omitted or null.
+    #[schemars(extend("x-oxleaf-nullable" = true))]
+    pub(crate) stock: Option<i32>,
     /// In grams, from 0.
     pub(crate) weight_g: Option<i32>,
     /// In millimetres, from 0.
@@ -115,6 +118,7 @@ impl CreateVariant {
                 .tax_category
                 .clone()
                 .unwrap_or_else(|| STANDARD_CATEGORY.to_owned()),
+            stock: self.stock,
             weight_g: self.weight_g,
             length_mm: self.length_mm,
             width_mm: self.width_mm,
@@ -178,6 +182,7 @@ impl CreateVariant {
         check_measures(
             &mut problems,
             [
+                ("stock", self.stock),
                 ("weight_g", self.weight_g),
                 ("length_mm", self.length_mm),
                 ("width_mm", self.width_mm),
@@ -297,6 +302,10 @@ pub(crate) struct UpdateVariant {
     pub(crate) tax_category: Option<String>,
     /// The value of each option of the leaf, all of them: option handle to value handle.
     pub(crate) option_values: Option<BTreeMap<String, String>>,
+    /// Leave out to keep the current number, set to null to stop tracking it.
+    #[serde(default)]
+    #[schemars(extend("x-oxleaf-nullable" = true))]
+    pub(crate) stock: Change<i32>,
     #[serde(default)]
     #[schemars(extend("x-oxleaf-nullable" = true))]
     pub(crate) weight_g: Change<i32>,
@@ -357,19 +366,7 @@ impl UpdateVariant {
             "tax_category",
             &mut changes,
         );
-        let measures = [
-            ("weight_g", self.weight_g, stored.weight_g),
-            ("length_mm", self.length_mm, stored.length_mm),
-            ("width_mm", self.width_mm, stored.width_mm),
-            ("height_mm", self.height_mm, stored.height_mm),
-        ];
-        let measures: Vec<(&str, Option<i32>)> = measures
-            .into_iter()
-            .filter_map(|(name, input, now)| match input {
-                Change::Set(value) if value != now => Some((name, value)),
-                _ => None,
-            })
-            .collect();
+        let measures = self.changed_measures(&stored);
         changes.extend(measures.iter().map(|(name, _)| *name));
         let values = match values {
             Some(values) if values != *combinations_of(&[id]).await?.entry(id).or_default() => {
@@ -406,6 +403,7 @@ impl UpdateVariant {
         }
         for (name, value) in measures {
             let measure = match name {
+                "stock" => values! { stock: value },
                 "weight_g" => values! { weight_g: value },
                 "length_mm" => values! { length_mm: value },
                 "width_mm" => values! { width_mm: value },
@@ -439,6 +437,24 @@ impl UpdateVariant {
         ))
     }
 
+    /// Nullable counts and measures that this edit actually changes.
+    fn changed_measures(&self, stored: &Variant) -> Vec<(&'static str, Option<i32>)> {
+        let measures = [
+            ("stock", self.stock, stored.stock),
+            ("weight_g", self.weight_g, stored.weight_g),
+            ("length_mm", self.length_mm, stored.length_mm),
+            ("width_mm", self.width_mm, stored.width_mm),
+            ("height_mm", self.height_mm, stored.height_mm),
+        ];
+        measures
+            .into_iter()
+            .filter_map(|(name, input, now)| match input {
+                Change::Set(value) if value != now => Some((name, value)),
+                _ => None,
+            })
+            .collect()
+    }
+
     async fn check(&self, settings: &CommerceSettings) -> Result<VariantPlan, Error> {
         let stored = find_variant(self.variant.0).await?;
         checked_variant(&stored, self.base_version)?;
@@ -467,6 +483,7 @@ impl UpdateVariant {
         check_measures(
             &mut problems,
             [
+                ("stock", self.stock.value()),
                 ("weight_g", self.weight_g.value()),
                 ("length_mm", self.length_mm.value()),
                 ("width_mm", self.width_mm.value()),

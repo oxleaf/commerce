@@ -4,6 +4,7 @@
 
 use laravel::time::Timestamp;
 use oxleaf::Error;
+use oxleaf::schema::Problem;
 use oxleaf_commerce_pricing::{
     Buyer, Destination, RateRole, Region, ShippingInput, TaxError, TaxInput, TaxLineInput,
     TaxResult, calculate_tax,
@@ -17,7 +18,7 @@ use crate::markets::CommerceSettings;
 use crate::messages::{TAX_NO_ORIGIN, TAX_NO_RATE};
 use crate::ops::errors::{self, problem};
 use crate::ops::input::WireTime;
-use crate::prices::lines::{LineInput, price_lines};
+use crate::prices::lines::{LineInput, PricedLine, price_lines};
 use crate::prices::resolve::configured_market;
 
 /// The input of `commerce_tax_calculate`: the tax of `lines` and `shipping` in `currency`, for a
@@ -74,6 +75,17 @@ pub(crate) struct ShippingCost {
     pub(crate) includes_tax: bool,
 }
 
+impl From<&PricedLine> for TaxLineInput {
+    fn from(line: &PricedLine) -> Self {
+        Self {
+            key: line.variant.0.to_string(),
+            category: line.tax_category.clone(),
+            amount: line.amount,
+            includes_tax: line.includes_tax,
+        }
+    }
+}
+
 impl TaxCalculate {
     /// The tax of the lines and the shipping. Each line is priced as `commerce_price_resolve`
     /// prices it for an anonymous customer: its amount is the unit price times the quantity, it
@@ -110,13 +122,8 @@ impl TaxCalculate {
         let at = self.at.unwrap_or(now);
         let lines = price_lines(settings, market, self.currency, &self.lines, at, scope)
             .await?
-            .into_iter()
-            .map(|line| TaxLineInput {
-                key: line.variant.0.to_string(),
-                category: line.tax_category,
-                amount: line.amount,
-                includes_tax: line.includes_tax,
-            })
+            .iter()
+            .map(TaxLineInput::from)
             .collect();
         let input = TaxInput {
             currency: self.currency,
@@ -136,7 +143,10 @@ impl TaxCalculate {
             at,
         };
         let table = load_tax_table().await?;
-        calculate_tax(&input, &table).map_err(|error| tax_failed(&input, error))
+        match calculate_tax(&input, &table) {
+            Ok(tax) => Ok(tax),
+            Err(error) => Err(errors::validation_failed(vec![tax_problem(&input, error)?])),
+        }
     }
 }
 
@@ -146,11 +156,11 @@ fn overflow(pointer: &str) -> Error {
 }
 
 /// The error of a calculation that failed on `input`, at the first line it concerns.
-fn tax_failed(input: &TaxInput, error: TaxError) -> Error {
+pub(crate) fn tax_problem(input: &TaxInput, error: TaxError) -> Result<Problem, Error> {
     match error {
         TaxError::NoTaxOrigin => {
             let at = path_of(input, |line| line.includes_tax);
-            errors::validation_failed(vec![problem(at, TAX_NO_ORIGIN)])
+            Ok(problem(at, TAX_NO_ORIGIN))
         }
         TaxError::NoTaxRate {
             country,
@@ -161,15 +171,13 @@ fn tax_failed(input: &TaxInput, error: TaxError) -> Error {
             let at = path_of(input, |line| {
                 line.category == category && (role == RateRole::Destination || line.includes_tax)
             });
-            errors::validation_failed(vec![
-                problem(at, TAX_NO_RATE)
-                    .with("country", country.as_str())
-                    .with("region", region.as_ref().map(Region::as_str))
-                    .with("category", category.as_str())
-                    .with("role", role.as_str()),
-            ])
+            Ok(problem(at, TAX_NO_RATE)
+                .with("country", country.as_str())
+                .with("region", region.as_ref().map(Region::as_str))
+                .with("category", category.as_str())
+                .with("role", role.as_str()))
         }
-        TaxError::Overflow => overflow(""),
+        TaxError::Overflow => Err(overflow("")),
     }
 }
 

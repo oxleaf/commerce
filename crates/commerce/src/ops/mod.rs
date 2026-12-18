@@ -87,6 +87,7 @@ impl OpCx<'_> {
 /// registered under the extension's namespace.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Target {
+    Cart,
     Option,
     Variant,
     CustomerGroup,
@@ -100,7 +101,8 @@ pub(crate) enum Target {
 
 impl Target {
     /// Every target kind, for the extension's registration.
-    pub(crate) const ALL: [Target; 9] = [
+    pub(crate) const ALL: [Target; 10] = [
+        Target::Cart,
         Target::Option,
         Target::Variant,
         Target::CustomerGroup,
@@ -115,6 +117,7 @@ impl Target {
     /// The key: `commerce.variant`.
     pub(crate) const fn key(self) -> &'static str {
         match self {
+            Target::Cart => "commerce.cart",
             Target::Option => "commerce.option",
             Target::Variant => "commerce.variant",
             Target::CustomerGroup => "commerce.customer_group",
@@ -135,6 +138,7 @@ impl Target {
     /// The English and Dutch label of the kind.
     pub(crate) fn label(self) -> Label {
         let (en, nl) = match self {
+            Target::Cart => ("Cart", "Winkelwagen"),
             Target::Option => ("Option", "Optie"),
             Target::Variant => ("Variant", "Variant"),
             Target::CustomerGroup => ("Customer group", "Klantgroep"),
@@ -195,6 +199,7 @@ mod tests {
         assert_eq!(
             keys,
             [
+                "commerce.cart",
                 "commerce.option",
                 "commerce.variant",
                 "commerce.customer_group",
