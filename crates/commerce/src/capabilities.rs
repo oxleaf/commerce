@@ -1,10 +1,10 @@
 //! The capabilities of commerce.
 //!
 //! A site's own roles hold them, as every key Oxleaf knows: commerce declares no roles, and by
-//! default only the administrator holds them. Catalog, customers, rates and tax are install-wide;
-//! prices are held per site, because a price list is for the sites of its markets. An agent token
-//! carries a view capability when its scopes have `view`, and a manage capability when they have
-//! `edit`.
+//! default only the administrator holds them. Catalog, customers, rates, tax and shipping are
+//! install-wide; prices are held per site, because a price list is for the sites of its markets.
+//! An agent token carries a view capability when its scopes have `view`, and a manage capability
+//! when they have `edit`.
 //!
 //! ```ignore
 //! ox.role(
@@ -54,8 +54,16 @@ pub const TAX_VIEW: ExtensionCapability =
 pub const TAX_MANAGE: ExtensionCapability =
     ExtensionCapability::install("commerce.tax.manage").token_with(LeafAction::Edit);
 
+/// `commerce.shipping.view`, install-wide: reading shipping methods and quoting shipping.
+pub const SHIPPING_VIEW: ExtensionCapability =
+    ExtensionCapability::install("commerce.shipping.view").token_with(LeafAction::View);
+
+/// `commerce.shipping.manage`, install-wide: writing shipping methods.
+pub const SHIPPING_MANAGE: ExtensionCapability =
+    ExtensionCapability::install("commerce.shipping.manage").token_with(LeafAction::Edit);
+
 /// Every capability of commerce: a role that holds all of them manages the whole shop.
-pub const ALL: [ExtensionCapability; 9] = [
+pub const ALL: [ExtensionCapability; 11] = [
     CATALOG_VIEW,
     CATALOG_MANAGE,
     PRICES_VIEW,
@@ -65,10 +73,12 @@ pub const ALL: [ExtensionCapability; 9] = [
     CUSTOMERS_MANAGE,
     TAX_VIEW,
     TAX_MANAGE,
+    SHIPPING_VIEW,
+    SHIPPING_MANAGE,
 ];
 
 /// The English and Dutch label of each capability of [`ALL`], in its order.
-const LABELS: [(&str, &str); 9] = [
+const LABELS: [(&str, &str); 11] = [
     ("View the catalog", "Catalogus bekijken"),
     ("Manage the catalog", "Catalogus beheren"),
     ("View prices", "Prijzen bekijken"),
@@ -84,6 +94,8 @@ const LABELS: [(&str, &str); 9] = [
     ),
     ("View tax", "Btw bekijken"),
     ("Manage tax", "Btw beheren"),
+    ("View shipping", "Verzending bekijken"),
+    ("Manage shipping", "Verzending beheren"),
 ];
 
 /// Every capability with its English and Dutch label, for the extension's registration.
@@ -127,6 +139,12 @@ mod tests {
                 ),
                 ("commerce.tax.view", "install", Some(LeafAction::View)),
                 ("commerce.tax.manage", "install", Some(LeafAction::Edit)),
+                ("commerce.shipping.view", "install", Some(LeafAction::View)),
+                (
+                    "commerce.shipping.manage",
+                    "install",
+                    Some(LeafAction::Edit)
+                ),
             ]
         );
     }

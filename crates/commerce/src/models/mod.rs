@@ -14,6 +14,7 @@ mod catalog;
 mod customers;
 mod prices;
 mod rates;
+mod shipping;
 mod tax;
 
 pub(crate) use catalog::{
@@ -25,4 +26,8 @@ pub(crate) use prices::{
     PriceListStatus,
 };
 pub(crate) use rates::ExchangeRate;
+pub(crate) use shipping::{
+    ShippingFreeFrom, ShippingMethod, ShippingMethodCountry, ShippingMethodStatus, ShippingNames,
+    ShippingRate,
+};
 pub(crate) use tax::{TaxRate, TaxZone, TaxZoneMember};

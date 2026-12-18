@@ -8,6 +8,7 @@ mod ac_lifecycle;
 mod ac_price_lists;
 mod ac_rates;
 mod ac_registration;
+mod ac_shipping;
 mod ac_storefront;
 mod ac_tax;
 mod ac_variants;

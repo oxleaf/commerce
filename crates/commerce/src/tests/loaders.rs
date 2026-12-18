@@ -11,7 +11,7 @@ use oxleaf::testing::TestApp;
 use oxleaf_commerce_pricing::{
     CurrencyMode, CurrencyOffer, CustomerContext, ExchangeRate, MarketHandle, PriceListAudience,
     PriceListSnapshot, PriceListStatus, PriceQuery, PriceRow, Quantity, RateSet, RateSource,
-    VariantId, resolve_price,
+    ShippingMethodSnapshot, ShippingMethodStatus, VariantId, WeightTier, resolve_price,
 };
 use oxleaf_money::{Currency, Money, RoundingRule};
 use serde_json::{Value, json};
@@ -20,14 +20,17 @@ use super::fixture::{self, dispatch, run_op};
 use crate::access::ListScope;
 use crate::catalog::Variants;
 use crate::fx::ObservedRate;
+use crate::markets::CommerceSettings;
 use crate::ops::decode::decode;
 use crate::prices::PriceListView;
+use crate::prices::lines::{LineInput, PricedLine, price_lines};
 use crate::prices::lists::CreatePriceList;
 use crate::prices::loader::{load_effective_rates, load_price_lists, load_rates};
 use crate::prices::resolve::PriceResolve;
 use crate::prices::set_prices::SetPrices;
 use crate::rates::actions::SetExchangeRate;
 use crate::rates::store_provider_rates;
+use crate::shipping::loader::load_snapshots;
 
 fn at(text: &str) -> Timestamp {
     text.parse().expect("a time")
@@ -1019,4 +1022,200 @@ async fn no_price_without_any_list_is_not_found_without_lists_passed_over() {
         .expect_err("no price");
 
     assert_eq!(error.message, "There is no price.");
+}
+
+/// The lines of `lines` priced on the market `eu` in `currency`, at the fixture's now.
+async fn price_on_eu(
+    app: &TestApp,
+    currency: &str,
+    lines: &[(laravel::str::Uuid, i64)],
+) -> Result<Vec<PricedLine>, oxleaf::Error> {
+    let settings = app.resolve::<CommerceSettings>();
+    let market = settings.market("eu").expect("the market eu").clone();
+    let lines: Vec<LineInput> = lines
+        .iter()
+        .map(|&(variant, quantity)| LineInput {
+            variant: VariantId(variant),
+            quantity: Quantity::new(quantity).expect("a quantity"),
+        })
+        .collect();
+    let currency = self::currency(currency);
+    app.scope(async || {
+        price_lines(
+            &settings,
+            &market,
+            currency,
+            &lines,
+            at(fixture::STOREFRONT_NOW),
+            &ListScope::All,
+        )
+        .await
+    })
+    .await
+}
+
+#[laravel::test]
+async fn each_line_is_priced_for_an_anonymous_customer_with_its_variant_s_measures() {
+    let app = fixture::taxes().await;
+    let red = fixture::variant_id(&app, "HO-RED").await;
+    let line = |quantity: i64, amount: i64| PricedLine {
+        variant: VariantId(red),
+        quantity: Quantity::new(quantity).expect("a quantity"),
+        amount,
+        includes_tax: true,
+        tax_category: "standard".to_owned(),
+        weight_g: Some(450),
+    };
+
+    let in_eur = price_on_eu(&app, "EUR", &[(red, 1), (red, 10)])
+        .await
+        .expect("priced in EUR");
+    let in_usd = price_on_eu(&app, "USD", &[(red, 5)])
+        .await
+        .expect("priced in USD");
+    let none = price_on_eu(&app, "EUR", &[]).await.expect("no lines");
+
+    assert_eq!(in_eur, vec![line(1, 1995), line(10, 17_500)]);
+    assert_eq!(in_usd, vec![line(5, 10_995)]);
+    assert_eq!(none, Vec::new());
+}
+
+#[laravel::test]
+async fn a_line_fails_on_its_variant_its_price_or_an_amount_too_large() {
+    let app = fixture::taxes().await;
+    let red = fixture::variant_id(&app, "HO-RED").await;
+    let blue = fixture::variant_id(&app, "HO-BLUE").await;
+    let unknown = laravel::str::Uuid::nil();
+    let not_found = |error: oxleaf::Error| {
+        assert_eq!(error.kind, ErrorKind::NotFound, "{error:?}");
+        error.to_json()["error"]["resource"].clone()
+    };
+
+    let no_variant = price_on_eu(&app, "EUR", &[(blue, 1), (unknown, 1)])
+        .await
+        .expect_err("no such variant");
+    let no_price = price_on_eu(&app, "EUR", &[(red, 1), (blue, 1)])
+        .await
+        .expect_err("HO-BLUE has no price");
+    let too_large = price_on_eu(&app, "EUR", &[(red, 1), (red, i64::MAX)])
+        .await
+        .expect_err("the amount leaves i64");
+
+    // Every variant is read before any line is priced.
+    assert_eq!(not_found(no_variant), json!("variant"));
+    assert_eq!(not_found(no_price), json!("price"));
+    assert_eq!(too_large.kind, ErrorKind::InvalidInput, "{too_large:?}");
+    let issue = &too_large.to_json()["error"]["issues"][0];
+    assert_eq!(
+        json!([issue["pointer"], issue["code"]]),
+        json!(["/lines/1/quantity", "range"])
+    );
+}
+
+/// Each snapshot's handle and name, in their order.
+fn snapshot_names(snapshots: &[ShippingMethodSnapshot]) -> Vec<(&str, &str)> {
+    snapshots
+        .iter()
+        .map(|method| (method.handle.as_str(), method.name.as_str()))
+        .collect()
+}
+
+#[laravel::test]
+async fn a_market_s_methods_load_as_snapshots_named_for_the_locale() {
+    let app = fixture::shipping().await;
+    app.as_user("ada")
+        .dispatch_json(
+            "commerce_shipping_method_create",
+            json!({
+                "handle": "collect",
+                "market": "eu",
+                "names": { "nl": "Ophalen", "en": "Collect" },
+                "position": 4,
+                "prices_include_tax": false,
+                "rates": { "EUR": [{ "min_weight_g": 0, "amount": 100 }] },
+            }),
+        )
+        .await
+        .expect("ada creates collect");
+
+    let (dutch, german, uk) = app
+        .scope(async || {
+            (
+                load_snapshots("eu", Some("nl"))
+                    .await
+                    .expect("the eu methods"),
+                load_snapshots("eu", Some("de"))
+                    .await
+                    .expect("the eu methods"),
+                load_snapshots("uk", Some("en")).await.expect("no methods"),
+            )
+        })
+        .await;
+
+    assert_eq!(
+        snapshot_names(&dutch),
+        [
+            ("postnl", "PostNL"),
+            ("pickup", "Afhalen in de winkel"),
+            ("dhl-eu", "DHL Europe"),
+            ("world", "Worldwide"),
+            ("collect", "Ophalen"),
+        ]
+    );
+    // Without a text for the locale, the first one stored.
+    assert_eq!(
+        snapshot_names(&german),
+        [
+            ("postnl", "PostNL"),
+            ("pickup", "Pick up in store"),
+            ("dhl-eu", "DHL Europe"),
+            ("world", "Worldwide"),
+            ("collect", "Ophalen"),
+        ]
+    );
+    assert_eq!(uk, []);
+    let postnl = &dutch[0];
+    assert_eq!(
+        postnl,
+        &ShippingMethodSnapshot {
+            handle: "postnl".to_owned(),
+            market: MarketHandle::new("eu"),
+            name: "PostNL".to_owned(),
+            carrier: Some("PostNL".to_owned()),
+            status: ShippingMethodStatus::Active,
+            position: 0,
+            prices_include_tax: true,
+            max_weight_g: Some(10000),
+            countries: vec!["NL".parse().expect("a country")],
+            rates: [
+                (
+                    currency("EUR"),
+                    vec![
+                        WeightTier {
+                            min_weight_g: 0,
+                            amount: 495
+                        },
+                        WeightTier {
+                            min_weight_g: 2000,
+                            amount: 695
+                        },
+                    ],
+                ),
+                (
+                    currency("USD"),
+                    vec![WeightTier {
+                        min_weight_g: 0,
+                        amount: 595
+                    }]
+                ),
+            ]
+            .into(),
+            free_from: [(currency("EUR"), 10000)].into(),
+        }
+    );
+    assert_eq!(dutch[3].status, ShippingMethodStatus::Inactive);
+    assert_eq!(
+        (dutch[3].carrier.as_deref(), dutch[3].max_weight_g),
+        (None, None)
+    );
 }

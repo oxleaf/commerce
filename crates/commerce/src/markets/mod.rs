@@ -22,8 +22,8 @@ use crate::tax::TaxCategory;
 pub(crate) use check::{check, scheduled_rate_import};
 pub(crate) use reads::{MarketList, MarketListView};
 
-/// A market: a handle, a label, the sites it sells on, the currencies it prices in and the country
-/// whose tax its prices that include tax contain.
+/// A market: a handle, a label, the sites it sells on, the currencies it prices in, the country
+/// whose tax its prices that include tax contain and the countries it delivers to.
 ///
 /// ```ignore
 /// Market::new("eu")
@@ -32,6 +32,7 @@ pub(crate) use reads::{MarketList, MarketListView};
 ///     .currencies(&["EUR", "USD", "GBP"])
 ///     .default_currency("EUR")
 ///     .tax_origin("NL")
+///     .countries(&["NL", "BE", "DE", "US"])
 /// ```
 ///
 /// Nothing is checked until the app boots.
@@ -43,11 +44,12 @@ pub struct Market {
     currencies: Vec<String>,
     default_currency: Option<String>,
     tax_origin: Option<String>,
+    countries: Vec<String>,
 }
 
 impl Market {
     /// A market with this handle (`^[a-z][a-z0-9-]{0,31}$`), labelled with its handle, with no
-    /// sites and no currencies yet.
+    /// sites, no currencies and no countries yet.
     #[must_use]
     pub fn new(handle: &str) -> Market {
         Market {
@@ -57,6 +59,7 @@ impl Market {
             currencies: Vec::new(),
             default_currency: None,
             tax_origin: None,
+            countries: Vec::new(),
         }
     }
 
@@ -95,6 +98,15 @@ impl Market {
     #[must_use]
     pub fn tax_origin(mut self, country: &str) -> Market {
         self.tax_origin = Some(country.to_owned());
+        self
+    }
+
+    /// The ISO 3166-1 alpha-2 codes, in upper case, of the countries the market delivers to, in
+    /// the order a checkout offers them, such as `"NL"`; each at most once. The tax origin need
+    /// not be one of them. Without them the market still prices its pages, but quotes no shipping.
+    #[must_use]
+    pub fn countries(mut self, codes: &[&str]) -> Market {
+        self.countries = codes.iter().map(|&code| code.to_owned()).collect();
         self
     }
 }
@@ -227,6 +239,8 @@ pub(crate) struct ConfiguredMarket {
     pub(crate) default_currency: Currency,
     /// The country whose tax rates its prices that include tax contain; `None` when not set.
     pub(crate) tax_origin: Option<Country>,
+    /// The countries it delivers to, in the order a checkout offers them; empty when not set.
+    pub(crate) countries: Vec<Country>,
 }
 
 impl CommerceSettings {

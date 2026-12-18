@@ -41,6 +41,10 @@ pub(crate) enum BootProblem {
         market: String,
         code: String,
     },
+    DuplicateCountry {
+        market: String,
+        code: String,
+    },
     InvalidProviderName(String),
     InvalidImportTime(String),
 }
@@ -80,6 +84,9 @@ impl fmt::Display for BootProblem {
             BootProblem::UnknownCountry { market, code } => {
                 write!(f, "market {market} names the unknown country {code}")
             }
+            BootProblem::DuplicateCountry { market, code } => {
+                write!(f, "market {market} names the country {code} twice")
+            }
             BootProblem::InvalidProviderName(name) => {
                 write!(f, "invalid rate provider name: {name}")
             }
@@ -91,8 +98,9 @@ impl fmt::Display for BootProblem {
 }
 
 /// Checks `builder` against the content types and sites Oxleaf registered, in a fixed order: every
-/// purchasable type first, then every market handle, and so on; then the tax categories and the
-/// markets' tax origins; the name of the rate provider and the time of its daily import last.
+/// purchasable type first, then every market handle, and so on; then the tax categories, and each
+/// market's tax origin followed by its countries; the name of the rate provider and the time of
+/// its daily import last.
 ///
 /// # Errors
 ///
@@ -166,6 +174,7 @@ pub(crate) fn check(
     let tax_categories = tax_categories(&builder.tax_categories)?;
     for (market, configured) in markets.iter().zip(&mut configured) {
         configured.tax_origin = tax_origin(market)?;
+        configured.countries = countries(market)?;
     }
     let provider = builder.rate_provider.0.name();
     if !is_provider_name(provider) {
@@ -252,6 +261,7 @@ fn currencies(market: &Market) -> Result<ConfiguredMarket, BootProblem> {
         default_currency: currencies[0],
         currencies,
         tax_origin: None,
+        countries: Vec::new(),
     })
 }
 
@@ -292,6 +302,27 @@ fn tax_origin(market: &Market) -> Result<Option<Country>, BootProblem> {
             })
         })
         .transpose()
+}
+
+/// The countries the market delivers to, in its order: each must be an assigned ISO 3166-1 alpha-2
+/// code in upper case, and none may come twice. The first problem in that order is the one found.
+fn countries(market: &Market) -> Result<Vec<Country>, BootProblem> {
+    let mut countries: Vec<Country> = Vec::with_capacity(market.countries.len());
+    for code in &market.countries {
+        let country = code.parse().map_err(|_| BootProblem::UnknownCountry {
+            market: market.handle.clone(),
+            code: code.clone(),
+        })?;
+        if countries.contains(&country) {
+            return Err(BootProblem::DuplicateCountry {
+                market: market.handle.clone(),
+                code: code.clone(),
+            });
+        }
+        countries.push(country);
+    }
+
+    Ok(countries)
 }
 
 /// The market's default currency: the one it names, which must be one of `currencies`, or the
@@ -367,6 +398,7 @@ mod tests {
                     currencies: vec![currency("EUR"), currency("USD"), currency("GBP")],
                     default_currency: currency("EUR"),
                     tax_origin: None,
+                    countries: Vec::new(),
                 }],
                 tax_categories: vec![TaxCategory::standard()],
                 rate_provider: SharedProvider::default(),
@@ -645,6 +677,81 @@ mod tests {
                 format!("oxleaf-commerce: market eu names the unknown country {code}")
             );
         }
+    }
+
+    #[test]
+    fn a_country_that_is_not_an_assigned_country_code_is_refused() {
+        for code in ["nl", "XX", "EL", "UK", "NLD", ""] {
+            let market = eu().countries(&["NL", code]);
+
+            assert_eq!(
+                problem(&builder(&[], vec![market])),
+                format!("oxleaf-commerce: market eu names the unknown country {code}")
+            );
+        }
+    }
+
+    #[test]
+    fn a_country_listed_twice_in_a_market_is_refused() {
+        let market = eu().countries(&["NL", "BE", "DE", "BE"]);
+
+        assert_eq!(
+            problem(&builder(&[], vec![market])),
+            "oxleaf-commerce: market eu names the country BE twice"
+        );
+    }
+
+    #[test]
+    fn the_countries_keep_their_order_and_need_not_hold_the_tax_origin() {
+        let market = eu().tax_origin("NL").countries(&["US", "BE", "DE"]);
+
+        let settings = check(&builder(&[], vec![market]), &CONTENT_TYPES, &SITES)
+            .expect("the configuration is accepted");
+
+        assert_eq!(
+            settings.markets()[0].countries,
+            ["US", "BE", "DE"].map(|code| code.parse::<Country>().expect("a country"))
+        );
+    }
+
+    #[test]
+    fn a_market_without_countries_has_none() {
+        let settings = check(&builder(&[], vec![eu()]), &CONTENT_TYPES, &SITES)
+            .expect("the configuration is accepted");
+
+        assert_eq!(settings.markets()[0].countries, []);
+    }
+
+    #[test]
+    fn each_market_s_countries_are_checked_right_after_its_tax_origin() {
+        let uk = |origin| {
+            Market::new("uk")
+                .sites(&["brand-b-en"])
+                .currencies(&["GBP"])
+                .tax_origin(origin)
+        };
+        let countries_before_next_origin = vec![eu().countries(&["NL", "NL"]), uk("UK")];
+        let origin_before_countries = vec![eu().tax_origin("XX").countries(&["NL", "NL"])];
+        let unknown_before_twice = vec![eu().countries(&["NL", "NL", "XX"])];
+        let mut before_provider = with_provider("Bad-Name");
+        before_provider.markets = vec![eu().countries(&["NL", "NL"]), uk("GB")];
+
+        assert_eq!(
+            problem(&builder(&[], countries_before_next_origin)),
+            "oxleaf-commerce: market eu names the country NL twice"
+        );
+        assert_eq!(
+            problem(&builder(&[], origin_before_countries)),
+            "oxleaf-commerce: market eu names the unknown country XX"
+        );
+        assert_eq!(
+            problem(&builder(&[], unknown_before_twice)),
+            "oxleaf-commerce: market eu names the country NL twice"
+        );
+        assert_eq!(
+            problem(&before_provider),
+            "oxleaf-commerce: market eu names the country NL twice"
+        );
     }
 
     #[test]

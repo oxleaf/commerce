@@ -79,8 +79,21 @@ pub(crate) const TAX_NO_RATE: &str = "commerce.tax.noRate";
 /// Prices that include tax on a market without a tax origin.
 pub(crate) const TAX_NO_ORIGIN: &str = "commerce.tax.noOrigin";
 
+/// A shipping method's market that the configuration does not have.
+pub(crate) const SHIPPING_METHOD_MARKET_UNKNOWN: &str = "commerce.shippingMethod.market.unknown";
+/// A shipping method's country that is no country of its market.
+pub(crate) const SHIPPING_METHOD_COUNTRY_NOT_IN_MARKET: &str =
+    "commerce.shippingMethod.country.notInMarket";
+/// A shipping method's currency that is no currency of its market.
+pub(crate) const SHIPPING_METHOD_CURRENCY_NOT_IN_MARKET: &str =
+    "commerce.shippingMethod.currency.notInMarket";
+/// A currency's rates without a tier from 0 g.
+pub(crate) const SHIPPING_METHOD_RATES_NO_BASE: &str = "commerce.shippingMethod.rates.noBase";
+/// A shipping destination that is no country of the market.
+pub(crate) const SHIPPING_COUNTRY_NOT_IN_MARKET: &str = "commerce.shipping.countryNotInMarket";
+
 /// Every key with its English and Dutch text.
-const MESSAGES: [(&str, &str, &str); 35] = [
+const MESSAGES: [(&str, &str, &str); 40] = [
     (
         LEAF_NOT_PURCHASABLE,
         "Products of this type cannot be sold.",
@@ -255,6 +268,31 @@ const MESSAGES: [(&str, &str, &str); 35] = [
         TAX_NO_ORIGIN,
         "This market has no tax origin, so prices that include tax cannot be calculated.",
         "Deze markt heeft geen btw-herkomst, dus prijzen inclusief btw kunnen niet worden berekend.",
+    ),
+    (
+        SHIPPING_METHOD_MARKET_UNKNOWN,
+        "This market does not exist.",
+        "Deze markt bestaat niet.",
+    ),
+    (
+        SHIPPING_METHOD_COUNTRY_NOT_IN_MARKET,
+        "The market does not deliver to this country.",
+        "De markt levert niet in dit land.",
+    ),
+    (
+        SHIPPING_METHOD_CURRENCY_NOT_IN_MARKET,
+        "This currency is not a currency of the market.",
+        "Deze valuta hoort niet bij de markt.",
+    ),
+    (
+        SHIPPING_METHOD_RATES_NO_BASE,
+        "Add a rate from 0 g for this currency.",
+        "Voeg een tarief vanaf 0 g toe voor deze valuta.",
+    ),
+    (
+        SHIPPING_COUNTRY_NOT_IN_MARKET,
+        "The market does not deliver to this country.",
+        "De markt levert niet in dit land.",
     ),
 ];
 

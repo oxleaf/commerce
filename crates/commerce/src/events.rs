@@ -343,3 +343,29 @@ event! {
         tax_zone: Uuid,
     }
 }
+
+event! {
+    /// `CreateShippingMethod` created a shipping method with its countries, rates and free-from
+    /// amounts.
+    ShippingMethodCreated {
+        /// The method.
+        shipping_method: Uuid,
+    }
+}
+
+event! {
+    /// `UpdateShippingMethod` changed a shipping method.
+    ShippingMethodUpdated {
+        /// The method.
+        shipping_method: Uuid,
+    }
+}
+
+event! {
+    /// `DeleteShippingMethod` deleted a shipping method with its countries, rates and free-from
+    /// amounts.
+    ShippingMethodDeleted {
+        /// The method.
+        shipping_method: Uuid,
+    }
+}
