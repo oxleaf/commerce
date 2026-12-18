@@ -56,24 +56,15 @@ pub(crate) async fn load_snapshots(
         .collect())
 }
 
-/// The name of `names` for `locale`: the text of that locale exactly, else of its language
-/// subtag (`en` for `en-GB`), else the first one stored. Without a locale, as for a quote of a
-/// market rather than a site, it is the first one stored; without names, it is empty.
+/// The name of `names` for `locale`: the text of that locale, else the first one stored. Without a
+/// locale, as for a quote of a market rather than a site, it is the first one stored; without
+/// names, it is empty.
 pub(crate) fn name_for<'n>(names: &'n ShippingNames, locale: Option<&str>) -> &'n str {
-    let text_of = |wanted: &str| {
-        names
-            .iter()
-            .find(|(stored, _)| *stored == wanted)
-            .map(|(_, text)| text)
-    };
-    let language = locale
-        .and_then(|locale| locale.split_once('-'))
-        .map(|(language, _)| language);
-    locale
-        .and_then(text_of)
-        .or_else(|| language.and_then(text_of))
-        .or_else(|| names.iter().next().map(|(_, text)| text))
-        .unwrap_or_default()
+    match locale {
+        Some(locale) => names.text_for(locale),
+        None => names.iter().next().map(|(_, text)| text),
+    }
+    .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -91,15 +82,13 @@ mod tests {
     }
 
     #[test]
-    fn the_name_is_the_locale_s_then_its_language_s_then_the_first_stored() {
+    fn the_name_is_the_locale_s_else_the_first_stored() {
         let pickup = names(&[("nl", "Afhalen"), ("en-GB", "Collect"), ("en", "Pick up")]);
 
         assert_eq!(name_for(&pickup, Some("en-GB")), "Collect");
         assert_eq!(name_for(&pickup, Some("en")), "Pick up");
-        assert_eq!(name_for(&pickup, Some("en-US")), "Pick up");
-        assert_eq!(name_for(&pickup, Some("nl-BE")), "Afhalen");
+        assert_eq!(name_for(&pickup, Some("en-US")), "Afhalen");
         assert_eq!(name_for(&pickup, Some("de")), "Afhalen");
-        assert_eq!(name_for(&pickup, Some("zh-Hant-TW")), "Afhalen");
         assert_eq!(name_for(&pickup, None), "Afhalen");
         assert_eq!(name_for(&names(&[]), Some("en")), "");
     }

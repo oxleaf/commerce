@@ -498,7 +498,8 @@ action!(
     event: "ShippingMethodCreated",
     "Create a shipping method",
     "Adds a shipping method such as postnl to a market, with its name per locale, the countries of \
-     the market it serves, its weight tiers per currency and the goods total from which it is free.",
+     the market it serves, its weight tiers per currency and the goods total from which it is \
+     free.",
     needs: SHIPPING_MANAGE,
     destructive: false
 );

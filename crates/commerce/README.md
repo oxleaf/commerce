@@ -511,8 +511,8 @@ audited as every commerce write is. A method such as `postnl` has:
   (`commerce.shippingMethod.market.unknown`).
 - **names** per locale, at least one, kept in the order given
   (`{ "nl": "Afhalen in de winkel", "en": "Pick up in store" }`). A quote for a site shows the
-  name of the site's locale, else of its language (`en` for `en-GB`), else the first one given; a
-  quote for a market shows the first one given.
+  name of the site's locale, else the first one given; a quote for a market shows the first one
+  given.
 - an optional **carrier**, only a name; a **status**, `active` (the default) or `inactive`; and a
   **position** of at least 0. Methods are listed and quoted by position, then handle.
 - **countries**: some of the market's countries, or none for all of them. A country outside the
