@@ -30,7 +30,7 @@ use crate::markets::{CommerceSettings, MarketList, MarketListView};
 use crate::ops::{OpCx, errors};
 use crate::prices::PriceListView;
 use crate::prices::reads::{PriceListGet, PriceListList, PriceListPrices, PriceView};
-use crate::prices::resolve::PriceResolve;
+use crate::prices::resolve::{PriceResolve, configured_market};
 use crate::rates::reads::{EffectiveRateView, ExchangeRateList};
 use crate::tax::calculate::TaxCalculate;
 use crate::tax::reads::{TaxRateList, TaxRateView, TaxZoneGet, TaxZoneList, TaxZoneView};
@@ -340,10 +340,15 @@ read!(
     "The net, tax and gross of lines of variants and a shipping cost for a market or site, a \
      destination and a buyer, with each line priced as for an anonymous customer and taxed at the \
      rate in effect for its tax category.",
-    needs: [TAX_VIEW],
+    needs: [TAX_VIEW, PRICES_VIEW],
     |read, cx| {
         require(cx, TAX_VIEW).await?;
-        read.run(&*settings().await?, cx.now()).await
+        // The read prices each line, so it needs what `commerce_price_resolve` needs.
+        let settings = settings().await?;
+        let market = configured_market(&settings, read.site.as_deref(), read.market.as_deref())?;
+        let sites: Vec<&str> = market.sites.iter().map(String::as_str).collect();
+        require_prices_view_on_any(cx, &sites).await?;
+        read.run(&settings, cx.now()).await
     }
 );
 

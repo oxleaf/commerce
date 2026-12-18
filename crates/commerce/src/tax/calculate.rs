@@ -104,6 +104,8 @@ impl TaxCalculate {
     ///
     /// - `InvalidInput` when neither or both of `site` and `market` are given, or when an amount
     ///   leaves the range of `i64` minor units.
+    /// - `ValidationFailed` at `shipping.amount` with `validation.intMin` when the shipping cost is
+    ///   below 0: a shipping cost never lowers an order's total.
     /// - `NotFound` for a market, a site in no market or a variant that does not exist; `NotFound`
     ///   with the resource `price` when no list gives a line a price.
     /// - `ValidationFailed` with `commerce.tax.noRate` (the arguments `country`, `region`,
@@ -118,6 +120,11 @@ impl TaxCalculate {
         settings: &CommerceSettings,
         now: Timestamp,
     ) -> Result<TaxResult, Error> {
+        if self.shipping.is_some_and(|shipping| shipping.amount < 0) {
+            return Err(errors::validation_failed(vec![
+                problem("shipping.amount", "validation.intMin").with("min", 0_i64),
+            ]));
+        }
         let market = configured_market(settings, self.site.as_deref(), self.market.as_deref())?;
         let at = self.at.unwrap_or(now);
         let categories = self.categories().await?;

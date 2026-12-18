@@ -98,7 +98,10 @@ fn reads() -> Value {
         read("commerce_price_list_list", prices.clone()),
         read("commerce_price_list_prices", prices.clone()),
         read("commerce_price_resolve", prices),
-        read("commerce_tax_calculate", tax.clone()),
+        read(
+            "commerce_tax_calculate",
+            json!(["commerce.tax.view", "commerce.prices.view"])
+        ),
         read("commerce_tax_category_list", tax.clone()),
         read("commerce_tax_rate_list", tax.clone()),
         read("commerce_tax_zone_get", tax.clone()),

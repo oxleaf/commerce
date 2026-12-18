@@ -1017,3 +1017,83 @@ async fn prices_that_include_tax_need_a_tax_origin_and_a_missing_price_is_not_fo
     assert_eq!(no_price.kind, ErrorKind::NotFound, "{no_price:?}");
     assert_eq!(no_price.to_json()["error"]["resource"], json!("price"));
 }
+
+#[laravel::test]
+async fn the_calculation_needs_prices_view_on_a_site_of_the_market() {
+    let app = fixture::taxes().await;
+    let ada = UserId::from_uuid(app.id("user.ada")).expect("a user id");
+    let reader = app
+        .as_user("ada")
+        .dispatch(CreateToken {
+            name: "Brand B reader".to_owned(),
+            expires_in_days: None,
+            scopes: serde_json::from_value(json!({ "brand-b-en": ["view"] })).expect("scopes"),
+        })
+        .await
+        .expect("ada creates the token")
+        .token;
+    let red = fixture::variant_id(&app, "HO-RED").await;
+    let token = app.as_principal(Principal::mcp(reader, ada));
+
+    let zones = token
+        .read_json("commerce_tax_zone_list", json!({}))
+        .await
+        .expect("a view token carries commerce.tax.view");
+    let denied = token
+        .read_json(
+            "commerce_tax_calculate",
+            json!({
+                "market": "eu",
+                "destination": { "country": "DE" },
+                "buyer": { "kind": "consumer" },
+                "lines": [{ "variant": red, "quantity": 1 }],
+                "currency": "EUR",
+            }),
+        )
+        .await
+        .expect_err("brand-b-en is not a site of eu");
+
+    assert_eq!(zones["total"], json!(6));
+    assert_eq!(denied.kind, ErrorKind::PermissionDenied, "{denied:?}");
+    assert_eq!(
+        denied.to_json()["error"]["permission"],
+        json!("commerce.prices.view")
+    );
+}
+
+#[laravel::test]
+async fn a_shipping_cost_below_zero_is_refused() {
+    let app = fixture::taxes().await;
+    let red = fixture::variant_id(&app, "HO-RED").await;
+
+    let refused = app
+        .as_user("ada")
+        .read_json(
+            "commerce_tax_calculate",
+            json!({
+                "market": "eu",
+                "destination": { "country": "NL" },
+                "buyer": { "kind": "consumer" },
+                "lines": [{ "variant": red, "quantity": 1 }],
+                "currency": "EUR",
+                "shipping": { "amount": -495, "includes_tax": true },
+            }),
+        )
+        .await
+        .expect_err("a shipping cost never lowers the total");
+
+    assert_eq!(refused.kind, ErrorKind::ValidationFailed, "{refused:?}");
+    let problems = &refused.to_json()["error"]["problems"];
+    assert_eq!(
+        [
+            &problems[0]["path"],
+            &problems[0]["key"],
+            &problems[0]["args"]["min"]
+        ],
+        [
+            &json!("shipping.amount"),
+            &json!("validation.intMin"),
+            &json!(0)
+        ]
+    );
+}
