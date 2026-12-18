@@ -14,7 +14,10 @@ use crate::Commerce;
 /// The actions by wire name: struct name, the capability they need (`commerce.<needs>.manage`, or
 /// `-` for none and no transport, as for commerce's own `SyncLeafVariants`), audit code and whether
 /// they are destructive.
-const ACTIONS: [&str; 32] = [
+const ACTIONS: [&str; 35] = [
+    "commerce_cart_update UpdateCart carts updated no",
+    "commerce_cart_visit VisitCart - updated no",
+    "commerce_carts_prune PruneCarts - commerce.carts_pruned yes",
     "commerce_company_create CreateCompany customers created no",
     "commerce_company_delete DeleteCompany customers commerce.company_deleted yes",
     "commerce_company_update UpdateCompany customers updated no",
@@ -88,6 +91,8 @@ fn reads() -> Value {
     let tax = json!(["commerce.tax.view"]);
     let shipping = json!(["commerce.shipping.view"]);
     json!([
+        read("commerce_cart_get", json!(["commerce.carts.view"])),
+        read("commerce_cart_list", json!(["commerce.carts.view"])),
         read("commerce_company_get", customers.clone()),
         read("commerce_company_list", customers.clone()),
         read("commerce_customer_group_get", customers.clone()),
@@ -160,6 +165,8 @@ async fn ac_creg_01_extension_list_shows_what_commerce_registers() {
             "actions": actions(),
             "reads": reads(),
             "capabilities": [
+                { "key": "commerce.carts.manage", "scope": "site", "token_with": "edit" },
+                { "key": "commerce.carts.view", "scope": "site", "token_with": "view" },
                 { "key": "commerce.catalog.manage", "scope": "install", "token_with": "edit" },
                 { "key": "commerce.catalog.view", "scope": "install", "token_with": "view" },
                 { "key": "commerce.customers.manage", "scope": "install", "token_with": "edit" },
@@ -173,6 +180,7 @@ async fn ac_creg_01_extension_list_shows_what_commerce_registers() {
                 { "key": "commerce.tax.view", "scope": "install", "token_with": "view" },
             ],
             "target_kinds": [
+                "commerce.cart",
                 "commerce.company",
                 "commerce.customer_group",
                 "commerce.exchange_rate",
@@ -184,6 +192,8 @@ async fn ac_creg_01_extension_list_shows_what_commerce_registers() {
                 "commerce.variant",
             ],
             "tables": [
+                "commerce_cart_lines",
+                "commerce_carts",
                 "commerce_companies",
                 "commerce_customer_groups",
                 "commerce_exchange_rates",
@@ -381,9 +391,10 @@ async fn assert_commerce_transports(app: &TestApp, secret: &str) {
         ]
     );
     assert!(
-        tools
-            .iter()
-            .all(|(name, _)| name != "commerce_leaf_variants_sync"),
+        tools.iter().all(|(name, _)| !matches!(
+            name.as_str(),
+            "commerce_leaf_variants_sync" | "commerce_cart_visit" | "commerce_carts_prune"
+        )),
         "{tools:?}"
     );
     let commands = app.command_names();

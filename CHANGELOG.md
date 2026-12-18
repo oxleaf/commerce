@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Guest carts share live prices, tax and shipping estimates across sites of a market where
+  cookies can be shared. The [cart routes](crates/commerce/README.md#guest-carts) report stock
+  and availability corrections. Product pages now show `in_stock`.
+- Run `migrate` to add carts, cart lines and optional stock on variants. The scheduler removes
+  expired carts daily. `capabilities::ALL` now includes `commerce.carts.view` and
+  `commerce.carts.manage`, each checked on every site for active cart management.
+
+- Requires Oxleaf CMS `0.1.0-alpha.6`.
 - Prices on a site's pages: `storefront::ProductData` puts a product's options, variants and
   their prices in every currency of the market on its page, and `storefront::offers` gives the
   lowest prices for an overview of products. The README shows the data and how to cache these

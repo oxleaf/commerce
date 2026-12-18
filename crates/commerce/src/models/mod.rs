@@ -10,6 +10,7 @@
 //! turns into the pricing crate's ids at the edge (`VariantId::from(variant.id)`). Decimals (a
 //! margin, a rate) are canonical decimal strings: an operation parses them with the money crate.
 
+mod cart;
 mod catalog;
 mod customers;
 mod prices;
@@ -17,6 +18,7 @@ mod rates;
 mod shipping;
 mod tax;
 
+pub(crate) use cart::Cart;
 pub(crate) use catalog::{
     LeafSite, LeafState, OptionValue, ProductOption, Variant, VariantOptionValue, VariantStatus,
 };

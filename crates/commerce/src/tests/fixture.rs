@@ -180,7 +180,9 @@ pub(crate) async fn commerce_access() -> (TestApp, [PriceListView; 4]) {
 }
 
 /// The names of commerce's events, which [`listen`] records.
-pub(crate) const COMMERCE_EVENTS: [&str; 31] = [
+pub(crate) const COMMERCE_EVENTS: [&str; 33] = [
+    "CartUpdated",
+    "CartsPruned",
     "OptionCreated",
     "OptionUpdated",
     "OptionDeleted",
@@ -952,7 +954,7 @@ pub(crate) fn configure_shipping(c: &mut CommerceBuilder) {
 }
 
 /// `Product` purchasable, the tax categories `reduced` and `zero`, and `eu` as `market`.
-fn configure_taxes_with(c: &mut CommerceBuilder, eu: Market) {
+pub(crate) fn configure_taxes_with(c: &mut CommerceBuilder, eu: Market) {
     c.purchasable::<Product>()
         .tax_category("reduced", Label::new("Reduced").with("nl", "Verlaagd"))
         .tax_category("zero", Label::new("Zero").with("nl", "Nul"))
@@ -1098,4 +1100,42 @@ pub(crate) async fn shipping() -> TestApp {
     tax_zones(&app).await;
     create_shipping_methods(&app).await;
     app
+}
+
+/// A counter of the queries `app` runs from now on, on every connection, with the SQL of each.
+/// A listener cannot be removed, so a test compares the counts before and after what it measures.
+#[derive(Clone, Default)]
+pub(crate) struct Queries(Arc<Mutex<Vec<String>>>);
+
+impl Queries {
+    pub(crate) async fn listen(app: &TestApp) -> Queries {
+        let queries = Queries::default();
+        let recorded = queries.clone();
+        app.scope(async move || {
+            laravel::db::listen(move |query| {
+                recorded
+                    .0
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(query.sql.clone());
+            });
+        })
+        .await;
+        queries
+    }
+
+    /// The SQL of every query since the listener was installed.
+    fn all(&self) -> Vec<String> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// The SQL of the queries `f` ran.
+    pub(crate) async fn during<T>(&self, f: impl AsyncFnOnce() -> T) -> (T, Vec<String>) {
+        let before = self.all().len();
+        let value = f().await;
+        (value, self.all().split_off(before))
+    }
 }

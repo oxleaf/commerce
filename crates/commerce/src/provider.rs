@@ -47,6 +47,11 @@ impl ServiceProvider for CommerceServiceProvider {
     fn register(&self, app: &mut Registrar) {
         app.migrations().add(migrations());
         app.discover(env!("CARGO_CRATE_NAME"));
+        crate::routes::register(app);
+        app.schedule()
+            .command("commerce:carts-prune")
+            .daily()
+            .on_one_runner();
         // A time the boot check refuses schedules nothing, so the boot fails with commerce's
         // problem rather than with the scheduler's, which checks its tasks before any boot.
         if let Some(time) = markets::scheduled_rate_import(&self.builder) {

@@ -31,7 +31,7 @@ Money, currencies and rounding are `oxleaf-money` in its own repository
 ([`oxleaf/money`](https://github.com/oxleaf/money), its own version line), a git dependency at its
 tag. A change there is made and tagged in that repository first.
 
-**Versions:** `oxleaf` is the published crate (`oxleaf = "0.1.0-alpha.5"`), and `Cargo.lock`,
+**Versions:** `oxleaf` is the published crate (`oxleaf = "0.1.0-alpha.6"`), and `Cargo.lock`,
 committed, holds what a site installs. Dependency requirements are carets of the locked version
 written in full (`1.43.0`), as in the core; the workspace's own crates are `=x.y.z` with a `path`.
 `sh scripts/check-core-main.sh` and CI's `core-main` job build against the core's `main` in a
@@ -40,15 +40,15 @@ written in full (`1.43.0`), as in the core; the workspace's own crates are `=x.y
 ## The package crate
 
 `crates/commerce` follows the Laravel Rust package skeleton
-(`ryangjchandler/laravel-rust-package-skeleton`) and the framework's `packages.md`, without its
-routes, views and assets: commerce is headless, and its admin screens are declarative resources that
-the core renders.
+(`ryangjchandler/laravel-rust-package-skeleton`) and the framework's `packages.md`. Commerce
+provides JSON routes for the shop and ships no views or assets. Its admin screens are declarative
+resources that the core renders.
 
 - **Layout:** `src/lib.rs` holds only `mod` declarations and public exports (Rust skips a file no
   `mod` line names, so `discover` never sees it); `src/provider.rs` only registers the package's
   parts; `src/config.rs` holds `#[derive(Section)]` structs; `database/migrations/` with `build.rs`;
-  further modules as an application names them (`src/console/`, `src/services/`, `src/models/`,
-  `src/listeners/`).
+  further modules as an application names them (`src/console/`, `src/routes/`, `src/http/handlers/`,
+  `src/models/`, `src/listeners/`).
 - **Features:** keep `laravel-rust` at `default-features = false` in `[dependencies]` and enable only
   what commerce's own code uses; Cargo forces every feature here onto every site that installs
   commerce. Features only tests need go in `[dev-dependencies]`.

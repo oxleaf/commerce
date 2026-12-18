@@ -368,6 +368,7 @@ macro_rules! versioned {
 
 versioned!(
     Stamp,
+    crate::models::Cart,
     crate::models::Variant,
     crate::models::ProductOption,
     crate::models::CustomerGroup,

@@ -4,11 +4,11 @@
 //!
 //! The catalog, customer, exchange rate, tax and shipping actions need an install-wide capability,
 //! so a denial carries the site `null`. The price list actions need `commerce.prices.manage` on
-//! every site of the list's markets, so a denial names the first site where it is not held. Every
-//! action has `user_only: false` and both transports; only the deletes are `destructive`.
+//! every site of the list's markets, so a denial names the first site where it is not held.
+//! Managing active carts requires `commerce.carts.manage` on every site of the installation.
 //!
-//! `SyncLeafVariants` is the exception: commerce dispatches it from core's leaf events as its own
-//! principal, so it needs no capability, has no transport and refuses everyone else.
+//! Only commerce itself runs the leaf sync, guest changes and expired cart cleanup. These
+//! actions have no command or MCP tool of their own.
 
 use oxleaf::Error;
 use oxleaf::action::{
@@ -21,6 +21,8 @@ use crate::access::{all_sites, require, require_on_every_site};
 use crate::capabilities::{
     CATALOG_MANAGE, CUSTOMERS_MANAGE, PRICES_MANAGE, RATES_MANAGE, SHIPPING_MANAGE, TAX_MANAGE,
 };
+use crate::cart::actions::{PruneCarts, UpdateCart, VisitCart, VisitedCart};
+use crate::cart::reads::CartDetail;
 use crate::catalog::lifecycle::{SyncLeafVariants, SyncedVariants};
 use crate::catalog::options::{CreateOption, DeleteOption, UpdateOption};
 use crate::catalog::reads::{OptionView, VariantView};
@@ -86,6 +88,9 @@ pub(crate) fn register(ext: &mut ExtensionBuilder) {
         .action::<CreateShippingMethod>()
         .action::<UpdateShippingMethod>()
         .action::<DeleteShippingMethod>()
+        .action::<VisitCart>()
+        .action::<UpdateCart>()
+        .action::<PruneCarts>()
         .action::<SyncLeafVariants>();
 }
 
@@ -572,41 +577,85 @@ action!(
     }
 );
 
-impl Action for SyncLeafVariants {
-    type Output = SyncedVariants;
-    const META: ActionMeta = ActionMeta {
-        name: "SyncLeafVariants",
-        wire_name: "commerce_leaf_variants_sync",
-        audit_code: LEAF_VARIANTS_SYNCED,
-        event: "LeafVariantsSynced",
-        title: "Sync variants with their leaf",
-        description: "Brings the variants of a trashed, restored or purged leaf and its descendants \
-                      in step with the leaf. Only commerce itself runs it, on core's leaf events.",
-        needs: &[],
-        user_only: false,
-        cli: false,
-        mcp: false,
-        destructive: false,
+action!(
+    UpdateCart -> CartDetail,
+    "commerce_cart_update",
+    audit_code: "updated",
+    event: "CartUpdated",
+    "Update a cart",
+    "Edit the lines or choices of an active cart. Requires cart management on every site.",
+    needs: crate::capabilities::CARTS_MANAGE,
+    destructive: false,
+    authorize: |_input, cx| {
+        crate::access::require_for_carts(cx, cx.sites(), crate::capabilities::CARTS_MANAGE).await
+    }
+);
+
+/// Internal writes have neither transport. Only this extension may dispatch them.
+macro_rules! internal_action {
+    ($input:ident -> $output:ty, $wire:literal, $code:expr, $event:literal,
+        $title:literal, $description:literal, destructive: $destructive:literal) => {
+        impl Action for $input {
+            type Output = $output;
+            const META: ActionMeta = ActionMeta {
+                name: stringify!($input),
+                wire_name: $wire,
+                audit_code: $code,
+                event: $event,
+                title: $title,
+                description: $description,
+                needs: &[],
+                user_only: false,
+                cli: false,
+                mcp: false,
+                destructive: $destructive,
+            };
+
+            fn authorize(
+                &self,
+                cx: &mut ActionCx<'_>,
+            ) -> impl Future<Output = Result<(), Error>> + Send {
+                std::future::ready(if is_commerce(cx.principal()) {
+                    Ok(())
+                } else {
+                    Err(only_commerce(Self::META.wire_name))
+                })
+            }
+
+            async fn validate(&self, cx: &mut ActionCx<'_>) -> Result<(), Error> {
+                let settings = settings().await?;
+                $input::validate(self, &op_cx(cx, &settings, Self::META.name)).await
+            }
+
+            async fn execute(self, cx: &mut ActionCx<'_>) -> Result<Outcome<$output>, Error> {
+                let settings = settings().await?;
+                $input::execute(self, &op_cx(cx, &settings, Self::META.name)).await
+            }
+        }
     };
-
-    fn authorize(&self, cx: &mut ActionCx<'_>) -> impl Future<Output = Result<(), Error>> + Send {
-        std::future::ready(if is_commerce(cx.principal()) {
-            Ok(())
-        } else {
-            Err(only_commerce(Self::META.wire_name))
-        })
-    }
-
-    async fn validate(&self, cx: &mut ActionCx<'_>) -> Result<(), Error> {
-        let settings = settings().await?;
-        SyncLeafVariants::validate(self, &op_cx(cx, &settings, Self::META.name)).await
-    }
-
-    async fn execute(self, cx: &mut ActionCx<'_>) -> Result<Outcome<SyncedVariants>, Error> {
-        let settings = settings().await?;
-        SyncLeafVariants::execute(self, &op_cx(cx, &settings, Self::META.name)).await
-    }
 }
+
+internal_action!(
+    SyncLeafVariants -> SyncedVariants, "commerce_leaf_variants_sync", LEAF_VARIANTS_SYNCED,
+    "LeafVariantsSynced", "Sync variants with their leaf",
+    "Brings the variants of a trashed, restored or purged leaf and its descendants \
+     in step with the leaf. Only commerce itself runs it, on core's leaf events.",
+    destructive: false
+);
+
+internal_action!(
+    VisitCart -> VisitedCart, "commerce_cart_visit", "updated",
+    "CartUpdated", "Change a guest cart",
+    "Apply a visitor's changes or reconcile a cart on the current site.",
+    destructive: false
+);
+
+internal_action!(
+    PruneCarts -> u64, "commerce_carts_prune", crate::ops::audit::CARTS_PRUNED,
+    "CartsPruned", "Remove expired carts",
+    "Delete expired carts and their lines.",
+    destructive: true
+);
 
 /// The refusal of `action`, which only commerce itself may run, to any other principal: a
 /// `PermissionDenied` with no permission, since no grant lets another principal run it, and the

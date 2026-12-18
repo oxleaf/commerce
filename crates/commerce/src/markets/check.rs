@@ -45,6 +45,18 @@ pub(crate) enum BootProblem {
         market: String,
         code: String,
     },
+    UnservedCountry {
+        market: String,
+        code: String,
+    },
+    InvalidPreference {
+        market: String,
+        method: String,
+    },
+    DuplicatePreference {
+        market: String,
+        code: String,
+    },
     InvalidProviderName(String),
     InvalidImportTime(String),
 }
@@ -86,6 +98,21 @@ impl fmt::Display for BootProblem {
             }
             BootProblem::DuplicateCountry { market, code } => {
                 write!(f, "market {market} names the country {code} twice")
+            }
+            BootProblem::UnservedCountry { market, code } => {
+                write!(f, "market {market} does not deliver to {code}")
+            }
+            BootProblem::InvalidPreference { market, method } => {
+                write!(
+                    f,
+                    "invalid preferred shipping method in market {market}: {method}"
+                )
+            }
+            BootProblem::DuplicatePreference { market, code } => {
+                write!(
+                    f,
+                    "market {market} has two preferred shipping methods for {code}"
+                )
             }
             BootProblem::InvalidProviderName(name) => {
                 write!(f, "invalid rate provider name: {name}")
@@ -175,6 +202,7 @@ pub(crate) fn check(
     for (market, configured) in markets.iter().zip(&mut configured) {
         configured.tax_origin = tax_origin(market)?;
         configured.countries = countries(market)?;
+        delivery_preferences(market, configured)?;
     }
     let provider = builder.rate_provider.0.name();
     if !is_provider_name(provider) {
@@ -262,7 +290,52 @@ fn currencies(market: &Market) -> Result<ConfiguredMarket, BootProblem> {
         currencies,
         tax_origin: None,
         countries: Vec::new(),
+        default_country: None,
+        preferred_shipping_methods: std::collections::BTreeMap::new(),
     })
+}
+
+/// Only delivery countries can be used in an estimate. The methods themselves are live data.
+fn delivery_preferences(
+    market: &Market,
+    configured: &mut ConfiguredMarket,
+) -> Result<(), BootProblem> {
+    let delivery_country = |code: &str| {
+        configured
+            .countries
+            .iter()
+            .copied()
+            .find(|country| country.as_str() == code)
+            .ok_or_else(|| BootProblem::UnservedCountry {
+                market: market.handle.clone(),
+                code: code.to_owned(),
+            })
+    };
+    configured.default_country = market
+        .default_country
+        .as_deref()
+        .map(delivery_country)
+        .transpose()?;
+    for (code, method) in &market.preferred_shipping_methods {
+        let country = delivery_country(code)?;
+        if !is_handle(method) {
+            return Err(BootProblem::InvalidPreference {
+                market: market.handle.clone(),
+                method: method.clone(),
+            });
+        }
+        if configured
+            .preferred_shipping_methods
+            .insert(country, method.clone())
+            .is_some()
+        {
+            return Err(BootProblem::DuplicatePreference {
+                market: market.handle.clone(),
+                code: code.clone(),
+            });
+        }
+    }
+    Ok(())
 }
 
 /// `standard` followed by the `declared` categories, in their order: every handle must have the
@@ -399,6 +472,8 @@ mod tests {
                     default_currency: currency("EUR"),
                     tax_origin: None,
                     countries: Vec::new(),
+                    default_country: None,
+                    preferred_shipping_methods: std::collections::BTreeMap::new(),
                 }],
                 tax_categories: vec![TaxCategory::standard()],
                 rate_provider: SharedProvider::default(),

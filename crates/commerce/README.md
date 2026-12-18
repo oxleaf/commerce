@@ -1,8 +1,8 @@
 # oxleaf-commerce
 
 The Oxleaf Commerce extension for [Oxleaf CMS](https://github.com/oxleaf/cms) on Laravel Rust: its
-tables, configuration, actions, reads, capabilities, events, the daily rate import, tax and
-shipping. Money lives in `oxleaf-money`, the pure price, tax and shipping calculations in
+tables, configuration, actions, reads, capabilities, events, the daily rate import, tax, shipping and
+guest carts. Money lives in `oxleaf-money`, the pure price, tax and shipping calculations in
 `oxleaf-commerce-pricing`.
 
 ## Installing
@@ -11,7 +11,7 @@ Use these versions together in a Laravel Rust 0.4.0 application.
 
 ```toml
 [dependencies]
-oxleaf = "=0.1.0-alpha.5"
+oxleaf = "=0.1.0-alpha.6"
 oxleaf-commerce = "=0.1.0-alpha.4"
 ```
 
@@ -31,7 +31,9 @@ providers.add(oxleaf_commerce::CommerceServiceProvider::new(|c| {
             .currencies(&["EUR", "USD", "GBP"])
             .default_currency("EUR")
             .tax_origin("NL")
-            .countries(&["NL", "BE", "DE", "US"]),
+            .countries(&["NL", "BE", "DE", "US"])
+            .default_country("NL")
+            .preferred_shipping_method("NL", "postnl"),
     );
     c.tax_category("reduced", Label::new("Reduced").with("nl", "Verlaagd"));
     c.rate_provider(EcbProvider::default());
@@ -72,16 +74,14 @@ that finds everything in step changes nothing.
 
 `Commerce` registers everything under the namespace `commerce`; `extension_list` shows it.
 
-- **Actions**: 32 writes, such as `commerce_variant_create` and `commerce_prices_set`.
-  Each but one is a generated command (`oxleaf:commerce-variant:create`) and an MCP tool of the
-  same name, and none is user only, so agent tokens may write. The seven deletes and
-  `commerce_markets_prune` are destructive. `commerce_leaf_variants_sync` is neither a command nor
-  a tool: only commerce itself runs it, from its listeners.
-- **Reads**: 21 reads, such as `commerce_variant_list`, `commerce_price_resolve`,
-  `commerce_tax_calculate` and `commerce_shipping_quote`, each a command and an MCP tool too.
+- Commerce registers 35 actions. Of these, 32 have both a CLI command and an MCP tool.
+  Only commerce can run `commerce_leaf_variants_sync`, `commerce_cart_visit` and
+  `commerce_carts_prune`.
+- All 23 reads have a command and an MCP tool, including `commerce_tax_calculate`,
+  `commerce_shipping_quote`, `commerce_cart_list` and `commerce_cart_get`.
 - **Capabilities, audit codes and target kinds**: see below; the audit log names commerce's
   changes with codes such as `commerce.prices_set` and targets such as `commerce.price_list`.
-- **Tables**: the nineteen `commerce_` tables, which only commerce's own actions write.
+- **Tables**: the 21 `commerce_` tables, which only commerce's own actions write.
 - **No admin screens yet**: every read and action is shaped for core's declarative resources,
   which commerce registers in a later block.
 
@@ -100,10 +100,13 @@ that finds everything in step changes nothing.
 | `commerce.tax.manage` | install | `edit` | Writing tax zones and rates |
 | `commerce.shipping.view` | install | `view` | Reading shipping methods and quoting shipping |
 | `commerce.shipping.manage` | install | `edit` | Writing shipping methods |
+| `commerce.carts.view` | every site | `view` | Listing and inspecting active carts |
+| `commerce.carts.manage` | every site | `edit` | Editing active carts |
 
 Commerce declares no roles: by default only Oxleaf's administrator holds these capabilities. A
 site that wants a shop manager, a price viewer or a tax reader declares its own roles in Oxleaf's
-`configure`, with the constants of `oxleaf_commerce::capabilities`; `ALL` holds all eleven:
+`configure`, with the constants of `oxleaf_commerce::capabilities`. The following example uses
+`ALL`, which includes both cart permissions.
 
 ```rust
 use oxleaf::auth::{Capability, Role};
@@ -238,7 +241,7 @@ A queued listener stores the event's `serde` form, so a member added to an event
 
 Commerce shows a visitor the variants, prices and sellability of a purchasable leaf through core's
 props extensions: `oxleaf_commerce::storefront::ProductData` for the leaf's own page, and
-`oxleaf_commerce::storefront::offers` for an overview. There is no HTTP endpoint of its own.
+`oxleaf_commerce::storefront::offers` for an overview. The cart has [separate JSON routes](#guest-carts).
 
 ### The product page
 
@@ -276,6 +279,7 @@ The content type must be routable, or the boot stops. Its pages then carry `data
         "sku": "TEE-RED",
         "option_values": { "colour": "red" },
         "sellable": true,
+        "in_stock": true,
         "prices": {
           "EUR": { "amount": 1995, "currency": "EUR", "prices_include_tax": true },
           "GBP": { "amount": 1762, "currency": "GBP", "prices_include_tax": true },
@@ -287,6 +291,7 @@ The content type must be routable, or the boot stops. Its pages then carry `data
         "sku": "TEE-BLUE",
         "option_values": { "colour": "blue" },
         "sellable": true,
+        "in_stock": true,
         "prices": {
           "EUR": { "amount": 1795, "currency": "EUR", "prices_include_tax": true },
           "GBP": { "amount": 1585, "currency": "GBP", "prices_include_tax": true },
@@ -402,9 +407,11 @@ that is not sellable, with `null` and `false` for each currency.
   currency, so every view of such a page reports it again; the page still renders, and no other
   list stands in. A failing database fails the page, as for every props extension.
 - **`sellable` per site.** `sellable` is whether the variant is sellable on the request's site (see
-  [Where a variant is sellable](#where-a-variant-is-sellable)); it says nothing about the price. A
-  variant can be bought in a currency when it is `sellable` and has a price in it. A preview
-  carries the same data, so the variants of a draft show with `sellable: false`.
+  [Where a variant is sellable](#where-a-variant-is-sellable)). Buying also requires a price in
+  the chosen currency and enough stock. A draft still shows `sellable: false` in preview.
+- **Stock.** The product page gives `in_stock: true` when stock is untracked or positive.
+  The cart checks the requested quantity against current stock. Only catalogue readers see the
+  actual count.
 - **A site in no market** gets `commerce: null` on the page, and offers that are not sellable and
   have no prices.
 - **A fixed number of queries.** One page, or one call of `offers`, runs the same number of queries
@@ -581,6 +588,95 @@ Both are install-wide and carried by an agent token's `view` and `edit` scopes, 
 write methods. The quote prices lines, so it needs `commerce.shipping.view` and
 `commerce.prices.view` on a site of the market. `capabilities::ALL` includes both shipping
 capabilities.
+
+## Guest carts
+
+Run `migrate` to add `commerce_carts`, `commerce_cart_lines` and nullable `stock` on variants.
+Set a non-negative number of units through `commerce_variant_create` or `commerce_variant_update`.
+Omit `stock` on update to keep it, or send `null` to stop tracking it. Existing variants start
+untracked. Putting a variant in a cart reserves no stock.
+
+### Storefront requests
+
+Use the absolute path `/commerce/{site}/cart` on the site's host, for example
+`/commerce/demo-en/cart`. Use the site handle even when pages live under a language prefix.
+Send `Accept: application/json` and send bodies as `application/json`. Use the normal Laravel
+web cookies and CSRF protection. A GET establishes the session and supplies the `XSRF-TOKEN`
+cookie. Send that cookie's decoded value in `X-XSRF-TOKEN` on writes. A same-origin Axios
+client handles this automatically.
+
+| Method | Path relative to the cart | JSON body | Result |
+|---|---|---|---|
+| GET | root | none | Preview the current cart without a database write |
+| POST | `/refresh` | none | Apply corrections when opening the cart or switching languages |
+| POST | `/lines` | `{"variant":"<uuid>","quantity":2}` | Add units to a line, defaulting to one |
+| PATCH | `/lines/{variant}` | `{"quantity":3}` | Set a positive quantity |
+| DELETE | `/lines/{variant}` | none | Remove a line |
+| PATCH | root | `{"currency":"EUR","destination":{"country":"NL"},"shipping_method":"postnl"}` | Change just the choices supplied |
+| DELETE | root | none | Forget the cart, its choices and its cookie |
+
+Every successful response gives the current cart. Each line contains its variant, quantity,
+unit price, amount and `prices_include_tax`. Prices use the current anonymous quantity tier.
+Amounts are integers in minor units. A new request above stock fails with 422. If a line
+already in the cart loses availability or its price, the next refresh removes it. If fewer
+units remain, it reduces the quantity and prices the new tier. Show the visitor the returned
+`changes` before replacing the local view. A GET previews the same corrections.
+
+A separate encrypted HttpOnly cookie named `commerce_cart_<market>` belongs to `/commerce`.
+Sites of one market share a cart wherever the configured cookie domain allows it. A site
+outside the market cannot use that cookie. Only a change by the visitor renews the cart's
+30-day lifetime. Reading or editing it through management keeps the same expiry. Expired
+carts are inaccessible immediately. The scheduler runs
+`commerce:carts-prune` daily to remove them and their lines. Product pages remain independent
+of these cookies.
+
+### Estimates and choices
+
+A market can set a `default_country` for estimates and a `preferred_shipping_method` per
+delivery country. Both countries must be served by the market. The tax origin can differ.
+The visitor's explicit `destination` (country and optional region) and `shipping_method`
+take precedence. A shipping method requires an explicit country. You can replace that country,
+but clearing it returns 422. Send `shipping_method: null` to clear just the method. The cart
+stores only explicit choices.
+
+For example, one item at €19.95 including Dutch VAT and a preferred €4.95 delivery gives an
+estimated total of €24.90. The response keeps `destination` and `shipping_method` null and
+reports the assumptions in `calculation.country`, `calculation.method` and
+`calculation.estimated`. With the Netherlands and free pickup explicitly selected, the total
+becomes €19.95 and `estimated` is false.
+
+An empty cart or one without a known destination has `calculation: null`. Otherwise the
+calculation lists only available `options` in the site's language and shows net, tax and gross
+for the goods. Without an applicable selection or preference, `shipping` and `total` are null,
+even if a free option exists. A missing tax rate gives a `problem` and no total. Recalculate
+before placing an order.
+
+### Managing active carts
+
+`commerce_cart_list` returns the most recently changed carts first and accepts `market`,
+`page` and `per_page`. `commerce_cart_get` takes `cart`, the id from the list. Both require
+`commerce.carts.view` on every site of the installation. `commerce_cart_update` requires
+`commerce.carts.manage` on every site. A token must also carry the corresponding scope on
+each site. No operation returns the cart credential. If the last site used has left the market,
+the list and detail show the first remaining site, which supplies the live calculation.
+
+To replace a quantity, pass the cart id, the version you read and one change.
+
+```json
+{
+  "cart": "0193a5b2-7c1e-7d3a-9f00-4b6c2e8d1a00",
+  "base_version": 1,
+  "change": {
+    "type": "set",
+    "variant": "0193a5b2-7c1e-7d3a-9f00-4b6c2e8d1a01",
+    "quantity": 2
+  }
+}
+```
+
+Other changes are `add` with a variant and optional quantity, `remove` with a variant, and
+`choices` with the same fields as a visitor's PATCH. A stale version fails without changing
+the cart. Guest writes are audited as commerce and management writes as the user or token.
 
 ## Configuration
 

@@ -130,7 +130,9 @@ async fn the_app_boots_with_commerce_installed() {
 
 /// Commerce's tables: the catalog, where each leaf is live, customers, price lists and exchange
 /// rates.
-const TABLES: [&str; 12] = [
+const TABLES: [&str; 14] = [
+    "commerce_carts",
+    "commerce_cart_lines",
     "commerce_options",
     "commerce_option_values",
     "commerce_variants",
@@ -203,6 +205,8 @@ async fn the_extension_declares_every_commerce_table() {
     assert_eq!(
         commerce["tables"],
         json!([
+            "commerce_cart_lines",
+            "commerce_carts",
             "commerce_companies",
             "commerce_customer_groups",
             "commerce_exchange_rates",
@@ -235,6 +239,11 @@ async fn the_extension_registers_the_message_keys_of_its_problems() {
     assert_eq!(
         commerce["messages"],
         json!([
+            "commerce.cart.currencyNotInMarket",
+            "commerce.cart.insufficientStock",
+            "commerce.cart.noPrice",
+            "commerce.cart.shippingMethodUnavailable",
+            "commerce.cart.unavailable",
             "commerce.company.unknown",
             "commerce.currency.base_has_mode",
             "commerce.currency.not_in_market",

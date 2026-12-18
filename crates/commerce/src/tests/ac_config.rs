@@ -182,3 +182,38 @@ async fn an_invalid_import_time_fails_the_boot_with_commerce_s_problem_not_the_s
         "oxleaf-commerce: invalid rate import time: 25:00"
     );
 }
+
+#[laravel::test]
+async fn a_market_checks_the_destination_and_method_preferences_of_its_estimates() {
+    let market = || fixture::eu().countries(&["NL"]);
+    for (market, message) in [
+        (
+            market().default_country("DE"),
+            "market eu does not deliver to DE",
+        ),
+        (
+            market().preferred_shipping_method("DE", "dhl"),
+            "market eu does not deliver to DE",
+        ),
+        (
+            market().preferred_shipping_method("NL", "bad!"),
+            "invalid preferred shipping method in market eu: bad!",
+        ),
+        (
+            market()
+                .preferred_shipping_method("NL", "postnl")
+                .preferred_shipping_method("NL", "pickup"),
+            "market eu has two preferred shipping methods for NL",
+        ),
+    ] {
+        let Err(failure) = fixture::builder(|c| {
+            c.market(market);
+        })
+        .try_build()
+        .await
+        else {
+            panic!("the boot succeeded, expected {message}");
+        };
+        assert_eq!(failure.message, format!("oxleaf-commerce: {message}"));
+    }
+}

@@ -4,7 +4,7 @@
 //! decide a rate at one moment. They only read and convert; the price arithmetic stays in the
 //! pricing crate.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use laravel::db::{self, col};
 use laravel::str::Uuid;
@@ -20,6 +20,7 @@ use oxleaf_money::{Currency, Money};
 use super::{offered_currency, stored_currency, within_scope};
 use crate::access::ListScope;
 use crate::catalog::{Variants, db_failed};
+use crate::markets::CommerceSettings;
 use crate::models::{
     CurrencyMode, ExchangeRate, Price, PriceList, PriceListCurrency, PriceListKind,
     PriceListMarket, PriceListStatus,
@@ -223,6 +224,70 @@ fn snapshot(
         prices,
         handle: list.handle,
     })
+}
+
+/// The price lists of a quote, split once by variant: resolving a variant then scans only its own
+/// rows, so the work grows with the rows of the quote, not with them times its variants.
+pub(crate) struct ListsByVariant {
+    /// Every list in play, without its rows.
+    lists: Vec<PriceListSnapshot>,
+    /// Per variant, its rows of each list, in the order of `lists`.
+    rows: HashMap<Uuid, Vec<Vec<PriceRow>>>,
+}
+
+impl ListsByVariant {
+    pub(crate) fn new(mut lists: Vec<PriceListSnapshot>) -> Self {
+        let count = lists.len();
+        let mut rows: HashMap<Uuid, Vec<Vec<PriceRow>>> = HashMap::new();
+        for (index, list) in lists.iter_mut().enumerate() {
+            for row in std::mem::take(&mut list.prices) {
+                rows.entry(row.variant.0)
+                    .or_insert_with(|| vec![Vec::new(); count])[index]
+                    .push(row);
+            }
+        }
+        Self { lists, rows }
+    }
+
+    /// Every list in play, each with only the rows of the variant `id`.
+    pub(crate) fn of(&self, id: Uuid) -> Vec<PriceListSnapshot> {
+        let rows = self.rows.get(&id);
+        self.lists
+            .iter()
+            .enumerate()
+            .map(|(index, list)| PriceListSnapshot {
+                prices: rows.map(|rows| rows[index].clone()).unwrap_or_default(),
+                ..list.clone()
+            })
+            .collect()
+    }
+}
+
+/// Only exchange rates that can affect anonymous prices for these currencies and this market.
+pub(crate) async fn anonymous_rates(
+    settings: &CommerceSettings,
+    lists: &[PriceListSnapshot],
+    market: &MarketHandle,
+    currencies: &[Currency],
+    at: Timestamp,
+) -> Result<RateSet, Error> {
+    let provider = settings.provider();
+    if !oxleaf_commerce_pricing::needs_rates(
+        lists,
+        CustomerContext::Anonymous,
+        market,
+        currencies,
+        at,
+    ) {
+        return Ok(RateSet::new(provider.name, provider.base, Vec::new()));
+    }
+    let in_play: BTreeSet<Currency> = currencies
+        .iter()
+        .copied()
+        .chain(lists.iter().map(|list| list.base_currency))
+        .collect();
+    let quotes: Vec<Currency> = in_play.into_iter().collect();
+    load_effective_rates(provider.name, provider.base, at, &quotes).await
 }
 
 /// Every stored exchange rate in insertion order, oldest first, as the [`RateSet`] of the
