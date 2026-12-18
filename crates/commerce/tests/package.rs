@@ -213,6 +213,9 @@ async fn the_extension_declares_every_commerce_table() {
             "commerce_price_list_markets",
             "commerce_price_lists",
             "commerce_prices",
+            "commerce_tax_rates",
+            "commerce_tax_zone_members",
+            "commerce_tax_zones",
             "commerce_variant_option_values",
             "commerce_variants",
         ])
@@ -252,9 +255,16 @@ async fn the_extension_registers_the_message_keys_of_its_problems() {
             "commerce.rounding.invalid",
             "commerce.sku.invalid",
             "commerce.sku.taken",
+            "commerce.tax.noOrigin",
+            "commerce.tax.noRate",
+            "commerce.taxRate.category.unknown",
+            "commerce.taxRate.endsBeforeStart",
+            "commerce.taxRate.overlaps",
+            "commerce.taxZone.member.taken",
             "commerce.variant.archived",
             "commerce.variant.duplicate_combination",
             "commerce.variant.order_incomplete",
+            "commerce.variant.taxCategory.unknown",
             "commerce.variant.unknown",
         ])
     );

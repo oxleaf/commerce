@@ -42,6 +42,10 @@ pub(crate) struct Variant {
     pub(crate) sku: String,
     pub(crate) status: VariantStatus,
     pub(crate) leaf_state: LeafState,
+    /// The handle of the tax category whose rates apply; the database starts every variant in
+    /// `standard`.
+    #[default]
+    pub(crate) tax_category: String,
     pub(crate) weight_g: Option<i32>,
     pub(crate) length_mm: Option<i32>,
     pub(crate) width_mm: Option<i32>,

@@ -28,6 +28,8 @@ pub(crate) struct VariantView {
     pub(crate) sku: String,
     pub(crate) status: VariantStatus,
     pub(crate) leaf_state: LeafState,
+    /// The handle of the tax category whose rates apply to the variant.
+    pub(crate) tax_category: String,
     /// Whether the variant is sellable where the read or action asked: on its `site`, or else in
     /// any market.
     pub(crate) sellable: bool,
@@ -136,6 +138,7 @@ fn view(
         sku: variant.sku,
         status: variant.status,
         leaf_state: variant.leaf_state,
+        tax_category: variant.tax_category,
         option_values,
         weight_g: variant.weight_g,
         length_mm: variant.length_mm,

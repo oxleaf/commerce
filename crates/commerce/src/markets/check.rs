@@ -3,10 +3,12 @@
 
 use std::fmt;
 
+use oxleaf_commerce_pricing::Country;
 use oxleaf_money::Currency;
 
 use super::{CommerceBuilder, CommerceSettings, ConfiguredMarket, Market, RateImport};
 use crate::ops::input::is_handle;
+use crate::tax::TaxCategory;
 
 /// Why commerce refuses to boot. Its text starts with `oxleaf-commerce: `.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,6 +32,12 @@ pub(crate) enum BootProblem {
         code: String,
     },
     ForeignDefault {
+        market: String,
+        code: String,
+    },
+    InvalidTaxCategory(String),
+    DuplicateTaxCategory(String),
+    UnknownCountry {
         market: String,
         code: String,
     },
@@ -63,6 +71,15 @@ impl fmt::Display for BootProblem {
                 f,
                 "the default currency {code} of market {market} is not one of its currencies"
             ),
+            BootProblem::InvalidTaxCategory(handle) => {
+                write!(f, "invalid tax category: {handle}")
+            }
+            BootProblem::DuplicateTaxCategory(handle) => {
+                write!(f, "duplicate tax category: {handle}")
+            }
+            BootProblem::UnknownCountry { market, code } => {
+                write!(f, "market {market} names the unknown country {code}")
+            }
             BootProblem::InvalidProviderName(name) => {
                 write!(f, "invalid rate provider name: {name}")
             }
@@ -74,8 +91,8 @@ impl fmt::Display for BootProblem {
 }
 
 /// Checks `builder` against the content types and sites Oxleaf registered, in a fixed order: every
-/// purchasable type first, then every market handle, and so on; the name of the rate provider and
-/// the time of its daily import last.
+/// purchasable type first, then every market handle, and so on; then the tax categories and the
+/// markets' tax origins; the name of the rate provider and the time of its daily import last.
 ///
 /// # Errors
 ///
@@ -146,6 +163,10 @@ pub(crate) fn check(
     for (market, configured) in markets.iter().zip(&mut configured) {
         configured.default_currency = default_currency(market, &configured.currencies)?;
     }
+    let tax_categories = tax_categories(&builder.tax_categories)?;
+    for (market, configured) in markets.iter().zip(&mut configured) {
+        configured.tax_origin = tax_origin(market)?;
+    }
     let provider = builder.rate_provider.0.name();
     if !is_provider_name(provider) {
         return Err(BootProblem::InvalidProviderName(provider.to_owned()));
@@ -157,6 +178,7 @@ pub(crate) fn check(
     Ok(CommerceSettings {
         purchasable: builder.purchasable.clone(),
         markets: configured,
+        tax_categories,
         rate_provider: builder.rate_provider.clone(),
     })
 }
@@ -229,7 +251,47 @@ fn currencies(market: &Market) -> Result<ConfiguredMarket, BootProblem> {
         sites: market.sites.clone(),
         default_currency: currencies[0],
         currencies,
+        tax_origin: None,
     })
+}
+
+/// `standard` followed by the `declared` categories, in their order: every handle must have the
+/// form of a handle, and none may be `standard` or come twice.
+fn tax_categories(declared: &[TaxCategory]) -> Result<Vec<TaxCategory>, BootProblem> {
+    if let Some(category) = declared
+        .iter()
+        .find(|category| !is_handle(&category.handle))
+    {
+        return Err(BootProblem::InvalidTaxCategory(category.handle.clone()));
+    }
+    let mut categories = Vec::with_capacity(declared.len() + 1);
+    categories.push(TaxCategory::standard());
+    for category in declared {
+        if categories
+            .iter()
+            .any(|earlier| earlier.handle == category.handle)
+        {
+            return Err(BootProblem::DuplicateTaxCategory(category.handle.clone()));
+        }
+        categories.push(category.clone());
+    }
+
+    Ok(categories)
+}
+
+/// The country the market names as its tax origin, which must be an assigned ISO 3166-1 alpha-2
+/// code in upper case; `None` when it names none.
+fn tax_origin(market: &Market) -> Result<Option<Country>, BootProblem> {
+    market
+        .tax_origin
+        .as_deref()
+        .map(|code| {
+            code.parse().map_err(|_| BootProblem::UnknownCountry {
+                market: market.handle.clone(),
+                code: code.to_owned(),
+            })
+        })
+        .transpose()
 }
 
 /// The market's default currency: the one it names, which must be one of `currencies`, or the
@@ -255,7 +317,10 @@ mod tests {
     use oxleaf_money::Currency;
 
     use super::*;
+    use oxleaf_commerce_pricing::Country;
+
     use crate::markets::{ConfiguredMarket, Market, SharedProvider};
+    use crate::tax::TaxCategory;
 
     const CONTENT_TYPES: [&str; 2] = ["page", "product"];
     const SITES: [&str; 3] = ["demo-en", "demo-nl", "brand-b-en"];
@@ -301,7 +366,9 @@ mod tests {
                     sites: vec!["demo-en".to_owned(), "demo-nl".to_owned()],
                     currencies: vec![currency("EUR"), currency("USD"), currency("GBP")],
                     default_currency: currency("EUR"),
+                    tax_origin: None,
                 }],
+                tax_categories: vec![TaxCategory::standard()],
                 rate_provider: SharedProvider::default(),
             }
         );
@@ -527,6 +594,113 @@ mod tests {
 
             assert_eq!(import_at(&moved), Some(time));
         }
+    }
+
+    #[test]
+    fn a_tax_category_handle_outside_the_pattern_is_refused() {
+        for handle in [
+            "Reduced",
+            "1x",
+            "",
+            "re_duced",
+            "a23456789012345678901234567890123",
+        ] {
+            let mut builder = builder(&[], vec![eu()]);
+            builder.tax_category(handle, Label::new("Reduced"));
+
+            assert_eq!(
+                problem(&builder),
+                format!("oxleaf-commerce: invalid tax category: {handle}")
+            );
+        }
+    }
+
+    #[test]
+    fn a_tax_category_declared_twice_or_standard_declared_is_refused() {
+        let mut twice = builder(&[], vec![eu()]);
+        twice
+            .tax_category("reduced", Label::new("Reduced"))
+            .tax_category("zero", Label::new("Zero"))
+            .tax_category("reduced", Label::new("Reduced"));
+        let mut standard = builder(&[], vec![eu()]);
+        standard.tax_category("standard", Label::new("Standard"));
+
+        assert_eq!(
+            problem(&twice),
+            "oxleaf-commerce: duplicate tax category: reduced"
+        );
+        assert_eq!(
+            problem(&standard),
+            "oxleaf-commerce: duplicate tax category: standard"
+        );
+    }
+
+    #[test]
+    fn a_tax_origin_that_is_not_an_assigned_country_code_is_refused() {
+        for code in ["nl", "XX", "EL", "UK", "NLD", ""] {
+            let market = eu().tax_origin(code);
+
+            assert_eq!(
+                problem(&builder(&[], vec![market])),
+                format!("oxleaf-commerce: market eu names the unknown country {code}")
+            );
+        }
+    }
+
+    #[test]
+    fn the_categories_are_standard_first_then_in_declaration_order() {
+        let mut builder = builder(&[], vec![eu().tax_origin("NL")]);
+        builder
+            .tax_category("zero", Label::new("Zero").with("nl", "Nul"))
+            .tax_category("reduced", Label::new("Reduced").with("nl", "Verlaagd"));
+
+        let settings =
+            check(&builder, &CONTENT_TYPES, &SITES).expect("the configuration is accepted");
+
+        assert_eq!(
+            settings.tax_categories(),
+            [
+                TaxCategory {
+                    handle: "standard".to_owned(),
+                    label: Label::new("Standard").with("nl", "Standaard"),
+                },
+                TaxCategory {
+                    handle: "zero".to_owned(),
+                    label: Label::new("Zero").with("nl", "Nul"),
+                },
+                TaxCategory {
+                    handle: "reduced".to_owned(),
+                    label: Label::new("Reduced").with("nl", "Verlaagd"),
+                },
+            ]
+        );
+        assert_eq!(
+            settings.markets()[0].tax_origin,
+            Some("NL".parse::<Country>().expect("NL"))
+        );
+    }
+
+    #[test]
+    fn the_tax_checks_follow_the_market_checks_and_precede_the_rate_provider_checks() {
+        let mut after_markets = builder(&[], vec![eu().tax_origin("XX").default_currency("JPY")]);
+        after_markets.tax_category("Bad", Label::new("Bad"));
+        let mut categories_first = builder(&[], vec![eu().tax_origin("XX")]);
+        categories_first.tax_category("Bad", Label::new("Bad"));
+        let mut before_provider = with_provider("Bad-Name");
+        before_provider.markets = vec![eu().tax_origin("XX")];
+
+        assert_eq!(
+            problem(&after_markets),
+            "oxleaf-commerce: the default currency JPY of market eu is not one of its currencies"
+        );
+        assert_eq!(
+            problem(&categories_first),
+            "oxleaf-commerce: invalid tax category: Bad"
+        );
+        assert_eq!(
+            problem(&before_provider),
+            "oxleaf-commerce: market eu names the unknown country XX"
+        );
     }
 
     #[test]

@@ -6,6 +6,14 @@
   their prices in every currency of the market on its page, and `storefront::offers` gives the
   lowest prices for an overview of products. The README shows the data and how to cache these
   pages.
+- Tax: tax categories and a market's `tax_origin` in code, a `tax_category` on every variant
+  (`standard` by default), tax zones of countries and regions with their rates in time, and
+  `commerce_tax_calculate`, which taxes a set of lines and their shipping for a destination,
+  with reverse charge between EU member states. New capabilities `commerce.tax.view` and
+  `commerce.tax.manage`; `capabilities::ALL` includes them. The README explains the rules.
+- `oxleaf_commerce_pricing::calculate_tax` and its tax model: countries, regions, rates and an
+  in-memory rate table, without IO.
+- Run `migrate`: it adds three `commerce_tax_` tables and `commerce_variants.tax_category`.
 - `oxleaf_commerce_pricing::needs_rates` says whether resolving a price may need an exchange rate,
   so a caller reads the rates only then.
 

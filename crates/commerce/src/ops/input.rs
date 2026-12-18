@@ -373,6 +373,8 @@ versioned!(
     crate::models::CustomerGroup,
     crate::models::Company,
     crate::models::PriceList,
+    crate::models::TaxZone,
+    crate::models::TaxRate,
 );
 
 /// The record's version when the input's `base_version` is it.

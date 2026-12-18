@@ -39,6 +39,7 @@ mod provider;
 mod rates;
 mod reads;
 pub mod storefront;
+mod tax;
 #[cfg(test)]
 mod tests;
 

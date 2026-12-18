@@ -1,8 +1,8 @@
 # oxleaf-commerce
 
 The Oxleaf Commerce extension for [Oxleaf CMS](https://github.com/oxleaf/cms) on Laravel Rust: its
-tables, configuration, actions, reads, capabilities, events and the daily rate import. Money lives in
-`oxleaf-money`, the pure price calculations in `oxleaf-commerce-pricing`.
+tables, configuration, actions, reads, capabilities, events, the daily rate import and tax. Money
+lives in `oxleaf-money`, the pure price and tax calculations in `oxleaf-commerce-pricing`.
 
 ## Installing
 
@@ -28,14 +28,25 @@ providers.add(oxleaf_commerce::CommerceServiceProvider::new(|c| {
             .label(Label::new("Europe").with("nl", "Europa"))
             .sites(&["demo-en", "demo-nl"])
             .currencies(&["EUR", "USD", "GBP"])
-            .default_currency("EUR"),
+            .default_currency("EUR")
+            .tax_origin("NL"),
     );
+    c.tax_category("reduced", Label::new("Reduced").with("nl", "Verlaagd"));
     c.rate_provider(EcbProvider::default());
 }));
 ```
 
 `Market` is `oxleaf_commerce::Market`, `EcbProvider` is `oxleaf_commerce::fx::EcbProvider` and
 `Label` is `oxleaf::schema::Label`.
+
+Tax categories group variants that are taxed alike. `standard` ("Standard" / "Standaard") always
+exists; `tax_category(handle, label)` adds another, with a handle of the form of a market's. Every
+variant is in `standard` until `commerce_variant_create` or `commerce_variant_update` names another
+configured category in its `tax_category`. A
+market's `tax_origin` is the ISO 3166-1 alpha-2 code, in upper case, of the country whose tax rates
+its prices that include tax contain. It is optional: a market without one still prices its pages.
+An invalid or duplicate category, or a tax origin that is not an assigned country code, refuses the
+boot.
 
 A purchasable type is one of the site's own content types, and it needs a place in the tree: a
 content type that may hold it as a child (`#[content_type(children(Page, Product))]` on `Page`),
@@ -56,16 +67,16 @@ that finds everything in step changes nothing.
 
 `Commerce` registers everything under the namespace `commerce`; `extension_list` shows it.
 
-- **Actions**: 23 writes, such as `commerce_variant_create` and `commerce_prices_set`.
+- **Actions**: 29 writes, such as `commerce_variant_create` and `commerce_prices_set`.
   Each but one is a generated command (`oxleaf:commerce-variant:create`) and an MCP tool of the
-  same name, and none is user only, so agent tokens may write. The four deletes and
+  same name, and none is user only, so agent tokens may write. The six deletes and
   `commerce_markets_prune` are destructive. `commerce_leaf_variants_sync` is neither a command nor
   a tool: only commerce itself runs it, from its listeners.
-- **Reads**: 13 reads, such as `commerce_variant_list` and `commerce_price_resolve`,
-  each a command and an MCP tool too.
+- **Reads**: 18 reads, such as `commerce_variant_list`, `commerce_price_resolve` and
+  `commerce_tax_calculate`, each a command and an MCP tool too.
 - **Capabilities, audit codes and target kinds**: see below; the audit log names commerce's
   changes with codes such as `commerce.prices_set` and targets such as `commerce.price_list`.
-- **Tables**: the twelve `commerce_` tables, which only commerce's own actions write.
+- **Tables**: the fifteen `commerce_` tables, which only commerce's own actions write.
 - **No admin screens yet**: every read and action is shaped for core's declarative resources,
   which commerce registers in a later block.
 
@@ -80,10 +91,12 @@ that finds everything in step changes nothing.
 | `commerce.rates.manage` | install | `edit` | Setting, pinning, clearing and importing exchange rates |
 | `commerce.customers.view` | install | `view` | Reading customer groups and companies |
 | `commerce.customers.manage` | install | `edit` | Writing customer groups and companies |
+| `commerce.tax.view` | install | `view` | Reading tax categories, zones and rates, and calculating tax |
+| `commerce.tax.manage` | install | `edit` | Writing tax zones and rates |
 
 Commerce declares no roles: by default only Oxleaf's administrator holds these capabilities. A
-site that wants a shop manager or a price viewer declares its own roles in Oxleaf's `configure`,
-with the constants of `oxleaf_commerce::capabilities`:
+site that wants a shop manager, a price viewer or a tax reader declares its own roles in Oxleaf's
+`configure`, with the constants of `oxleaf_commerce::capabilities`; `ALL` holds every one of them:
 
 ```rust
 use oxleaf::auth::{Capability, Role};
@@ -102,9 +115,15 @@ ox.role(
         .label("nl", "Prijzenlezer")
         .capabilities([Capability::from(capabilities::PRICES_VIEW)]),
 );
+ox.role(
+    Role::new("tax-viewer")
+        .label("en", "Tax viewer")
+        .label("nl", "Btw-lezer")
+        .capabilities([Capability::from(capabilities::TAX_VIEW)]),
+);
 ```
 
-Where a role is assigned decides what it covers. Catalog, customer and rate capabilities hold
+Where a role is assigned decides what it covers. Catalog, customer, rate and tax capabilities hold
 everywhere once assigned on any site or site group. Price capabilities hold only on the sites of
 the assignment, and a price list belongs to the sites of its markets:
 
@@ -396,6 +415,72 @@ when a price list starts or ends, or a manual exchange rate set with a future `o
 effect, which no event marks: bound the cached page's lifetime by the next `starts_at` or
 `ends_at` of the lists in play and the next such rate, or keep it short.
 
+## Tax
+
+Commerce calculates the tax of a set of lines for a destination. The calculation itself is
+`oxleaf_commerce_pricing::calculate_tax`, a pure function; commerce supplies the configuration,
+the zones and rates from its tables, and the read `commerce_tax_calculate`.
+
+### Categories and tax origin
+
+Categories and each market's `tax_origin` are configured in code (see [Installing](#installing)).
+A variant's `tax_category` decides which rate taxes it; `commerce_tax_category_list` lists the
+categories, `standard` first, then in the order they are declared, and `commerce_market_list`
+shows each market's `tax_origin` (`null` without one). The tax origin is the country whose rates a
+market's prices that include tax contain: a price that includes tax has that country's tax taken
+out before the destination's tax is added.
+
+### Zones and rates
+
+Zones and rates are data, written through actions (`commerce_tax_zone_create`, `_update`,
+`_delete`, and the same for `commerce_tax_rate_`) and audited as every commerce write is.
+
+- A **zone** has a handle, a name and its members: countries, as ISO 3166-1 alpha-2 codes, or a
+  region of one, as an ISO 3166-2 code (`{ "country": "ES", "region": "ES-CN" }`). A country or
+  region belongs to at most one zone. A destination with a region is looked up by its region
+  first, then by its country, so a zone for the Canary Islands beats the zone for Spain.
+  Deleting a zone deletes its members and rates.
+- A **rate** belongs to a zone and a configured category, and is a percentage from 0 up to but not
+  including 100 with at most four decimals, stored canonical (`"21.0"` is stored as `"21"`). It
+  may start and end: the rate in effect at a moment has started (start included) and not yet
+  ended (end excluded). Two rates of one zone and category whose periods overlap are refused, so
+  a change of rate is a new rate that starts where the old one ends.
+- A category removed from the configuration keeps its rows; a calculation that meets it fails.
+
+### The calculation
+
+`commerce_tax_calculate` takes a `site` or `market`, a `destination`, a `buyer`
+(`{ "kind": "consumer" }` or `{ "kind": "business", "vat_number_verified": true }`), `lines`
+(`[{ "variant", "quantity" }]`), a `currency`, an optional `shipping` (`{ "amount",
+"includes_tax" }`) and an optional `at`. It resolves each line's price as an anonymous customer
+would see it, and taxes the line in its variant's category:
+
+- **Net:** a line whose price includes tax has its net computed with the origin's rate,
+  `round(amount / (1 + origin rate / 100))`; otherwise the net is the amount.
+- **Tax:** `round(net × destination rate / 100)`. When the line includes tax and both rates are
+  equal, the tax is the amount less the net, so a customer in the origin country pays exactly
+  the price on the page. Rounding is half away from zero, to the currency's minor unit.
+- **Reverse charge:** a business buyer with a verified VAT number, in another EU member state than
+  the origin, pays no tax on any line or the shipping. An unverified number counts as none.
+- **Shipping** is split over the lines' categories by their share of the total net, the minor
+  units left over by rounding going to the largest remainders (ties to the category declared
+  first). Without lines, or with no net value, it is all `standard`. Each part is taxed as a line
+  of its category.
+- **The result** gives each line's and shipping part's zone, rate, origin rate, net, tax and
+  gross, the totals, and the taxes summed per zone, category and rate.
+- **No partial result:** a missing rate for the destination, or for the origin of a line that
+  includes tax, fails the whole calculation with `commerce.tax.noRate` and the country, region,
+  category and role looked up; a line or shipping that includes tax, on a market without a tax
+  origin, fails with `commerce.tax.noOrigin`. Nothing is silently left untaxed.
+
+### Who may do what
+
+Reading categories, zones and rates, and calculating tax, needs `commerce.tax.view`; writing zones
+and rates needs `commerce.tax.manage`. Both are install-wide and carried by an agent token's
+`view` and `edit` scopes, so agents may write zones and rates. A site gives them to roles of its
+own, as the `tax-viewer` role in [Capabilities and roles](#capabilities-and-roles) shows;
+`capabilities::ALL` includes both.
+
 ## Configuration
 
 What shapes the shop is configured in code, in the closure of `CommerceServiceProvider::new`:
@@ -403,7 +488,8 @@ What shapes the shop is configured in code, in the closure of `CommerceServicePr
 - `purchasable::<T>()` marks a content type of the site as purchasable; Oxleaf must register it.
 - `market(..)` adds a market: a handle (`^[a-z][a-z0-9-]{0,31}$`), a label, its sites (a site is
   in at most one market), its ISO 4217 currencies and a default currency among them (without one,
-  the first).
+  the first), and optionally its `tax_origin`, an assigned ISO 3166-1 alpha-2 country code.
+- `tax_category(handle, label)` adds a tax category next to `standard`, which always exists.
 - `rate_provider(..)` picks where exchange rates are imported from: any
   `oxleaf_commerce::fx::RateProvider`. Its rates, stored with the source `provider:<name>`, are the
   legs of every cross rate. Without this call it is `EcbProvider` (base EUR). A site's own provider

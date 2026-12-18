@@ -15,7 +15,7 @@ use crate::{actions, capabilities, messages, reads};
 pub struct Commerce;
 
 /// The tables commerce's migrations create, which only commerce's own actions write.
-const TABLES: [&str; 12] = [
+const TABLES: [&str; 15] = [
     "commerce_options",
     "commerce_option_values",
     "commerce_variants",
@@ -28,6 +28,9 @@ const TABLES: [&str; 12] = [
     "commerce_price_list_currencies",
     "commerce_prices",
     "commerce_exchange_rates",
+    "commerce_tax_zones",
+    "commerce_tax_zone_members",
+    "commerce_tax_rates",
 ];
 
 impl oxleaf::Extension for Commerce {
@@ -63,9 +66,9 @@ mod tests {
 
     use crate::tests::fixture;
 
-    /// Commerce's audit codes, which AC-CREG-01 leaves out: its twelve extension codes.
+    /// Commerce's audit codes, which AC-CREG-01 leaves out: its fourteen extension codes.
     #[laravel::test]
-    async fn commerce_registers_the_audit_codes_of_spec_11() {
+    async fn commerce_registers_its_fourteen_audit_codes() {
         let app = fixture::catalog().await;
 
         let list = app
@@ -88,6 +91,8 @@ mod tests {
                 "commerce.option_deleted",
                 "commerce.price_list_deleted",
                 "commerce.prices_set",
+                "commerce.tax_rate_deleted",
+                "commerce.tax_zone_deleted",
                 "commerce.variant_archived",
                 "commerce.variant_unarchived",
             ])

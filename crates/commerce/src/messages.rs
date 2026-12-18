@@ -63,9 +63,24 @@ pub(crate) const PRICE_CURRENCY_NOT_OFFERED: &str = "commerce.price.currency_not
 pub(crate) const RATE_INVALID: &str = "commerce.rate.invalid";
 /// An exchange rate whose base and quote are the same currency.
 pub(crate) const RATE_SAME_CURRENCY: &str = "commerce.rate.same_currency";
+/// A variant's tax category that the configuration does not have.
+pub(crate) const VARIANT_TAX_CATEGORY_UNKNOWN: &str = "commerce.variant.taxCategory.unknown";
+/// A tax rate's category that the configuration does not have.
+pub(crate) const TAX_RATE_CATEGORY_UNKNOWN: &str = "commerce.taxRate.category.unknown";
+/// A tax rate whose period overlaps that of another rate of the same zone and category.
+pub(crate) const TAX_RATE_OVERLAPS: &str = "commerce.taxRate.overlaps";
+/// A tax rate whose `ends_at` is not after its `starts_at`.
+pub(crate) const TAX_RATE_ENDS_BEFORE_START: &str = "commerce.taxRate.endsBeforeStart";
+/// A zone member that another zone holds; the argument `zone` names that zone.
+pub(crate) const TAX_ZONE_MEMBER_TAKEN: &str = "commerce.taxZone.member.taken";
+/// No tax rate for a destination or the tax origin; the arguments `country`, `region` and
+/// `category` name what was looked up.
+pub(crate) const TAX_NO_RATE: &str = "commerce.tax.noRate";
+/// Prices that include tax on a market without a tax origin.
+pub(crate) const TAX_NO_ORIGIN: &str = "commerce.tax.noOrigin";
 
 /// Every key with its English and Dutch text.
-const MESSAGES: [(&str, &str, &str); 28] = [
+const MESSAGES: [(&str, &str, &str); 35] = [
     (
         LEAF_NOT_PURCHASABLE,
         "Products of this type cannot be sold.",
@@ -205,6 +220,41 @@ const MESSAGES: [(&str, &str, &str); 28] = [
         RATE_SAME_CURRENCY,
         "Choose two different currencies.",
         "Kies twee verschillende valuta.",
+    ),
+    (
+        VARIANT_TAX_CATEGORY_UNKNOWN,
+        "This tax category does not exist.",
+        "Deze btw-categorie bestaat niet.",
+    ),
+    (
+        TAX_RATE_CATEGORY_UNKNOWN,
+        "This tax category does not exist.",
+        "Deze btw-categorie bestaat niet.",
+    ),
+    (
+        TAX_RATE_OVERLAPS,
+        "Another rate of this zone and category is in effect during this period.",
+        "Een ander tarief van deze zone en categorie geldt in deze periode.",
+    ),
+    (
+        TAX_RATE_ENDS_BEFORE_START,
+        "The end must be after the start.",
+        "Het einde moet na het begin liggen.",
+    ),
+    (
+        TAX_ZONE_MEMBER_TAKEN,
+        "This place already belongs to the zone {zone}.",
+        "Deze plaats hoort al bij de zone {zone}.",
+    ),
+    (
+        TAX_NO_RATE,
+        "There is no {category} tax rate for {country}.",
+        "Er is geen btw-tarief {category} voor {country}.",
+    ),
+    (
+        TAX_NO_ORIGIN,
+        "This market has no tax origin, so prices that include tax cannot be calculated.",
+        "Deze markt heeft geen btw-herkomst, dus prijzen inclusief btw kunnen niet worden berekend.",
     ),
 ];
 

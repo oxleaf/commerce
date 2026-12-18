@@ -9,7 +9,7 @@ use oxleaf::Error;
 use oxleaf::action::{ContentEvent, EventMeta, Outcome};
 use oxleaf::id::LeafId;
 use oxleaf::storage::{LeafSummary, Version};
-use oxleaf_commerce_pricing::VariantId;
+use oxleaf_commerce_pricing::{STANDARD_CATEGORY, VariantId};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -19,6 +19,7 @@ use super::{
     LoadedOption, SKU_INDEX, checked_variant, combination_taken, combinations_of, db_failed,
     find_variant, next_version, options_of, sku_taken, taken_or_failed, variants_of,
 };
+use crate::markets::CommerceSettings;
 use crate::messages;
 use crate::models::{LeafState, Variant, VariantStatus};
 use crate::ops::errors::{Problems, problem, validation_failed};
@@ -43,6 +44,8 @@ pub(crate) struct CreateVariant {
     #[serde(default)]
     pub(crate) option_values: BTreeMap<String, String>,
     pub(crate) status: Option<SettableStatus>,
+    /// The handle of a configured tax category; `standard` when left out.
+    pub(crate) tax_category: Option<String>,
     /// In grams, from 0.
     pub(crate) weight_g: Option<i32>,
     /// In millimetres, from 0.
@@ -75,8 +78,9 @@ impl CreateVariant {
     ///
     /// # Errors
     ///
-    /// `NotFound` for a leaf no site has; `ValidationFailed` with the problems of the input, and
-    /// then with `option_values` / `commerce.variant.duplicate_combination`.
+    /// `NotFound` for a leaf no site has; `ValidationFailed` with the problems of the input
+    /// (`tax_category` / `commerce.variant.taxCategory.unknown` for a category the configuration
+    /// does not have), and then with `option_values` / `commerce.variant.duplicate_combination`.
     pub(crate) async fn validate(&self, cx: &OpCx<'_>) -> Result<(), Error> {
         self.check(cx).await.map(drop)
     }
@@ -107,6 +111,10 @@ impl CreateVariant {
             sku: self.sku.to_string(),
             status,
             leaf_state: LeafState::Present,
+            tax_category: self
+                .tax_category
+                .clone()
+                .unwrap_or_else(|| STANDARD_CATEGORY.to_owned()),
             weight_g: self.weight_g,
             length_mm: self.length_mm,
             width_mm: self.width_mm,
@@ -155,6 +163,12 @@ impl CreateVariant {
         if sku_taken(&self.sku, None).await? {
             problems.add("sku", messages::SKU_TAKEN);
         }
+        check_tax_category(
+            &mut problems,
+            cx.settings,
+            self.tax_category.as_deref(),
+            None,
+        );
         let values = if purchasable {
             let options = options_of(self.leaf.as_uuid()).await?;
             resolve_values(&options, &self.option_values, &mut problems)
@@ -218,6 +232,27 @@ pub(crate) fn resolve_values(
     complete.then_some(values)
 }
 
+/// `commerce.variant.taxCategory.unknown` at `tax_category` when `category` is no category of the
+/// configuration. The category a variant has (`stored`) passes, so a category removed from the
+/// configuration stays on the variants that have it until they are moved.
+fn check_tax_category(
+    problems: &mut Problems,
+    settings: &CommerceSettings,
+    category: Option<&str>,
+    stored: Option<&str>,
+) {
+    let Some(category) = category else {
+        return;
+    };
+    let configured = settings
+        .tax_categories()
+        .iter()
+        .any(|configured| configured.handle == category);
+    if !configured && stored != Some(category) {
+        problems.add("tax_category", messages::VARIANT_TAX_CATEGORY_UNKNOWN);
+    }
+}
+
 /// `validation.intMin` with `min: 0` at each measure below 0.
 fn check_measures<const N: usize>(problems: &mut Problems, measures: [(&str, Option<i32>); N]) {
     for (path, measure) in measures {
@@ -258,6 +293,8 @@ pub(crate) struct UpdateVariant {
     pub(crate) base_version: Version,
     pub(crate) sku: Option<Sku>,
     pub(crate) status: Option<SettableStatus>,
+    /// The handle of a configured tax category.
+    pub(crate) tax_category: Option<String>,
     /// The value of each option of the leaf, all of them: option handle to value handle.
     pub(crate) option_values: Option<BTreeMap<String, String>>,
     #[serde(default)]
@@ -281,14 +318,16 @@ struct VariantPlan {
 }
 
 impl UpdateVariant {
-    /// Checks the variant, its version and the fields: the SKU and the option values.
+    /// Checks the variant, its version and the fields: the SKU, the tax category and the option
+    /// values.
     ///
     /// # Errors
     ///
-    /// `NotFound`, `StaleVersion`, `ValidationFailed` with the problems, then
-    /// `option_values` / `commerce.variant.duplicate_combination`.
-    pub(crate) async fn validate(&self, _cx: &OpCx<'_>) -> Result<(), Error> {
-        self.check().await.map(drop)
+    /// `NotFound`, `StaleVersion`, `ValidationFailed` with the problems (`tax_category` /
+    /// `commerce.variant.taxCategory.unknown` for a category the configuration does not have),
+    /// then `option_values` / `commerce.variant.duplicate_combination`.
+    pub(crate) async fn validate(&self, cx: &OpCx<'_>) -> Result<(), Error> {
+        self.check(cx.settings).await.map(drop)
     }
 
     /// Writes the fields that differ from the stored ones and moves the variant to its next
@@ -299,20 +338,25 @@ impl UpdateVariant {
     /// The errors of [`Self::validate`], checked again; `StaleVersion` when another write changed
     /// the variant meanwhile; `Internal` when the database fails.
     pub(crate) async fn execute(self, cx: &OpCx<'_>) -> Result<Outcome<VariantView>, Error> {
-        let VariantPlan { stored, values } = self.check().await?;
+        let VariantPlan { stored, values } = self.check(cx.settings).await?;
         let id = stored.id;
         let mut changes: Vec<&str> = Vec::new();
         let sku = self.sku.as_ref().filter(|sku| ***sku != stored.sku);
         if sku.is_some() {
             changes.push("sku");
         }
-        let status = self
-            .status
-            .map(VariantStatus::from)
-            .filter(|status| *status != stored.status);
-        if status.is_some() {
-            changes.push("status");
-        }
+        let status = differs(
+            self.status.map(VariantStatus::from),
+            &stored.status,
+            "status",
+            &mut changes,
+        );
+        let tax_category = differs(
+            self.tax_category.clone(),
+            &stored.tax_category,
+            "tax_category",
+            &mut changes,
+        );
         let measures = [
             ("weight_g", self.weight_g, stored.weight_g),
             ("length_mm", self.length_mm, stored.length_mm),
@@ -354,6 +398,12 @@ impl UpdateVariant {
                 .await
                 .map_err(db_failed)?;
         }
+        if let Some(tax_category) = tax_category {
+            row()
+                .update(values! { tax_category: tax_category })
+                .await
+                .map_err(db_failed)?;
+        }
         for (name, value) in measures {
             let measure = match name {
                 "weight_g" => values! { weight_g: value },
@@ -389,7 +439,7 @@ impl UpdateVariant {
         ))
     }
 
-    async fn check(&self) -> Result<VariantPlan, Error> {
+    async fn check(&self, settings: &CommerceSettings) -> Result<VariantPlan, Error> {
         let stored = find_variant(self.variant.0).await?;
         checked_variant(&stored, self.base_version)?;
         let mut problems = Problems::default();
@@ -401,6 +451,12 @@ impl UpdateVariant {
         if self.status.is_some() && stored.status == VariantStatus::Archived {
             problems.add("status", messages::VARIANT_ARCHIVED);
         }
+        check_tax_category(
+            &mut problems,
+            settings,
+            self.tax_category.as_deref(),
+            Some(&stored.tax_category),
+        );
         let values = match &self.option_values {
             Some(input) => {
                 let options = options_of(stored.leaf_id).await?;
@@ -427,6 +483,20 @@ impl UpdateVariant {
         }
         Ok(VariantPlan { stored, values })
     }
+}
+
+/// `input` when it differs from `stored`, after adding `name` to `changes`; `None` otherwise.
+fn differs<T: PartialEq>(
+    input: Option<T>,
+    stored: &T,
+    name: &'static str,
+    changes: &mut Vec<&str>,
+) -> Option<T> {
+    let input = input.filter(|input| input != stored);
+    if input.is_some() {
+        changes.push(name);
+    }
+    input
 }
 
 /// The input of `commerce_variants_reorder`: every variant of `leaf`, archived ones included, in

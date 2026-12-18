@@ -6,6 +6,7 @@ use std::time::Duration;
 use laravel::str::Uuid;
 use oxleaf::action::ErrorKind;
 use oxleaf::id::LeafId;
+use oxleaf::schema::Label;
 use oxleaf::testing::seed::By;
 use oxleaf::testing::{Db, TestApp};
 use serde_json::{Value, json};
@@ -557,6 +558,7 @@ async fn a_variant_is_read_with_its_option_values_and_version() {
             "sku": "HO-RED",
             "status": "active",
             "leaf_state": "present",
+            "tax_category": "standard",
             "sellable": true,
             "option_values": { "colour": "red" },
             "weight_g": 450,
@@ -1362,4 +1364,97 @@ async fn a_second_variant_leaves_the_rows_of_its_leaf_to_the_sync() {
 
     assert_eq!(sellable_on(&app, &red, Some("demo-en")).await, false);
     assert_eq!(sellable_on(&app, &green, Some("demo-en")).await, false);
+}
+
+/// The catalog fixture with the tax categories `reduced` and `zero`.
+async fn catalog_with_tax_categories() -> TestApp {
+    fixture::builder(|c| {
+        fixture::configure(c);
+        c.tax_category("reduced", Label::new("Reduced").with("nl", "Verlaagd"))
+            .tax_category("zero", Label::new("Zero").with("nl", "Nul"));
+    })
+    .build()
+    .await
+}
+
+#[laravel::test]
+async fn ac_tax_14_an_update_sets_a_configured_tax_category_and_refuses_another() {
+    let app = catalog_with_tax_categories().await;
+    fixture::hoodie_with_variants(&app).await;
+    let red = id_of(&app, "HO-RED").await;
+
+    let updated = dispatch!(
+        &app,
+        UpdateVariant,
+        json!({ "variant": red, "base_version": 1, "tax_category": "reduced" })
+    )
+    .expect("updated");
+    let error = dispatch!(
+        &app,
+        UpdateVariant,
+        json!({ "variant": red, "base_version": 2, "tax_category": "luxury" })
+    )
+    .expect_err("refused");
+
+    let output = json_of(&updated.output);
+    assert_eq!(
+        (&output["tax_category"], &output["version"]),
+        (&json!("reduced"), &json!(2))
+    );
+    assert_eq!(
+        updated.audit.details,
+        json!({ "changed": ["tax_category"] })
+    );
+    assert_eq!(get(&app, "HO-RED").await["tax_category"], "reduced");
+    assert_eq!(
+        problems(&error),
+        one_problem("tax_category", "commerce.variant.taxCategory.unknown")
+    );
+}
+
+#[laravel::test]
+async fn a_variant_is_created_in_standard_or_in_the_configured_category_it_names() {
+    let app = catalog_with_tax_categories().await;
+    let hoodie = hoodie(&app).await;
+
+    let cap = cap(&app).await;
+
+    let standard = variant(&app, hoodie, "HO-RED", json!({})).await;
+    let zero = dispatch!(
+        &app,
+        CreateVariant,
+        json!({ "leaf": cap, "sku": "CA-1", "tax_category": "zero" })
+    )
+    .expect("the variant is created")
+    .output;
+    let error = dispatch!(
+        &app,
+        CreateVariant,
+        json!({ "leaf": cap, "sku": "CA-2", "tax_category": "luxury" })
+    )
+    .expect_err("refused");
+
+    assert_eq!(standard.tax_category, "standard");
+    assert_eq!(zero.tax_category, "zero");
+    assert_eq!(
+        problems(&error),
+        one_problem("tax_category", "commerce.variant.taxCategory.unknown")
+    );
+}
+
+#[laravel::test]
+async fn an_update_to_the_stored_tax_category_is_a_no_op() {
+    let app = catalog_with_tax_categories().await;
+    fixture::hoodie_with_variants(&app).await;
+    let red = id_of(&app, "HO-RED").await;
+
+    let outcome = dispatch!(
+        &app,
+        UpdateVariant,
+        json!({ "variant": red, "base_version": 1, "tax_category": "standard" })
+    )
+    .expect("no-op");
+
+    assert!(!outcome.changed);
+    assert_eq!(get(&app, "HO-RED").await["version"], 1);
 }

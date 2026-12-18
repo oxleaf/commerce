@@ -14,6 +14,7 @@ mod catalog;
 mod customers;
 mod prices;
 mod rates;
+mod tax;
 
 pub(crate) use catalog::{
     LeafSite, LeafState, OptionValue, ProductOption, Variant, VariantOptionValue, VariantStatus,
@@ -24,3 +25,4 @@ pub(crate) use prices::{
     PriceListStatus,
 };
 pub(crate) use rates::ExchangeRate;
+pub(crate) use tax::{TaxRate, TaxZone, TaxZoneMember};

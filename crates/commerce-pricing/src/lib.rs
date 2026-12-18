@@ -1,5 +1,5 @@
-//! The pure calculations of Oxleaf Commerce: price resolution and exchange-rate
-//! selection, later tax and discounts.
+//! The pure calculations of Oxleaf Commerce: price resolution, exchange-rate selection
+//! and tax, later discounts.
 //!
 //! Nothing in this crate does IO. Every input, including the moment a calculation is
 //! made for, is passed in, so the same input always gives the same output. The loader
@@ -8,6 +8,11 @@
 //! or into a [`PriceError`]: [`NoPrice`] with every list it passed over, or a calculation
 //! that failed on stored data.
 //!
+//! For tax, a [`TaxTable`] holds the [`TaxZone`]s of a site and finds the [`TaxRate`] in
+//! effect for a [`Destination`], a tax category and a moment, and [`calculate_tax`] turns a
+//! [`TaxInput`] of lines and shipping into a [`TaxResult`] with the net, tax and gross of
+//! each, or into a [`TaxError`].
+//!
 //! Instants are [`jiff::Timestamp`], the type `laravel::time::Timestamp` re-exports.
 
 mod ids;
@@ -15,6 +20,7 @@ mod query;
 mod rates;
 mod resolve;
 mod snapshot;
+mod tax;
 mod wire;
 
 pub use ids::{CompanyId, CustomerGroupId, MarketHandle, PriceListId, VariantId};
@@ -28,4 +34,10 @@ pub use resolve::{
 pub use snapshot::{
     CurrencyMode, CurrencyOffer, PriceListAudience, PriceListKind, PriceListSnapshot,
     PriceListStatus, PriceRow,
+};
+pub use tax::{
+    Buyer, Country, Destination, EU_MEMBER_STATES, InvalidTaxPercent, PlaceError, RatePeriod,
+    RateRole, Region, STANDARD_CATEGORY, ShippingInput, ShippingPart, ShippingResult, TaxError,
+    TaxInput, TaxLine, TaxLineInput, TaxPercent, TaxRate, TaxRates, TaxResult, TaxSummary,
+    TaxTable, TaxZone, ZoneRate, calculate_tax, periods_overlap,
 };
