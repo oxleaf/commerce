@@ -91,9 +91,39 @@ pub(crate) const SHIPPING_METHOD_CURRENCY_NOT_IN_MARKET: &str =
 pub(crate) const SHIPPING_METHOD_RATES_NO_BASE: &str = "commerce.shippingMethod.rates.noBase";
 /// A shipping destination that is no country of the market.
 pub(crate) const SHIPPING_COUNTRY_NOT_IN_MARKET: &str = "commerce.shipping.countryNotInMarket";
+pub(crate) const CART_CURRENCY: &str = "commerce.cart.currencyNotInMarket";
+pub(crate) const CART_UNAVAILABLE: &str = "commerce.cart.unavailable";
+pub(crate) const CART_STOCK: &str = "commerce.cart.insufficientStock";
+pub(crate) const CART_NO_PRICE: &str = "commerce.cart.noPrice";
+pub(crate) const CART_METHOD: &str = "commerce.cart.shippingMethodUnavailable";
 
 /// Every key with its English and Dutch text.
-const MESSAGES: [(&str, &str, &str); 40] = [
+const MESSAGES: [(&str, &str, &str); 45] = [
+    (
+        CART_CURRENCY,
+        "Choose a currency of this market.",
+        "Kies een valuta van deze markt.",
+    ),
+    (
+        CART_UNAVAILABLE,
+        "This item is unavailable.",
+        "Dit artikel is niet beschikbaar.",
+    ),
+    (
+        CART_STOCK,
+        "There are too few units in stock.",
+        "Er zijn te weinig stuks op voorraad.",
+    ),
+    (
+        CART_NO_PRICE,
+        "This item has no price in this currency.",
+        "Dit artikel heeft geen prijs in deze valuta.",
+    ),
+    (
+        CART_METHOD,
+        "Choose an available shipping method.",
+        "Kies een beschikbare verzendmethode.",
+    ),
     (
         LEAF_NOT_PURCHASABLE,
         "Products of this type cannot be sold.",

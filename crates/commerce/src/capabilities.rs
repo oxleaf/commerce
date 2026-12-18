@@ -3,6 +3,7 @@
 //! A site's own roles hold them, as every key Oxleaf knows: commerce declares no roles, and by
 //! default only the administrator holds them. Catalog, customers, rates, tax and shipping are
 //! install-wide; prices are held per site, because a price list is for the sites of its markets.
+//! Cart permissions are checked on all sites, including sites outside a market.
 //! An agent token carries a view capability when its scopes have `view`, and a manage capability
 //! when they have `edit`.
 //!
@@ -62,8 +63,16 @@ pub const SHIPPING_VIEW: ExtensionCapability =
 pub const SHIPPING_MANAGE: ExtensionCapability =
     ExtensionCapability::install("commerce.shipping.manage").token_with(LeafAction::Edit);
 
+/// Reading active carts requires this capability on every site of the installation.
+pub const CARTS_VIEW: ExtensionCapability =
+    ExtensionCapability::scoped("commerce.carts.view").token_with(LeafAction::View);
+
+/// Editing active carts requires this capability on every site of the installation.
+pub const CARTS_MANAGE: ExtensionCapability =
+    ExtensionCapability::scoped("commerce.carts.manage").token_with(LeafAction::Edit);
+
 /// Every capability of commerce: a role that holds all of them manages the whole shop.
-pub const ALL: [ExtensionCapability; 11] = [
+pub const ALL: [ExtensionCapability; 13] = [
     CATALOG_VIEW,
     CATALOG_MANAGE,
     PRICES_VIEW,
@@ -75,10 +84,12 @@ pub const ALL: [ExtensionCapability; 11] = [
     TAX_MANAGE,
     SHIPPING_VIEW,
     SHIPPING_MANAGE,
+    CARTS_VIEW,
+    CARTS_MANAGE,
 ];
 
 /// The English and Dutch label of each capability of [`ALL`], in its order.
-const LABELS: [(&str, &str); 11] = [
+const LABELS: [(&str, &str); 13] = [
     ("View the catalog", "Catalogus bekijken"),
     ("Manage the catalog", "Catalogus beheren"),
     ("View prices", "Prijzen bekijken"),
@@ -96,6 +107,8 @@ const LABELS: [(&str, &str); 11] = [
     ("Manage tax", "Btw beheren"),
     ("View shipping", "Verzending bekijken"),
     ("Manage shipping", "Verzending beheren"),
+    ("View active carts", "Actieve winkelwagens bekijken"),
+    ("Manage active carts", "Actieve winkelwagens beheren"),
 ];
 
 /// Every capability with its English and Dutch label, for the extension's registration.
@@ -145,6 +158,8 @@ mod tests {
                     "install",
                     Some(LeafAction::Edit)
                 ),
+                ("commerce.carts.view", "site", Some(LeafAction::View)),
+                ("commerce.carts.manage", "site", Some(LeafAction::Edit)),
             ]
         );
     }

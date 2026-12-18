@@ -48,6 +48,17 @@ impl Guarded for ReadCx<'_> {
     }
 }
 
+/// A cart is shared across sites. An installation-wide role assignment is required for
+/// management, so check the specific permission on all sites, including those outside a market.
+pub(crate) async fn require_for_carts(
+    cx: &impl Guarded,
+    sites: &oxleaf::site::SiteRegistry,
+    capability: ExtensionCapability,
+) -> Result<(), Error> {
+    let handles: Vec<_> = sites.sites().map(oxleaf::site::Site::handle).collect();
+    require_on_every_site(cx.access(), cx.principal(), capability, &handles).await
+}
+
 /// Checks that the principal of `cx` holds the install-wide `capability`. The future borrows
 /// only what it checks with, not `cx`.
 ///

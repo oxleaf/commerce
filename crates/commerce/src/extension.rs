@@ -15,7 +15,9 @@ use crate::{actions, capabilities, messages, reads};
 pub struct Commerce;
 
 /// The tables commerce's migrations create, which only commerce's own actions write.
-const TABLES: [&str; 19] = [
+const TABLES: [&str; 21] = [
+    "commerce_carts",
+    "commerce_cart_lines",
     "commerce_options",
     "commerce_option_values",
     "commerce_variants",
@@ -70,9 +72,9 @@ mod tests {
 
     use crate::tests::fixture;
 
-    /// Commerce's audit codes, which AC-CREG-01 leaves out: its fifteen extension codes.
+    /// Commerce's audit codes, which AC-CREG-01 leaves out: its extension codes.
     #[laravel::test]
-    async fn commerce_registers_its_fifteen_audit_codes() {
+    async fn commerce_registers_its_audit_codes() {
         let app = fixture::catalog().await;
 
         let list = app
@@ -85,6 +87,7 @@ mod tests {
         assert_eq!(
             commerce["audit_codes"],
             json!([
+                "commerce.carts_pruned",
                 "commerce.company_deleted",
                 "commerce.customer_group_deleted",
                 "commerce.exchange_rate_cleared",

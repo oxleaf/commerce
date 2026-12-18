@@ -1,6 +1,6 @@
 //! Line pricing: [`price_lines`] prices each line of an order-like input as
 //! `commerce_price_resolve` prices it for an anonymous customer, and gives it the measures of its
-//! variant. The tax calculation and the shipping quote both start from it.
+//! variant. The cart, tax calculation and shipping quote share the same line prices.
 
 use std::collections::HashMap;
 
@@ -8,12 +8,13 @@ use laravel::str::Uuid;
 use laravel::time::Timestamp;
 use oxleaf::Error;
 use oxleaf_commerce_pricing::{
-    CustomerContext, MarketHandle, PriceError, PriceQuery, Quantity, VariantId, resolve_price,
+    CustomerContext, MarketHandle, PriceError, PriceQuery, Quantity, RateSet, VariantId,
+    resolve_price,
 };
 use oxleaf_money::Currency;
 use serde::Deserialize;
 
-use super::loader::{load_price_lists, load_rates};
+use super::loader::{ListsByVariant, anonymous_rates, load_price_lists};
 use super::resolve::no_price_found;
 use crate::access::ListScope;
 use crate::catalog::{Variants, db_failed};
@@ -22,7 +23,7 @@ use crate::models::Variant;
 use crate::ops::errors;
 
 /// A line: `quantity` units of `variant`.
-#[derive(Clone, Copy, Debug, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct LineInput {
     pub(crate) variant: VariantId,
@@ -51,10 +52,13 @@ pub(crate) struct PricedLine {
     pub(crate) weight_g: Option<i32>,
 }
 
-/// The variant's tax category and weight, as a line needs them.
-struct Measures {
-    tax_category: String,
-    weight_g: Option<i32>,
+/// The anonymous prices of a set of variants in one market and currency.
+pub(crate) struct LinePrices {
+    market: MarketHandle,
+    currency: Currency,
+    at: Timestamp,
+    lists: ListsByVariant,
+    rates: RateSet,
 }
 
 /// Prices `lines`, in their order, on `market` in `currency` at `at`, for an anonymous customer,
@@ -82,26 +86,70 @@ pub(crate) async fn price_lines(
     scope: &ListScope,
 ) -> Result<Vec<PricedLine>, Error> {
     let ids: Vec<Uuid> = lines.iter().map(|line| line.variant.0).collect();
-    let measures = measures(&ids).await?;
-    let provider = settings.provider();
-    let lists = load_price_lists(Variants::Ids(&ids), CustomerContext::Anonymous, scope).await?;
-    let rates = load_rates(provider.name, provider.base).await?;
-    let mut priced = Vec::with_capacity(lines.len());
-    for (index, (line, measures)) in lines.iter().zip(measures).enumerate() {
+    let variants = variants(&ids).await?;
+    let found = ids
+        .iter()
+        .map(|id| {
+            variants
+                .get(id)
+                .ok_or_else(|| errors::not_found("variant", id))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let prices = LinePrices::load(settings, market, currency, &ids, at, scope).await?;
+    lines
+        .iter()
+        .zip(found)
+        .enumerate()
+        .map(|(index, (line, variant))| prices.price(index, *line, variant))
+        .collect()
+}
+
+impl LinePrices {
+    /// Load the price lists and any necessary rates once, regardless of the number of lines.
+    pub(crate) async fn load(
+        settings: &CommerceSettings,
+        market: &ConfiguredMarket,
+        currency: Currency,
+        ids: &[Uuid],
+        at: Timestamp,
+        scope: &ListScope,
+    ) -> Result<Self, Error> {
+        let lists = load_price_lists(Variants::Ids(ids), CustomerContext::Anonymous, scope).await?;
+        let market = MarketHandle::new(market.handle.as_str());
+        let rates = anonymous_rates(settings, &lists, &market, &[currency], at).await?;
+        Ok(Self {
+            market,
+            currency,
+            at,
+            lists: ListsByVariant::new(lists),
+            rates,
+        })
+    }
+
+    /// The variant was already looked up by the caller. Only a missing price can return
+    /// `NotFound` here. A cart can remove that line while a quote reports the failure.
+    pub(crate) fn price(
+        &self,
+        index: usize,
+        line: LineInput,
+        variant: &Variant,
+    ) -> Result<PricedLine, Error> {
         let query = PriceQuery {
             variant: line.variant,
             quantity: line.quantity,
-            currency,
-            market: MarketHandle::new(market.handle.as_str()),
+            currency: self.currency,
+            market: self.market.clone(),
             customer: CustomerContext::Anonymous,
-            at,
-            // Resolution only copies it into its result, which a priced line does not carry.
+            at: self.at,
             sellable: true,
         };
-        let price = resolve_price(&query, &lists, &rates).map_err(|error| match error {
-            PriceError::NoPrice(no_price) => no_price_found(&no_price),
-            failed @ PriceError::CalculationFailed { .. } => errors::internal(failed),
-        })?;
+        let price =
+            resolve_price(&query, &self.lists.of(variant.id), &self.rates).map_err(|error| {
+                match error {
+                    PriceError::NoPrice(no_price) => no_price_found(&no_price),
+                    failed @ PriceError::CalculationFailed { .. } => errors::internal(failed),
+                }
+            })?;
         let amount = price
             .unit_price
             .minor
@@ -113,28 +161,23 @@ pub(crate) async fn price_lines(
                     "An amount is too large.",
                 )
             })?;
-        priced.push(PricedLine {
+        Ok(PricedLine {
             variant: line.variant,
             quantity: line.quantity,
             amount,
             includes_tax: price.prices_include_tax,
-            tax_category: measures.tax_category,
-            weight_g: measures.weight_g,
-        });
+            tax_category: variant.tax_category.clone(),
+            weight_g: variant.weight_g,
+        })
     }
-    Ok(priced)
 }
 
-/// The tax category and weight of each variant of `ids`, in their order, read in one query.
-///
-/// # Errors
-///
-/// `NotFound` for the first variant that does not exist.
-async fn measures(ids: &[Uuid]) -> Result<Vec<Measures>, Error> {
+/// Read the variants of all lines together, including their stock and measures.
+pub(crate) async fn variants(ids: &[Uuid]) -> Result<HashMap<Uuid, Variant>, Error> {
     if ids.is_empty() {
-        return Ok(Vec::new());
+        return Ok(HashMap::new());
     }
-    let found: HashMap<Uuid, Variant> = Variant::query()
+    Ok(Variant::query()
         .use_write_connection()
         .filter(Variant::id.is_in(ids))
         .get()
@@ -142,16 +185,5 @@ async fn measures(ids: &[Uuid]) -> Result<Vec<Measures>, Error> {
         .map_err(db_failed)?
         .into_iter()
         .map(|variant| (variant.id, variant))
-        .collect();
-    ids.iter()
-        .map(|id| {
-            found
-                .get(id)
-                .map(|variant| Measures {
-                    tax_category: variant.tax_category.clone(),
-                    weight_g: variant.weight_g,
-                })
-                .ok_or_else(|| errors::not_found("variant", id))
-        })
-        .collect()
+        .collect())
 }

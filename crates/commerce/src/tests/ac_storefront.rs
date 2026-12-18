@@ -2,8 +2,6 @@
 //! fixture with the routable, purchasable content type `Shirt`, whose pages carry the commerce
 //! data, and the tee `shirt.tee` live on `demo-en`.
 
-use std::sync::{Arc, Mutex, PoisonError};
-
 use laravel::db::{self, col};
 use laravel::time::Timestamp;
 use oxleaf::id::LeafId;
@@ -12,7 +10,7 @@ use oxleaf_commerce_pricing::{ExchangeRate, PriceError, PriceListKind, RateSet, 
 use oxleaf_money::{Currency, MoneyError};
 use serde_json::{Value, json};
 
-use super::fixture::{self, dispatch};
+use super::fixture::{self, Queries, dispatch};
 use crate::access::ListScope;
 use crate::catalog::options::CreateOption;
 use crate::catalog::variants::{ArchiveVariant, CreateVariant, UpdateVariant};
@@ -424,44 +422,6 @@ async fn ac_shop_10_an_inactive_variant_does_not_count_for_an_offer() {
     assert_eq!(offers[0]["varies"]["EUR"], json!(false));
 }
 
-/// A counter of the queries `app` runs from now on, on every connection, with the SQL of each.
-/// A listener cannot be removed, so a test compares the counts before and after what it measures.
-#[derive(Clone, Default)]
-struct Queries(Arc<Mutex<Vec<String>>>);
-
-impl Queries {
-    async fn listen(app: &TestApp) -> Queries {
-        let queries = Queries::default();
-        let recorded = queries.clone();
-        app.scope(async move || {
-            db::listen(move |query| {
-                recorded
-                    .0
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .push(query.sql.clone());
-            });
-        })
-        .await;
-        queries
-    }
-
-    /// The SQL of every query since the listener was installed.
-    fn all(&self) -> Vec<String> {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
-
-    /// The SQL of the queries `f` ran.
-    async fn during<T>(&self, f: impl AsyncFnOnce() -> T) -> (T, Vec<String>) {
-        let before = self.all().len();
-        let value = f().await;
-        (value, self.all().split_off(before))
-    }
-}
-
 /// Stores the ECB rates EUR→USD 1.0832 and EUR→GBP 0.8412 for each of the `days` days up to and
 /// including 2026-12-08, oldest first, as the import does.
 async fn ecb_days(app: &TestApp, days: i64) {
@@ -769,4 +729,28 @@ async fn the_page_reads_no_rates_when_no_list_derives_a_currency() {
             .any(|sql| sql.contains("commerce_exchange_rates")),
         "{queries:#?}"
     );
+}
+
+#[laravel::test]
+async fn ac_cart_18_the_product_page_shows_availability_without_disclosing_stock() {
+    let (app, _) = fixture::storefront().await;
+    let red = fixture::variant_id(&app, "TEE-RED").await;
+    for (version, stock, available) in [(0, None, true), (1, Some(1), true), (2, Some(0), false)] {
+        if let Some(stock) = stock {
+            dispatch!(
+                &app,
+                UpdateVariant,
+                json!({
+                    "variant": red, "base_version": version, "stock": stock
+                })
+            )
+            .expect("set stock");
+        }
+        let page = commerce(&tee_page(&app, "demo-en").await);
+        let variant = &page["variants"][0];
+        assert_eq!(variant["id"], json!(red));
+        assert_eq!(variant["in_stock"], available);
+        assert_eq!(variant["sellable"], true);
+        assert!(variant.get("stock").is_none());
+    }
 }

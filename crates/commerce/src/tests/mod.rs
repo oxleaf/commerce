@@ -1,6 +1,7 @@
 //! The acceptance tests of the catalog, on the `catalog` fixture.
 
 mod ac_access;
+mod ac_cart;
 mod ac_config;
 mod ac_customers;
 mod ac_events;

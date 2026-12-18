@@ -25,6 +25,7 @@ use crate::access::{
 use crate::capabilities::{
     CATALOG_VIEW, CUSTOMERS_VIEW, PRICES_VIEW, RATES_MANAGE, SHIPPING_VIEW, TAX_VIEW,
 };
+use crate::cart::reads::{CartDetail, CartGet, CartList, CartSummary};
 use crate::catalog::reads::{OptionList, OptionListView, VariantGet, VariantList, VariantView};
 use crate::catalog::sellable::Where;
 use crate::customers::reads::{
@@ -64,7 +65,9 @@ pub(crate) fn register(ext: &mut ExtensionBuilder) {
         .read::<TaxCalculate>()
         .read::<ShippingMethodList>()
         .read::<ShippingMethodGet>()
-        .read::<ShippingQuote>();
+        .read::<ShippingQuote>()
+        .read::<CartList>()
+        .read::<CartGet>();
 }
 
 /// The permission of `capability`, for a read's `needs`.
@@ -104,6 +107,30 @@ macro_rules! read {
         }
     };
 }
+
+read!(
+    CartList -> Page<CartSummary>,
+    "commerce_cart_list",
+    "List active carts",
+    "List active carts by most recent change, optionally filtered by market.",
+    needs: [crate::capabilities::CARTS_VIEW],
+    |read, cx| {
+        crate::access::require_for_carts(cx, cx.sites(), crate::capabilities::CARTS_VIEW).await?;
+        read.run(&*settings().await?,cx.now()).await
+    }
+);
+
+read!(
+    CartGet -> CartDetail,
+    "commerce_cart_get",
+    "Get a cart",
+    "Show an active cart at current prices on its last site.",
+    needs: [crate::capabilities::CARTS_VIEW],
+    |read, cx| {
+        crate::access::require_for_carts(cx,cx.sites(),crate::capabilities::CARTS_VIEW).await?;
+        read.run(&*settings().await?,cx.now()).await
+    }
+);
 
 read!(
     MarketList -> MarketListView,

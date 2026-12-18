@@ -369,3 +369,19 @@ event! {
         shipping_method: Uuid,
     }
 }
+
+event! {
+    /// A guest or manager changed a cart, including creating or clearing it.
+    CartUpdated {
+        /// The cart whose contents changed.
+        cart: Uuid,
+    }
+}
+
+event! {
+    /// The scheduled cleanup removed one or more expired carts.
+    CartsPruned {
+        /// How many expired carts were deleted.
+        count: u64,
+    }
+}

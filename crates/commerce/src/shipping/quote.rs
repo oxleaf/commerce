@@ -6,7 +6,8 @@
 use laravel::time::Timestamp;
 use oxleaf::Error;
 use oxleaf_commerce_pricing::{
-    Destination, MarketHandle, ShipmentWeight, ShippingOption, ShippingQuoteInput, quote_shipping,
+    Country, Destination, MarketHandle, ShipmentWeight, ShippingOption, ShippingQuoteInput,
+    quote_shipping,
 };
 use oxleaf_money::Currency;
 use serde::{Deserialize, Serialize};
@@ -76,19 +77,29 @@ impl ShippingQuote {
             )]));
         }
         let lines = price_lines(settings, market, self.currency, &self.lines, now, scope).await?;
-        let (goods_total, weight) = totals(&lines)?;
-        let input = ShippingQuoteInput {
-            market: MarketHandle::new(market.handle.as_str()),
-            currency: self.currency,
-            country,
-            goods_total,
-            weight,
-        };
-        let methods = load_snapshots(&market.handle, locale).await?;
-        Ok(ShippingQuoteView {
-            items: quote_shipping(&input, &methods),
-        })
+        let items = options(&market.handle, self.currency, country, locale, &lines).await?;
+        Ok(ShippingQuoteView { items })
     }
+}
+
+/// Quote the already priced lines so a cart and its shipping always use the same amounts.
+pub(crate) async fn options(
+    market: &str,
+    currency: Currency,
+    country: Country,
+    locale: Option<&str>,
+    lines: &[PricedLine],
+) -> Result<Vec<ShippingOption>, Error> {
+    let (goods_total, weight) = totals(lines)?;
+    let input = ShippingQuoteInput {
+        market: MarketHandle::new(market),
+        currency,
+        country,
+        goods_total,
+        weight,
+    };
+    let methods = load_snapshots(market, locale).await?;
+    Ok(quote_shipping(&input, &methods))
 }
 
 /// The goods total of `lines` and their weight: unknown when a line's variant has no weight.

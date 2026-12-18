@@ -37,8 +37,16 @@ pub(crate) const TAX_RATE_DELETED: &str = "commerce.tax_rate_deleted";
 /// `DeleteShippingMethod`.
 pub(crate) const SHIPPING_METHOD_DELETED: &str = "commerce.shipping_method_deleted";
 
+/// `PruneCarts`.
+pub(crate) const CARTS_PRUNED: &str = "commerce.carts_pruned";
+
 /// Every code with its English and Dutch text.
-const CODES: [(&str, &str, &str); 15] = [
+const CODES: [(&str, &str, &str); 16] = [
+    (
+        CARTS_PRUNED,
+        "Expired carts removed",
+        "Verlopen winkelwagens verwijderd",
+    ),
     (OPTION_DELETED, "Option deleted", "Optie verwijderd"),
     (VARIANT_ARCHIVED, "Variant archived", "Variant gearchiveerd"),
     (

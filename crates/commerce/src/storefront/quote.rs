@@ -2,14 +2,14 @@
 //! whether it is sellable there and its price of one unit in every currency of the site's market,
 //! for a visitor who is not signed in.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 use laravel::str::Uuid;
 use laravel::time::Timestamp;
 use oxleaf::Error;
 use oxleaf_commerce_pricing::{
-    CustomerContext, MarketHandle, PriceError, PriceListSnapshot, PriceQuery, PriceRow, Quantity,
-    RateSet, VariantId, needs_rates, resolve_price,
+    CustomerContext, MarketHandle, PriceError, PriceListSnapshot, PriceQuery, Quantity, RateSet,
+    VariantId, resolve_price,
 };
 use oxleaf_money::Currency;
 use serde::Serialize;
@@ -19,7 +19,7 @@ use crate::catalog::sellable::Where;
 use crate::catalog::{Variants, active_variants_of};
 use crate::markets::{CommerceSettings, ConfiguredMarket};
 use crate::models::Variant;
-use crate::prices::loader::{load_effective_rates, load_price_lists};
+use crate::prices::loader::{ListsByVariant, anonymous_rates, load_price_lists};
 
 /// The price of one unit of a variant in one currency, as a site shows it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -84,26 +84,14 @@ pub(crate) async fn quote<'s>(
         .sellable_among(settings, of_leaves)
         .await?;
     let lists = load_price_lists(of_leaves, CustomerContext::Anonymous, &ListScope::All).await?;
-    let provider = settings.provider();
-    let derives = needs_rates(
+    let rates = anonymous_rates(
+        settings,
         &lists,
-        CustomerContext::Anonymous,
         &MarketHandle::new(market.handle.as_str()),
         &market.currencies,
         now,
-    );
-    let rates = if derives {
-        let in_play: BTreeSet<Currency> = market
-            .currencies
-            .iter()
-            .copied()
-            .chain(lists.iter().map(|list| list.base_currency))
-            .collect();
-        let in_play: Vec<Currency> = in_play.into_iter().collect();
-        load_effective_rates(provider.name, provider.base, now, &in_play).await?
-    } else {
-        RateSet::new(provider.name, provider.base, Vec::new())
-    };
+    )
+    .await?;
     let mut pricing = Pricing {
         market,
         lists: ListsByVariant::new(lists),
@@ -123,43 +111,6 @@ pub(crate) async fn quote<'s>(
         })
         .collect();
     Ok(Some(Quote { market, variants }))
-}
-
-/// The price lists of a quote, split once by variant: resolving a variant then scans only its own
-/// rows, so the work grows with the rows of the quote, not with them times its variants.
-struct ListsByVariant {
-    /// Every list in play, without its rows.
-    lists: Vec<PriceListSnapshot>,
-    /// Per variant, its rows of each list, in the order of `lists`.
-    rows: HashMap<Uuid, Vec<Vec<PriceRow>>>,
-}
-
-impl ListsByVariant {
-    fn new(mut lists: Vec<PriceListSnapshot>) -> Self {
-        let count = lists.len();
-        let mut rows: HashMap<Uuid, Vec<Vec<PriceRow>>> = HashMap::new();
-        for (index, list) in lists.iter_mut().enumerate() {
-            for row in std::mem::take(&mut list.prices) {
-                rows.entry(row.variant.0)
-                    .or_insert_with(|| vec![Vec::new(); count])[index]
-                    .push(row);
-            }
-        }
-        Self { lists, rows }
-    }
-
-    /// Every list in play, each with only the rows of the variant `id`.
-    fn of(&self, id: Uuid) -> Vec<PriceListSnapshot> {
-        let rows = self.rows.get(&id);
-        self.lists
-            .iter()
-            .enumerate()
-            .map(|(index, list)| PriceListSnapshot {
-                prices: rows.map(|rows| rows[index].clone()).unwrap_or_default(),
-                ..list.clone()
-            })
-            .collect()
-    }
 }
 
 /// What prices the variants of one quote, with the calculations it reported so far.

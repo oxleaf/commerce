@@ -8,6 +8,7 @@
 mod check;
 mod reads;
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
@@ -45,6 +46,8 @@ pub struct Market {
     default_currency: Option<String>,
     tax_origin: Option<String>,
     countries: Vec<String>,
+    default_country: Option<String>,
+    preferred_shipping_methods: Vec<(String, String)>,
 }
 
 impl Market {
@@ -60,6 +63,8 @@ impl Market {
             default_currency: None,
             tax_origin: None,
             countries: Vec::new(),
+            default_country: None,
+            preferred_shipping_methods: Vec::new(),
         }
     }
 
@@ -107,6 +112,23 @@ impl Market {
     #[must_use]
     pub fn countries(mut self, codes: &[&str]) -> Market {
         self.countries = codes.iter().map(|&code| code.to_owned()).collect();
+        self
+    }
+
+    /// The delivery country to estimate tax and shipping for until a visitor chooses one.
+    /// It must be one of the market's delivery countries.
+    #[must_use]
+    pub fn default_country(mut self, code: &str) -> Market {
+        self.default_country = Some(code.to_owned());
+        self
+    }
+
+    /// The preferred method for estimating delivery to this country. Only a method that
+    /// applies to the current cart contributes an estimate. Set at most one per country.
+    #[must_use]
+    pub fn preferred_shipping_method(mut self, country: &str, method: &str) -> Market {
+        self.preferred_shipping_methods
+            .push((country.to_owned(), method.to_owned()));
         self
     }
 }
@@ -241,6 +263,8 @@ pub(crate) struct ConfiguredMarket {
     pub(crate) tax_origin: Option<Country>,
     /// The countries it delivers to, in the order a checkout offers them; empty when not set.
     pub(crate) countries: Vec<Country>,
+    pub(crate) default_country: Option<Country>,
+    pub(crate) preferred_shipping_methods: BTreeMap<Country, String>,
 }
 
 impl CommerceSettings {

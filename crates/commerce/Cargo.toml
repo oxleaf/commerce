@@ -26,11 +26,13 @@ schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 serde_path_to_error.workspace = true
+sha2.workspace = true
 thiserror.workspace = true
 
 # `testing` gives the test kit and both storage drivers (Postgres and SQLite); `mcp` the route `/mcp`
 # the tests call commerce's tools through.
 [dev-dependencies]
+percent-encoding.workspace = true
 oxleaf = { workspace = true, features = ["testing", "mcp"] }
 serde_json.workspace = true
 
