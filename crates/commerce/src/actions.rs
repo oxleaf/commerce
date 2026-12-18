@@ -2,10 +2,10 @@
 //! `validate` and `execute` to the operation of its module, which knows nothing of principals and
 //! runs in the dispatch's transaction.
 //!
-//! The catalog, customer, exchange rate and tax actions need an install-wide capability, so a denial carries the
-//! site `null`. The price list actions need `commerce.prices.manage` on every site of the list's
-//! markets, so a denial names the first site where it is not held. Every action has
-//! `user_only: false` and both transports; only the deletes are `destructive`.
+//! The catalog, customer, exchange rate, tax and shipping actions need an install-wide capability,
+//! so a denial carries the site `null`. The price list actions need `commerce.prices.manage` on
+//! every site of the list's markets, so a denial names the first site where it is not held. Every
+//! action has `user_only: false` and both transports; only the deletes are `destructive`.
 //!
 //! `SyncLeafVariants` is the exception: commerce dispatches it from core's leaf events as its own
 //! principal, so it needs no capability, has no transport and refuses everyone else.
@@ -19,7 +19,7 @@ use oxleaf::auth::{Capability, ExtensionCapability};
 
 use crate::access::{all_sites, require, require_on_every_site};
 use crate::capabilities::{
-    CATALOG_MANAGE, CUSTOMERS_MANAGE, PRICES_MANAGE, RATES_MANAGE, TAX_MANAGE,
+    CATALOG_MANAGE, CUSTOMERS_MANAGE, PRICES_MANAGE, RATES_MANAGE, SHIPPING_MANAGE, TAX_MANAGE,
 };
 use crate::catalog::lifecycle::{SyncLeafVariants, SyncedVariants};
 use crate::catalog::options::{CreateOption, DeleteOption, UpdateOption};
@@ -36,8 +36,8 @@ use crate::ops::OpCx;
 use crate::ops::audit::{
     COMPANY_DELETED, CUSTOMER_GROUP_DELETED, EXCHANGE_RATE_CLEARED, EXCHANGE_RATE_SET,
     EXCHANGE_RATES_IMPORTED, LEAF_VARIANTS_SYNCED, MARKETS_PRUNED, OPTION_DELETED,
-    PRICE_LIST_DELETED, PRICES_SET, TAX_RATE_DELETED, TAX_ZONE_DELETED, VARIANT_ARCHIVED,
-    VARIANT_UNARCHIVED,
+    PRICE_LIST_DELETED, PRICES_SET, SHIPPING_METHOD_DELETED, TAX_RATE_DELETED, TAX_ZONE_DELETED,
+    VARIANT_ARCHIVED, VARIANT_UNARCHIVED,
 };
 use crate::prices::PriceListView;
 use crate::prices::lists::{CreatePriceList, DeletePriceList, UpdatePriceList};
@@ -47,6 +47,8 @@ use crate::rates::ExchangeRateView;
 use crate::rates::actions::{ClearExchangeRate, ClearedRates, SetExchangeRate};
 use crate::rates::import::{ImportExchangeRates, ImportedRates};
 use crate::reads::settings;
+use crate::shipping::methods::{CreateShippingMethod, DeleteShippingMethod, UpdateShippingMethod};
+use crate::shipping::reads::ShippingMethodView;
 use crate::tax::rates::{CreateTaxRate, DeleteTaxRate, UpdateTaxRate};
 use crate::tax::reads::{TaxRateView, TaxZoneView};
 use crate::tax::zones::{CreateTaxZone, DeleteTaxZone, UpdateTaxZone};
@@ -81,6 +83,9 @@ pub(crate) fn register(ext: &mut ExtensionBuilder) {
         .action::<CreateTaxRate>()
         .action::<UpdateTaxRate>()
         .action::<DeleteTaxRate>()
+        .action::<CreateShippingMethod>()
+        .action::<UpdateShippingMethod>()
+        .action::<DeleteShippingMethod>()
         .action::<SyncLeafVariants>();
 }
 
@@ -483,6 +488,41 @@ action!(
     "Delete a tax rate",
     "Deletes a tax rate.",
     needs: TAX_MANAGE,
+    destructive: true
+);
+
+action!(
+    CreateShippingMethod -> ShippingMethodView,
+    "commerce_shipping_method_create",
+    audit_code: "created",
+    event: "ShippingMethodCreated",
+    "Create a shipping method",
+    "Adds a shipping method such as postnl to a market, with its name per locale, the countries of \
+     the market it serves, its weight tiers per currency and the goods total from which it is free.",
+    needs: SHIPPING_MANAGE,
+    destructive: false
+);
+
+action!(
+    UpdateShippingMethod -> ShippingMethodView,
+    "commerce_shipping_method_update",
+    audit_code: "updated",
+    event: "ShippingMethodUpdated",
+    "Update a shipping method",
+    "Changes a shipping method's fields; its countries, rates and free-from amounts are each \
+     replaced as a whole.",
+    needs: SHIPPING_MANAGE,
+    destructive: false
+);
+
+action!(
+    DeleteShippingMethod -> ShippingMethodView,
+    "commerce_shipping_method_delete",
+    audit_code: SHIPPING_METHOD_DELETED,
+    event: "ShippingMethodDeleted",
+    "Delete a shipping method",
+    "Deletes a shipping method with its countries, rates and free-from amounts.",
+    needs: SHIPPING_MANAGE,
     destructive: true
 );
 

@@ -2,8 +2,9 @@
 //!
 //! A site installs it with two lines: [`Commerce`] in Oxleaf's `configure`, and
 //! [`CommerceServiceProvider`] after Oxleaf's provider, whose closure configures the purchasable
-//! content types and the [`Market`]s. Money lives in [`oxleaf_money`], the pure price calculations
-//! in [`oxleaf_commerce_pricing`].
+//! content types, the [`Market`]s with the countries they deliver to, and the tax categories.
+//! Money lives in [`oxleaf_money`], the pure price, tax and shipping calculations in
+//! [`oxleaf_commerce_pricing`].
 
 #![allow(
     clippy::result_large_err,
@@ -38,6 +39,7 @@ mod prices;
 mod provider;
 mod rates;
 mod reads;
+mod shipping;
 pub mod storefront;
 mod tax;
 #[cfg(test)]

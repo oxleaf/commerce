@@ -14,7 +14,7 @@ use crate::Commerce;
 /// The actions by wire name: struct name, the capability they need (`commerce.<needs>.manage`, or
 /// `-` for none and no transport, as for commerce's own `SyncLeafVariants`), audit code and whether
 /// they are destructive.
-const ACTIONS: [&str; 29] = [
+const ACTIONS: [&str; 32] = [
     "commerce_company_create CreateCompany customers created no",
     "commerce_company_delete DeleteCompany customers commerce.company_deleted yes",
     "commerce_company_update UpdateCompany customers updated no",
@@ -33,6 +33,9 @@ const ACTIONS: [&str; 29] = [
     "commerce_price_list_delete DeletePriceList prices commerce.price_list_deleted yes",
     "commerce_price_list_update UpdatePriceList prices updated no",
     "commerce_prices_set SetPrices prices commerce.prices_set no",
+    "commerce_shipping_method_create CreateShippingMethod shipping created no",
+    "commerce_shipping_method_delete DeleteShippingMethod shipping commerce.shipping_method_deleted yes",
+    "commerce_shipping_method_update UpdateShippingMethod shipping updated no",
     "commerce_tax_rate_create CreateTaxRate tax created no",
     "commerce_tax_rate_delete DeleteTaxRate tax commerce.tax_rate_deleted yes",
     "commerce_tax_rate_update UpdateTaxRate tax updated no",
@@ -83,6 +86,7 @@ fn reads() -> Value {
     let customers = json!(["commerce.customers.view"]);
     let prices = json!(["commerce.prices.view"]);
     let tax = json!(["commerce.tax.view"]);
+    let shipping = json!(["commerce.shipping.view"]);
     json!([
         read("commerce_company_get", customers.clone()),
         read("commerce_company_list", customers.clone()),
@@ -98,6 +102,12 @@ fn reads() -> Value {
         read("commerce_price_list_list", prices.clone()),
         read("commerce_price_list_prices", prices.clone()),
         read("commerce_price_resolve", prices),
+        read("commerce_shipping_method_get", shipping.clone()),
+        read("commerce_shipping_method_list", shipping),
+        read(
+            "commerce_shipping_quote",
+            json!(["commerce.shipping.view", "commerce.prices.view"])
+        ),
         read(
             "commerce_tax_calculate",
             json!(["commerce.tax.view", "commerce.prices.view"])
@@ -157,6 +167,8 @@ async fn ac_creg_01_extension_list_shows_what_commerce_registers() {
                 { "key": "commerce.prices.manage", "scope": "site", "token_with": "edit" },
                 { "key": "commerce.prices.view", "scope": "site", "token_with": "view" },
                 { "key": "commerce.rates.manage", "scope": "install", "token_with": "edit" },
+                { "key": "commerce.shipping.manage", "scope": "install", "token_with": "edit" },
+                { "key": "commerce.shipping.view", "scope": "install", "token_with": "view" },
                 { "key": "commerce.tax.manage", "scope": "install", "token_with": "edit" },
                 { "key": "commerce.tax.view", "scope": "install", "token_with": "view" },
             ],
@@ -166,6 +178,7 @@ async fn ac_creg_01_extension_list_shows_what_commerce_registers() {
                 "commerce.exchange_rate",
                 "commerce.option",
                 "commerce.price_list",
+                "commerce.shipping_method",
                 "commerce.tax_rate",
                 "commerce.tax_zone",
                 "commerce.variant",
@@ -181,6 +194,10 @@ async fn ac_creg_01_extension_list_shows_what_commerce_registers() {
                 "commerce_price_list_markets",
                 "commerce_price_lists",
                 "commerce_prices",
+                "commerce_shipping_free_from",
+                "commerce_shipping_method_countries",
+                "commerce_shipping_methods",
+                "commerce_shipping_rates",
                 "commerce_tax_rates",
                 "commerce_tax_zone_members",
                 "commerce_tax_zones",
@@ -358,6 +375,7 @@ async fn assert_commerce_transports(app: &TestApp, secret: &str) {
             "commerce_markets_prune",
             "commerce_option_delete",
             "commerce_price_list_delete",
+            "commerce_shipping_method_delete",
             "commerce_tax_rate_delete",
             "commerce_tax_zone_delete",
         ]

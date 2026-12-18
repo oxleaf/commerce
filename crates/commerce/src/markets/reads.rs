@@ -37,6 +37,8 @@ pub(crate) struct MarketView {
     pub(crate) default_currency: Currency,
     /// The country whose tax rates its prices that include tax contain; `null` when not set.
     pub(crate) tax_origin: Option<Country>,
+    /// The countries it delivers to, in declaration order; `[]` when not set.
+    pub(crate) countries: Vec<Country>,
 }
 
 impl MarketList {
@@ -64,6 +66,7 @@ impl From<&ConfiguredMarket> for MarketView {
             currencies: market.currencies.clone(),
             default_currency: market.default_currency,
             tax_origin: market.tax_origin,
+            countries: market.countries.clone(),
         }
     }
 }

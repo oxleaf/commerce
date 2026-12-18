@@ -1,8 +1,9 @@
 # oxleaf-commerce
 
 The Oxleaf Commerce extension for [Oxleaf CMS](https://github.com/oxleaf/cms) on Laravel Rust: its
-tables, configuration, actions, reads, capabilities, events, the daily rate import and tax. Money
-lives in `oxleaf-money`, the pure price and tax calculations in `oxleaf-commerce-pricing`.
+tables, configuration, actions, reads, capabilities, events, the daily rate import, tax and
+shipping. Money lives in `oxleaf-money`, the pure price, tax and shipping calculations in
+`oxleaf-commerce-pricing`.
 
 ## Installing
 
@@ -29,7 +30,8 @@ providers.add(oxleaf_commerce::CommerceServiceProvider::new(|c| {
             .sites(&["demo-en", "demo-nl"])
             .currencies(&["EUR", "USD", "GBP"])
             .default_currency("EUR")
-            .tax_origin("NL"),
+            .tax_origin("NL")
+            .countries(&["NL", "BE", "DE", "US"]),
     );
     c.tax_category("reduced", Label::new("Reduced").with("nl", "Verlaagd"));
     c.rate_provider(EcbProvider::default());
@@ -45,8 +47,11 @@ variant is in `standard` until `commerce_variant_create` or `commerce_variant_up
 configured category in its `tax_category`. A
 market's `tax_origin` is the ISO 3166-1 alpha-2 code, in upper case, of the country whose tax rates
 its prices that include tax contain. It is optional: a market without one still prices its pages.
-An invalid or duplicate category, or a tax origin that is not an assigned country code, refuses the
-boot.
+A market's `countries` are the ISO 3166-1 alpha-2 codes, in upper case, it delivers to, in the
+order a checkout offers them; the tax origin need not be one of them. They are optional too: a
+market without countries prices its pages but quotes no shipping. An invalid or duplicate category,
+a tax origin that is not an assigned country code, or a country that is not one or is listed twice
+in one market, refuses the boot.
 
 A purchasable type is one of the site's own content types, and it needs a place in the tree: a
 content type that may hold it as a child (`#[content_type(children(Page, Product))]` on `Page`),
@@ -67,16 +72,16 @@ that finds everything in step changes nothing.
 
 `Commerce` registers everything under the namespace `commerce`; `extension_list` shows it.
 
-- **Actions**: 29 writes, such as `commerce_variant_create` and `commerce_prices_set`.
+- **Actions**: 32 writes, such as `commerce_variant_create` and `commerce_prices_set`.
   Each but one is a generated command (`oxleaf:commerce-variant:create`) and an MCP tool of the
-  same name, and none is user only, so agent tokens may write. The six deletes and
+  same name, and none is user only, so agent tokens may write. The seven deletes and
   `commerce_markets_prune` are destructive. `commerce_leaf_variants_sync` is neither a command nor
   a tool: only commerce itself runs it, from its listeners.
-- **Reads**: 18 reads, such as `commerce_variant_list`, `commerce_price_resolve` and
-  `commerce_tax_calculate`, each a command and an MCP tool too.
+- **Reads**: 21 reads, such as `commerce_variant_list`, `commerce_price_resolve`,
+  `commerce_tax_calculate` and `commerce_shipping_quote`, each a command and an MCP tool too.
 - **Capabilities, audit codes and target kinds**: see below; the audit log names commerce's
   changes with codes such as `commerce.prices_set` and targets such as `commerce.price_list`.
-- **Tables**: the fifteen `commerce_` tables, which only commerce's own actions write.
+- **Tables**: the nineteen `commerce_` tables, which only commerce's own actions write.
 - **No admin screens yet**: every read and action is shaped for core's declarative resources,
   which commerce registers in a later block.
 
@@ -93,10 +98,12 @@ that finds everything in step changes nothing.
 | `commerce.customers.manage` | install | `edit` | Writing customer groups and companies |
 | `commerce.tax.view` | install | `view` | Reading tax categories, zones and rates, and calculating tax |
 | `commerce.tax.manage` | install | `edit` | Writing tax zones and rates |
+| `commerce.shipping.view` | install | `view` | Reading shipping methods and quoting shipping |
+| `commerce.shipping.manage` | install | `edit` | Writing shipping methods |
 
 Commerce declares no roles: by default only Oxleaf's administrator holds these capabilities. A
 site that wants a shop manager, a price viewer or a tax reader declares its own roles in Oxleaf's
-`configure`, with the constants of `oxleaf_commerce::capabilities`; `ALL` holds every one of them:
+`configure`, with the constants of `oxleaf_commerce::capabilities`; `ALL` holds all eleven:
 
 ```rust
 use oxleaf::auth::{Capability, Role};
@@ -123,9 +130,9 @@ ox.role(
 );
 ```
 
-Where a role is assigned decides what it covers. Catalog, customer, rate and tax capabilities hold
-everywhere once assigned on any site or site group. Price capabilities hold only on the sites of
-the assignment, and a price list belongs to the sites of its markets:
+Where a role is assigned decides what it covers. Catalog, customer, rate, tax and shipping
+capabilities hold everywhere once assigned on any site or site group. Price capabilities hold only
+on the sites of the assignment, and a price list belongs to the sites of its markets:
 
 - Viewing a list needs `commerce.prices.view` on at least one of its sites; list reads leave out
   the others.
@@ -481,6 +488,100 @@ and rates needs `commerce.tax.manage`. Both are install-wide and carried by an a
 own, as the `tax-viewer` role in [Capabilities and roles](#capabilities-and-roles) shows;
 `capabilities::ALL` includes both.
 
+## Shipping
+
+Commerce says what each shipping method of a market costs for a shipment, or why it does not
+apply. The quote itself is `oxleaf_commerce_pricing::quote_shipping`, a pure function; commerce
+supplies the market's countries from the configuration, the methods from its tables, the priced
+lines, and the read `commerce_shipping_quote`. Shipping prices are entered per currency: no
+exchange rate derives them.
+
+### Countries of a market
+
+A market delivers to the countries of its `countries` (see [Installing](#installing)), and
+`commerce_market_list` shows them in their order (`[]` without any). A quote for a country outside
+them is refused, so a market without countries quotes no shipping.
+
+### Methods
+
+Methods are data, written through `commerce_shipping_method_create`, `_update` and `_delete`, and
+audited as every commerce write is. A method such as `postnl` has:
+
+- a unique **handle** and one configured **market**; an unknown market is refused
+  (`commerce.shippingMethod.market.unknown`).
+- **names** per locale, at least one, kept in the order given
+  (`{ "nl": "Afhalen in de winkel", "en": "Pick up in store" }`). A quote for a site shows the
+  name of the site's locale, else of its language (`en` for `en-GB`), else the first one given; a
+  quote for a market shows the first one given.
+- an optional **carrier**, only a name; a **status**, `active` (the default) or `inactive`; and a
+  **position** of at least 0. Methods are listed and quoted by position, then handle.
+- **countries**: some of the market's countries, or none for all of them. A country outside the
+  market is refused (`commerce.shippingMethod.country.notInMarket`).
+- **rates**: weight tiers per currency of the market, each an amount in minor units of at least
+  0 from a `min_weight_g` on (`{ "EUR": [{ "min_weight_g": 0, "amount": 495 }, { "min_weight_g":
+  2000, "amount": 695 }] }`). A shipment pays the tier with the greatest `min_weight_g` at or below
+  its weight. Each currency given needs a tier at 0 g (`commerce.shippingMethod.rates.noBase`),
+  its weights are each named once, and a currency outside the market is refused
+  (`commerce.shippingMethod.currency.notInMarket`). A currency without rates has no price.
+- **free_from**: per currency of the market, the goods total from which a shipment costs nothing
+  (`{ "EUR": 10000 }`).
+- an optional **max_weight_g** of at least 1 g: a heavier shipment does not apply; one of exactly
+  that weight does.
+- **prices_include_tax**: whether the amounts include tax. The quote's amount and this flag are
+  the `shipping` (`{ "amount", "includes_tax" }`) the tax calculation splits and taxes.
+
+`commerce_shipping_method_update` takes the method's `base_version`; a field left out keeps its
+value, `carrier` and `max_weight_g` set to `null` are cleared, and countries, rates and free-from
+amounts each replace the stored ones as a whole. Moving a method to another market checks the
+countries and currencies it keeps against that market. Deleting a method deletes its countries,
+rates and free-from amounts. `commerce_shipping_method_list` filters by `market`, finds by `q`,
+the start of the handle or of any name (case sensitive), and sorts by `position` (the default),
+`handle` or `-updated_at`, with the handle breaking ties; `commerce_shipping_method_get` gives one
+method with its version.
+
+### The quote
+
+`commerce_shipping_quote` takes a `site` or `market`, a `destination` (`{ "country": "NL" }`; a
+region is ignored), a `currency` and `lines` (`[{ "variant", "quantity" }]`). It prices each line
+as an anonymous customer would see it now, as `commerce_tax_calculate` does:
+
+- the **goods total** is the sum of the lines' amounts, before tax and shipping;
+- the **weight** is the sum of each variant's `weight_g` times its quantity, and unknown when a
+  variant has no weight.
+
+It returns `{ "items": [..] }`, one option for every method of the market, in method order:
+
+```json
+{ "method": "postnl", "name": "PostNL", "carrier": "PostNL", "available": true,
+  "amount": 695, "currency": "EUR", "prices_include_tax": true, "free": false, "reason": null }
+```
+
+A method that does not apply has `available: false`, `amount: null` and the first `reason` that
+holds, in this order:
+
+| Reason | When |
+|---|---|
+| `inactive` | The method's status is `inactive` |
+| `country_not_served` | The method's countries leave out the destination |
+| `no_price_in_currency` | The method has no rates in the currency, or none at or below the weight |
+| `weight_unknown` | The weight is unknown, and the method has a tier above 0 g or a maximum weight |
+| `too_heavy` | The weight is above the method's maximum weight |
+
+A method with only a tier at 0 g and no maximum weight still applies to a shipment of unknown
+weight. An available method costs 0, with `free: true`, when the goods total is at least its
+`free_from` in the quote's currency. A checkout offers only the available options; the others tell
+the shop why a method is missing. A destination outside the market's countries fails the whole
+quote with `ValidationFailed` at `destination.country` and `commerce.shipping.countryNotInMarket`,
+and the quote fails as `commerce_tax_calculate` does on a variant or price that does not exist.
+
+### Who may do what
+
+Reading methods needs `commerce.shipping.view`; writing them needs `commerce.shipping.manage`.
+Both are install-wide and carried by an agent token's `view` and `edit` scopes, so agents may
+write methods. The quote prices lines, so it needs `commerce.shipping.view` and
+`commerce.prices.view` on a site of the market. `capabilities::ALL` includes both shipping
+capabilities.
+
 ## Configuration
 
 What shapes the shop is configured in code, in the closure of `CommerceServiceProvider::new`:
@@ -488,7 +589,8 @@ What shapes the shop is configured in code, in the closure of `CommerceServicePr
 - `purchasable::<T>()` marks a content type of the site as purchasable; Oxleaf must register it.
 - `market(..)` adds a market: a handle (`^[a-z][a-z0-9-]{0,31}$`), a label, its sites (a site is
   in at most one market), its ISO 4217 currencies and a default currency among them (without one,
-  the first), and optionally its `tax_origin`, an assigned ISO 3166-1 alpha-2 country code.
+  the first), optionally its `tax_origin`, an assigned ISO 3166-1 alpha-2 country code, and
+  optionally the `countries` it delivers to, each an assigned country code listed once.
 - `tax_category(handle, label)` adds a tax category next to `standard`, which always exists.
 - `rate_provider(..)` picks where exchange rates are imported from: any
   `oxleaf_commerce::fx::RateProvider`. Its rates, stored with the source `provider:<name>`, are the

@@ -6,7 +6,9 @@
 //! lists of the markets the principal may not view. The exchange rates are readable with
 //! `commerce.rates.manage` or with `commerce.prices.view` on any site. The markets describe the
 //! site's code, so any principal may list them; the tax categories, though code too, need
-//! `commerce.tax.view`, as every tax read does.
+//! `commerce.tax.view`, as every tax read does. The shipping reads need `commerce.shipping.view`;
+//! the shipping quote prices lines, so it also needs `commerce.prices.view` on a site of its
+//! market, as the tax calculation does.
 
 use laravel::container::Inject;
 use oxleaf::Error;
@@ -20,7 +22,9 @@ use crate::access::{
     all_sites, has_removed_market, holds_on_any_site, list_scope, require, require_on_every_site,
     sites_of_markets,
 };
-use crate::capabilities::{CATALOG_VIEW, CUSTOMERS_VIEW, PRICES_VIEW, RATES_MANAGE, TAX_VIEW};
+use crate::capabilities::{
+    CATALOG_VIEW, CUSTOMERS_VIEW, PRICES_VIEW, RATES_MANAGE, SHIPPING_VIEW, TAX_VIEW,
+};
 use crate::catalog::reads::{OptionList, OptionListView, VariantGet, VariantList, VariantView};
 use crate::catalog::sellable::Where;
 use crate::customers::reads::{
@@ -32,6 +36,8 @@ use crate::prices::PriceListView;
 use crate::prices::reads::{PriceListGet, PriceListList, PriceListPrices, PriceView};
 use crate::prices::resolve::{PriceResolve, configured_market};
 use crate::rates::reads::{EffectiveRateView, ExchangeRateList};
+use crate::shipping::quote::{ShippingQuote, ShippingQuoteView};
+use crate::shipping::reads::{ShippingMethodGet, ShippingMethodList, ShippingMethodView};
 use crate::tax::calculate::TaxCalculate;
 use crate::tax::reads::{TaxRateList, TaxRateView, TaxZoneGet, TaxZoneList, TaxZoneView};
 use crate::tax::{TaxCategoryList, TaxCategoryListView};
@@ -55,7 +61,10 @@ pub(crate) fn register(ext: &mut ExtensionBuilder) {
         .read::<TaxZoneList>()
         .read::<TaxZoneGet>()
         .read::<TaxRateList>()
-        .read::<TaxCalculate>();
+        .read::<TaxCalculate>()
+        .read::<ShippingMethodList>()
+        .read::<ShippingMethodGet>()
+        .read::<ShippingQuote>();
 }
 
 /// The permission of `capability`, for a read's `needs`.
@@ -348,7 +357,58 @@ read!(
         let market = configured_market(&settings, read.site.as_deref(), read.market.as_deref())?;
         let sites: Vec<&str> = market.sites.iter().map(String::as_str).collect();
         require_prices_view_on_any(cx, &sites).await?;
-        read.run(&settings, cx.now()).await
+        let scope = list_scope(cx.access(), cx.principal(), &settings).await?;
+        read.run(&settings, &scope, cx.now()).await
+    }
+);
+
+read!(
+    ShippingMethodList -> Page<ShippingMethodView>,
+    "commerce_shipping_method_list",
+    "List shipping methods",
+    "A page of shipping methods, by position then handle unless sorted otherwise, filtered by \
+     market and found by the start of their handle or of a name.",
+    needs: [SHIPPING_VIEW],
+    |read, cx| {
+        require(cx, SHIPPING_VIEW).await?;
+        read.run().await
+    }
+);
+
+read!(
+    ShippingMethodGet -> ShippingMethodView,
+    "commerce_shipping_method_get",
+    "Get a shipping method",
+    "A shipping method with its countries, rates, free-from amounts and version.",
+    needs: [SHIPPING_VIEW],
+    |read, cx| {
+        require(cx, SHIPPING_VIEW).await?;
+        read.run().await
+    }
+);
+
+read!(
+    ShippingQuote -> ShippingQuoteView,
+    "commerce_shipping_quote",
+    "Quote shipping",
+    "What each shipping method of a market or site costs for lines of variants sent to a country \
+     of the market, with each line priced as for an anonymous customer, or why the method does \
+     not apply.",
+    needs: [SHIPPING_VIEW, PRICES_VIEW],
+    |read, cx| {
+        require(cx, SHIPPING_VIEW).await?;
+        // The read prices each line, so it needs what `commerce_price_resolve` needs.
+        let settings = settings().await?;
+        let market = configured_market(&settings, read.site.as_deref(), read.market.as_deref())?;
+        let sites: Vec<&str> = market.sites.iter().map(String::as_str).collect();
+        require_prices_view_on_any(cx, &sites).await?;
+        let locale = read
+            .site
+            .as_deref()
+            .and_then(|site| cx.sites().site(site))
+            .map(Site::locale);
+        let scope = list_scope(cx.access(), cx.principal(), &settings).await?;
+        read.run(&settings, &scope, locale, cx.now()).await
     }
 );
 

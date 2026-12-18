@@ -180,7 +180,7 @@ pub(crate) async fn commerce_access() -> (TestApp, [PriceListView; 4]) {
 }
 
 /// The names of commerce's events, which [`listen`] records.
-pub(crate) const COMMERCE_EVENTS: [&str; 28] = [
+pub(crate) const COMMERCE_EVENTS: [&str; 31] = [
     "OptionCreated",
     "OptionUpdated",
     "OptionDeleted",
@@ -209,6 +209,9 @@ pub(crate) const COMMERCE_EVENTS: [&str; 28] = [
     "TaxRateCreated",
     "TaxRateUpdated",
     "TaxRateDeleted",
+    "ShippingMethodCreated",
+    "ShippingMethodUpdated",
+    "ShippingMethodDeleted",
 ];
 
 /// The commerce events an app emitted after its commits, in emission order, by name with their
@@ -936,10 +939,24 @@ pub(crate) async fn storefront() -> (TestApp, PriceListView) {
 /// The commerce configuration of the `taxes` fixture: the `catalog` fixture's, with the tax
 /// categories `reduced` and `zero`, and `NL` as the tax origin of `eu`.
 pub(crate) fn configure_taxes(c: &mut CommerceBuilder) {
+    configure_taxes_with(c, eu().tax_origin("NL"));
+}
+
+/// The commerce configuration of the `shipping` fixture: the `taxes` fixture's, with `NL`, `BE`,
+/// `DE` and `US` as the countries of `eu`.
+pub(crate) fn configure_shipping(c: &mut CommerceBuilder) {
+    configure_taxes_with(
+        c,
+        eu().tax_origin("NL").countries(&["NL", "BE", "DE", "US"]),
+    );
+}
+
+/// `Product` purchasable, the tax categories `reduced` and `zero`, and `eu` as `market`.
+fn configure_taxes_with(c: &mut CommerceBuilder, eu: Market) {
     c.purchasable::<Product>()
         .tax_category("reduced", Label::new("Reduced").with("nl", "Verlaagd"))
         .tax_category("zero", Label::new("Zero").with("nl", "Nul"))
-        .market(eu().tax_origin("NL"));
+        .market(eu);
 }
 
 /// A tax zone of the `taxes` fixture: its handle, its name, its members as (country, region), and
@@ -1004,5 +1021,81 @@ pub(crate) async fn taxes() -> TestApp {
     let app = storefront_booted(builder(configure_taxes)).await;
     complete(&app).await;
     tax_zones(&app).await;
+    app
+}
+
+/// The shipping methods of the `shipping` fixture as inputs of `commerce_shipping_method_create`,
+/// at the positions 0 to 3, all with prices that include tax.
+fn shipping_methods() -> [Value; 4] {
+    [
+        json!({
+            "handle": "postnl",
+            "names": { "en": "PostNL" },
+            "carrier": "PostNL",
+            "countries": ["NL"],
+            "rates": {
+                "EUR": [
+                    { "min_weight_g": 0, "amount": 495 },
+                    { "min_weight_g": 2000, "amount": 695 },
+                ],
+                "USD": [{ "min_weight_g": 0, "amount": 595 }],
+            },
+            "free_from": { "EUR": 10000 },
+            "max_weight_g": 10000,
+        }),
+        json!({
+            "handle": "pickup",
+            "names": { "en": "Pick up in store", "nl": "Afhalen in de winkel" },
+            "countries": ["NL"],
+            "rates": { "EUR": [{ "min_weight_g": 0, "amount": 0 }] },
+        }),
+        json!({
+            "handle": "dhl-eu",
+            "names": { "en": "DHL Europe" },
+            "carrier": "DHL",
+            "countries": ["BE", "DE"],
+            "rates": {
+                "EUR": [
+                    { "min_weight_g": 0, "amount": 895 },
+                    { "min_weight_g": 5000, "amount": 1295 },
+                ],
+            },
+        }),
+        json!({
+            "handle": "world",
+            "names": { "en": "Worldwide" },
+            "countries": ["US"],
+            "status": "inactive",
+            "rates": { "EUR": [{ "min_weight_g": 0, "amount": 2495 }] },
+        }),
+    ]
+}
+
+/// Creates the methods of [`shipping_methods`] in `eu` as `ada`, through the action.
+///
+/// # Panics
+///
+/// Panics when the action fails.
+pub(crate) async fn create_shipping_methods(app: &TestApp) {
+    let ada = app.as_user("ada");
+    for (position, mut method) in (0_i64..).zip(shipping_methods()) {
+        let fields = method.as_object_mut().expect("an object");
+        fields.insert("market".to_owned(), json!("eu"));
+        fields.insert("position".to_owned(), json!(position));
+        fields.insert("prices_include_tax".to_owned(), json!(true));
+        let handle = fields["handle"].clone();
+        ada.dispatch_json("commerce_shipping_method_create", method)
+            .await
+            .unwrap_or_else(|error| panic!("the method {handle}: {error:?}"));
+    }
+}
+
+/// The `shipping` fixture, booted and seeded: the `taxes` fixture configured by
+/// [`configure_shipping`], with the methods of [`create_shipping_methods`].
+pub(crate) async fn shipping() -> TestApp {
+    let app = storefront_booted(builder(configure_shipping)).await;
+    complete(&app).await;
+    tax_zones(&app).await;
+    create_shipping_methods(&app).await;
     app
 }

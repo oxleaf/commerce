@@ -1,30 +1,24 @@
-//! The read `commerce_tax_calculate`: resolves each line's price for an anonymous customer, loads
-//! the tax zones, and lets [`oxleaf_commerce_pricing::calculate_tax`] compute the tax of the lines
-//! and the shipping at a destination.
+//! The read `commerce_tax_calculate`: prices each line for an anonymous customer through
+//! [`price_lines`], loads the tax zones, and lets [`oxleaf_commerce_pricing::calculate_tax`]
+//! compute the tax of the lines and the shipping at a destination.
 
-use std::collections::HashMap;
-
-use laravel::str::Uuid;
 use laravel::time::Timestamp;
 use oxleaf::Error;
 use oxleaf_commerce_pricing::{
-    Buyer, CustomerContext, Destination, MarketHandle, PriceError, PriceQuery, Quantity, RateRole,
-    Region, ShippingInput, TaxError, TaxInput, TaxLineInput, TaxResult, VariantId, calculate_tax,
-    resolve_price,
+    Buyer, Destination, RateRole, Region, ShippingInput, TaxError, TaxInput, TaxLineInput,
+    TaxResult, calculate_tax,
 };
 use oxleaf_money::Currency;
 use serde::Deserialize;
 
 use super::loader::load_tax_table;
 use crate::access::ListScope;
-use crate::catalog::{Variants, db_failed};
 use crate::markets::CommerceSettings;
 use crate::messages::{TAX_NO_ORIGIN, TAX_NO_RATE};
-use crate::models::Variant;
 use crate::ops::errors::{self, problem};
 use crate::ops::input::WireTime;
-use crate::prices::loader::{load_price_lists, load_rates};
-use crate::prices::resolve::{configured_market, no_price_found};
+use crate::prices::lines::{LineInput, price_lines};
+use crate::prices::resolve::configured_market;
 
 /// The input of `commerce_tax_calculate`: the tax of `lines` and `shipping` in `currency`, for a
 /// market given as the market itself or as one of its sites, sold to `buyer` at `destination`, at
@@ -72,20 +66,6 @@ impl From<BuyerInput> for Buyer {
     }
 }
 
-/// A line: `quantity` units of `variant`.
-#[derive(Clone, Copy, Debug, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct LineInput {
-    pub(crate) variant: VariantId,
-    /// Picks the quantity tier and multiplies the unit price; 1 when left out.
-    #[serde(default = "one")]
-    pub(crate) quantity: Quantity,
-}
-
-fn one() -> Quantity {
-    Quantity::ONE
-}
-
 /// A shipping cost in minor units of the input's currency, and whether it includes tax.
 #[derive(Clone, Copy, Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -118,6 +98,7 @@ impl TaxCalculate {
     pub(crate) async fn run(
         self,
         settings: &CommerceSettings,
+        scope: &ListScope,
         now: Timestamp,
     ) -> Result<TaxResult, Error> {
         if self.shipping.is_some_and(|shipping| shipping.amount < 0) {
@@ -127,44 +108,16 @@ impl TaxCalculate {
         }
         let market = configured_market(settings, self.site.as_deref(), self.market.as_deref())?;
         let at = self.at.unwrap_or(now);
-        let categories = self.categories().await?;
-        let ids: Vec<Uuid> = self.lines.iter().map(|line| line.variant.0).collect();
-        let provider = settings.provider();
-        let lists = load_price_lists(
-            Variants::Ids(&ids),
-            CustomerContext::Anonymous,
-            &ListScope::All,
-        )
-        .await?;
-        let rates = load_rates(provider.name, provider.base).await?;
-        let mut lines = Vec::with_capacity(self.lines.len());
-        for (index, (line, category)) in self.lines.iter().zip(categories).enumerate() {
-            let query = PriceQuery {
-                variant: line.variant,
-                quantity: line.quantity,
-                currency: self.currency,
-                market: MarketHandle::new(market.handle.as_str()),
-                customer: CustomerContext::Anonymous,
-                at,
-                // Resolution only copies it into its result, which this read does not return.
-                sellable: true,
-            };
-            let price = resolve_price(&query, &lists, &rates).map_err(|error| match error {
-                PriceError::NoPrice(no_price) => no_price_found(&no_price),
-                failed @ PriceError::CalculationFailed { .. } => errors::internal(failed),
-            })?;
-            let amount = price
-                .unit_price
-                .minor
-                .checked_mul(line.quantity.get())
-                .ok_or_else(|| overflow(&format!("/lines/{index}/quantity")))?;
-            lines.push(TaxLineInput {
+        let lines = price_lines(settings, market, self.currency, &self.lines, at, scope)
+            .await?
+            .into_iter()
+            .map(|line| TaxLineInput {
                 key: line.variant.0.to_string(),
-                category,
-                amount,
-                includes_tax: price.prices_include_tax,
-            });
-        }
+                category: line.tax_category,
+                amount: line.amount,
+                includes_tax: line.includes_tax,
+            })
+            .collect();
         let input = TaxInput {
             currency: self.currency,
             origin: market.tax_origin,
@@ -184,35 +137,6 @@ impl TaxCalculate {
         };
         let table = load_tax_table().await?;
         calculate_tax(&input, &table).map_err(|error| tax_failed(&input, error))
-    }
-
-    /// The tax category of each line's variant, in line order, read in one query.
-    ///
-    /// # Errors
-    ///
-    /// `NotFound` for the first line whose variant does not exist.
-    async fn categories(&self) -> Result<Vec<String>, Error> {
-        let ids: Vec<Uuid> = self.lines.iter().map(|line| line.variant.0).collect();
-        if ids.is_empty() {
-            return Ok(Vec::new());
-        }
-        let found: HashMap<Uuid, String> = Variant::query()
-            .use_write_connection()
-            .filter(Variant::id.is_in(&ids))
-            .get()
-            .await
-            .map_err(db_failed)?
-            .into_iter()
-            .map(|variant| (variant.id, variant.tax_category))
-            .collect();
-        ids.iter()
-            .map(|id| {
-                found
-                    .get(id)
-                    .cloned()
-                    .ok_or_else(|| errors::not_found("variant", id))
-            })
-            .collect()
     }
 }
 

@@ -7,8 +7,12 @@
 //! `version` still is the input's `base_version`. A list's markets and offered currencies are
 //! stored beside it and returned with it; its prices are a separate page. Who may write a list
 //! and its prices is checked against its markets' sites ([`access`]).
+//!
+//! The reads that price several variants at once, such as the tax calculation and the shipping
+//! quote, price them through [`lines`].
 
 mod access;
+pub(crate) mod lines;
 pub(crate) mod lists;
 pub(crate) mod loader;
 pub(crate) mod prune;

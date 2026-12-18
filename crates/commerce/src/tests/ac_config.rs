@@ -34,6 +34,7 @@ async fn ac_cconf_01_the_market_list_returns_the_configured_market() {
                 "currencies": ["EUR", "USD", "GBP"],
                 "default_currency": "EUR",
                 "tax_origin": null,
+                "countries": [],
             }],
         })
     );

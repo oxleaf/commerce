@@ -12,7 +12,8 @@ use super::fixture;
 use crate::models::{
     Company, CurrencyMode, CustomerGroup, ExchangeRate, LeafSite, LeafState, OptionValue, Price,
     PriceList, PriceListCurrency, PriceListKind, PriceListMarket, PriceListStatus, ProductOption,
-    TaxRate, TaxZone, TaxZoneMember, Variant, VariantOptionValue, VariantStatus,
+    ShippingFreeFrom, ShippingMethod, ShippingMethodCountry, ShippingMethodStatus, ShippingNames,
+    ShippingRate, TaxRate, TaxZone, TaxZoneMember, Variant, VariantOptionValue, VariantStatus,
 };
 
 /// A model's JSON form without the columns the database assigns.
@@ -830,4 +831,250 @@ async fn deleting_a_zone_deletes_its_members_and_rates() {
         .expect("the zone is written and deleted");
 
     assert_eq!((members, rates), (0, 0));
+}
+
+fn names(entries: &[(&str, &str)]) -> ShippingNames {
+    ShippingNames::new(
+        entries
+            .iter()
+            .map(|(locale, text)| ((*locale).to_owned(), (*text).to_owned()))
+            .collect(),
+    )
+}
+
+async fn pickup(handle: &str) -> laravel::Result<ShippingMethod> {
+    let names = names(&[("nl", "Afhalen"), ("en", "Pickup")]);
+    create!(ShippingMethod {
+        handle,
+        market: "eu",
+        names,
+        carrier: None,
+        status: ShippingMethodStatus::Active,
+        position: 1,
+        prices_include_tax: true,
+        max_weight_g: None,
+        version: 1,
+        updated_by_kind: "system",
+        updated_by_id: None,
+    })
+    .await
+}
+
+#[laravel::test]
+async fn the_shipping_models_read_back_what_was_written() {
+    let app = fixture::catalog().await;
+
+    let (method, countries, rates, free_from) = app
+        .scope(async || -> laravel::Result<_> {
+            let names = names(&[("en", "PostNL")]);
+            let postnl = create!(ShippingMethod {
+                handle: "postnl",
+                market: "eu",
+                names,
+                carrier: "PostNL",
+                status: ShippingMethodStatus::Inactive,
+                position: 0,
+                prices_include_tax: true,
+                max_weight_g: 10000,
+                version: 1,
+                updated_by_kind: "system",
+                updated_by_id: None,
+            })
+            .await?;
+            for country in ["NL", "BE"] {
+                db::table("commerce_shipping_method_countries")
+                    .insert(values! { method_id: postnl.id, country: country })
+                    .await?;
+            }
+            for (currency, min_weight_g, amount) in [("EUR", 2000, 695), ("EUR", 0, 495)] {
+                db::table("commerce_shipping_rates")
+                    .insert(values! {
+                        method_id: postnl.id,
+                        currency: currency,
+                        min_weight_g: min_weight_g,
+                        amount: amount,
+                    })
+                    .await?;
+            }
+            db::table("commerce_shipping_free_from")
+                .insert(values! { method_id: postnl.id, currency: "EUR", amount: 10000 })
+                .await?;
+
+            let method = ShippingMethod::query()
+                .use_write_connection()
+                .filter(ShippingMethod::handle.eq("postnl"))
+                .first_or_fail()
+                .await?;
+            let countries: Vec<ShippingMethodCountry> =
+                db::table("commerce_shipping_method_countries")
+                    .use_write_connection()
+                    .order_by("country")
+                    .get()
+                    .await?;
+            let rates: Vec<ShippingRate> = db::table("commerce_shipping_rates")
+                .use_write_connection()
+                .order_by("min_weight_g")
+                .get()
+                .await?;
+            let free_from: Vec<ShippingFreeFrom> = db::table("commerce_shipping_free_from")
+                .use_write_connection()
+                .get()
+                .await?;
+            Ok((method, countries, rates, free_from))
+        })
+        .await
+        .expect("the shipping rows are written and read");
+
+    assert_eq!(
+        written(&method),
+        json!({
+            "handle": "postnl", "market": "eu", "names": { "en": "PostNL" }, "carrier": "PostNL",
+            "status": "inactive", "position": 0, "prices_include_tax": true,
+            "max_weight_g": 10000, "version": 1, "updated_by_kind": "system",
+            "updated_by_id": null,
+        })
+    );
+    let country = |country: &str| ShippingMethodCountry {
+        method_id: method.id,
+        country: country.to_owned(),
+    };
+    assert_eq!(countries, [country("BE"), country("NL")]);
+    let rate = |min_weight_g, amount| ShippingRate {
+        method_id: method.id,
+        currency: "EUR".to_owned(),
+        min_weight_g,
+        amount,
+    };
+    assert_eq!(rates, [rate(0, 495), rate(2000, 695)]);
+    assert_eq!(
+        free_from,
+        [ShippingFreeFrom {
+            method_id: method.id,
+            currency: "EUR".to_owned(),
+            amount: 10000,
+        }]
+    );
+}
+
+#[laravel::test]
+async fn the_names_of_a_method_keep_the_order_they_were_stored_in() {
+    let app = fixture::catalog().await;
+
+    let method = app
+        .scope(async || -> laravel::Result<_> {
+            pickup("pickup").await?;
+            ShippingMethod::query()
+                .use_write_connection()
+                .filter(ShippingMethod::handle.eq("pickup"))
+                .first_or_fail()
+                .await
+        })
+        .await
+        .expect("the method is written and read");
+
+    let stored: Vec<(&str, &str)> = method.names.iter().collect();
+    assert_eq!(stored, [("nl", "Afhalen"), ("en", "Pickup")]);
+    assert_eq!(
+        serde_json::to_string(&method.names).expect("names serialize"),
+        r#"{"nl":"Afhalen","en":"Pickup"}"#
+    );
+    assert_eq!(method.names.text_for("en"), Some("Pickup"));
+    assert_eq!(method.names.text_for("de"), Some("Afhalen"));
+}
+
+#[test]
+fn names_read_from_json_keep_their_order_and_refuse_a_locale_twice() {
+    let read: ShippingNames =
+        serde_json::from_str(r#"{"nl":"Afhalen","en":"Pickup"}"#).expect("names parse");
+    let stored: Vec<(&str, &str)> = read.iter().collect();
+    assert_eq!(stored, [("nl", "Afhalen"), ("en", "Pickup")]);
+
+    let twice = serde_json::from_str::<ShippingNames>(r#"{"en":"Pickup","en":"Collect"}"#)
+        .expect_err("a locale named twice is refused");
+    assert!(twice.to_string().contains("the locale en twice"), "{twice}");
+    assert_eq!(names(&[]).text_for("en"), None);
+}
+
+#[laravel::test]
+async fn a_method_handle_and_the_keys_of_its_rows_are_unique() {
+    let app = fixture::catalog().await;
+
+    let refused = app
+        .scope(async || -> laravel::Result<Vec<&str>> {
+            let mut refused = Vec::new();
+            let method = pickup("pickup").await?;
+            match pickup("pickup").await {
+                Err(error) if db::is_unique_violation(&error) => refused.push("method handle"),
+                Err(error) => return Err(error),
+                Ok(_) => {}
+            }
+            let id = method.id;
+            let rows = [
+                (
+                    "country",
+                    "commerce_shipping_method_countries",
+                    values! { method_id: id, country: "NL" },
+                ),
+                (
+                    "rate",
+                    "commerce_shipping_rates",
+                    values! { method_id: id, currency: "EUR", min_weight_g: 0, amount: 0 },
+                ),
+                (
+                    "free from",
+                    "commerce_shipping_free_from",
+                    values! { method_id: id, currency: "EUR", amount: 5000 },
+                ),
+            ];
+            for (label, table, row) in rows {
+                db::table(table).insert(row.clone()).await?;
+                match db::table(table).insert(row).await {
+                    Err(error) if db::is_unique_violation(&error) => refused.push(label),
+                    Err(error) => return Err(error),
+                    Ok(_) => {}
+                }
+            }
+            Ok(refused)
+        })
+        .await
+        .expect("the first rows are written");
+
+    assert_eq!(refused, ["method handle", "country", "rate", "free from"]);
+}
+
+#[laravel::test]
+async fn deleting_a_method_deletes_its_countries_rates_and_free_from() {
+    let app = fixture::catalog().await;
+
+    let left = app
+        .scope(async || -> laravel::Result<Vec<u64>> {
+            let method = pickup("pickup").await?;
+            let id = method.id;
+            db::table("commerce_shipping_method_countries")
+                .insert(values! { method_id: id, country: "NL" })
+                .await?;
+            db::table("commerce_shipping_rates")
+                .insert(values! { method_id: id, currency: "EUR", min_weight_g: 0, amount: 0 })
+                .await?;
+            db::table("commerce_shipping_free_from")
+                .insert(values! { method_id: id, currency: "EUR", amount: 5000 })
+                .await?;
+            db::table("commerce_shipping_methods")
+                .filter(col("id").eq(id))
+                .delete()
+                .await?;
+            let mut left = Vec::new();
+            for table in [
+                "commerce_shipping_method_countries",
+                "commerce_shipping_rates",
+                "commerce_shipping_free_from",
+            ] {
+                left.push(db::table(table).use_write_connection().count().await?);
+            }
+            Ok(left)
+        })
+        .await
+        .expect("the method is written and deleted");
+
+    assert_eq!(left, [0, 0, 0]);
 }
