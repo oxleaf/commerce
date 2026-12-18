@@ -1,5 +1,9 @@
 # Keeps the pinned GitHub Actions up to date: one grouped pull request a week, for releases that
 # are at least a week old.
+#
+# Cargo gets security updates only: a limit of 0 turns its version updates off, and the group
+# bundles the fixes for known advisories into one pull request. Version bumps, such as a new
+# Oxleaf or laravel-rust release, are done by hand.
 
 version: 2
 updates:
@@ -14,4 +18,17 @@ updates:
         patterns: ["*"]
     commit-message:
       prefix: ci
+      include: scope
+
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+    groups:
+      cargo-security:
+        applies-to: security-updates
+        patterns: ["*"]
+    commit-message:
+      prefix: fix
       include: scope
