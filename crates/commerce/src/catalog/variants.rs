@@ -48,7 +48,7 @@ pub(crate) struct CreateVariant {
     pub(crate) tax_category: Option<String>,
     /// Available units, untracked when omitted or null.
     #[schemars(extend("x-oxleaf-nullable" = true))]
-    pub(crate) stock: Option<i32>,
+    pub(crate) stock: Option<i64>,
     /// In grams, from 0.
     pub(crate) weight_g: Option<i32>,
     /// In millimetres, from 0.
@@ -179,10 +179,10 @@ impl CreateVariant {
         } else {
             None
         };
+        check_stock(&mut problems, self.stock);
         check_measures(
             &mut problems,
             [
-                ("stock", self.stock),
                 ("weight_g", self.weight_g),
                 ("length_mm", self.length_mm),
                 ("width_mm", self.width_mm),
@@ -258,6 +258,13 @@ fn check_tax_category(
     }
 }
 
+/// Only a confirmed payment can take the stock below zero.
+fn check_stock(problems: &mut Problems, stock: Option<i64>) {
+    if stock.is_some_and(|units| units < 0) {
+        problems.push(problem("stock", "validation.intMin").with("min", 0_i64));
+    }
+}
+
 /// `validation.intMin` with `min: 0` at each measure below 0.
 fn check_measures<const N: usize>(problems: &mut Problems, measures: [(&str, Option<i32>); N]) {
     for (path, measure) in measures {
@@ -305,7 +312,7 @@ pub(crate) struct UpdateVariant {
     /// Leave out to keep the current number, set to null to stop tracking it.
     #[serde(default)]
     #[schemars(extend("x-oxleaf-nullable" = true))]
-    pub(crate) stock: Change<i32>,
+    pub(crate) stock: Change<i64>,
     #[serde(default)]
     #[schemars(extend("x-oxleaf-nullable" = true))]
     pub(crate) weight_g: Change<i32>,
@@ -366,6 +373,10 @@ impl UpdateVariant {
             "tax_category",
             &mut changes,
         );
+        let stock = match self.stock {
+            Change::Keep => None,
+            Change::Set(value) => differs(Some(value), &stored.stock, "stock", &mut changes),
+        };
         let measures = self.changed_measures(&stored);
         changes.extend(measures.iter().map(|(name, _)| *name));
         let values = match values {
@@ -401,9 +412,14 @@ impl UpdateVariant {
                 .await
                 .map_err(db_failed)?;
         }
+        if let Some(value) = stock {
+            row()
+                .update(values! { stock: value })
+                .await
+                .map_err(db_failed)?;
+        }
         for (name, value) in measures {
             let measure = match name {
-                "stock" => values! { stock: value },
                 "weight_g" => values! { weight_g: value },
                 "length_mm" => values! { length_mm: value },
                 "width_mm" => values! { width_mm: value },
@@ -437,10 +453,9 @@ impl UpdateVariant {
         ))
     }
 
-    /// Nullable counts and measures that this edit actually changes.
+    /// Nullable measures that this edit actually changes.
     fn changed_measures(&self, stored: &Variant) -> Vec<(&'static str, Option<i32>)> {
         let measures = [
-            ("stock", self.stock, stored.stock),
             ("weight_g", self.weight_g, stored.weight_g),
             ("length_mm", self.length_mm, stored.length_mm),
             ("width_mm", self.width_mm, stored.width_mm),
@@ -480,10 +495,10 @@ impl UpdateVariant {
             }
             None => None,
         };
+        check_stock(&mut problems, self.stock.value());
         check_measures(
             &mut problems,
             [
-                ("stock", self.stock.value()),
                 ("weight_g", self.weight_g.value()),
                 ("length_mm", self.length_mm.value()),
                 ("width_mm", self.width_mm.value()),

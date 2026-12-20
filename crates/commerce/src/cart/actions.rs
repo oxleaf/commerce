@@ -59,13 +59,16 @@ impl VisitCart {
         let shop = Shop::new(cx.settings, &site, cx.now)?;
         let current = match self.digest {
             Some(digest) => Cart::query()
-                .filter(storage::visitor(&shop, &digest)?)
+                .filter(storage::visitor(&shop.market.handle, &digest, cx.now)?)
                 .lock_for_update()
                 .first()
                 .await
                 .map_err(db_failed)?,
             None => None,
         };
+        if let Some(cart) = &current {
+            storage::ensure_unlocked(cart.id).await?;
+        }
         let edit = match &self.operation {
             Visit::Clear => return clear(cx, &shop, current).await,
             Visit::Edit(edit) => Some(edit),
@@ -150,6 +153,7 @@ impl UpdateCart {
             .await
             .map_err(db_failed)?
             .ok_or_else(|| errors::not_found("cart", self.cart))?;
+        storage::ensure_unlocked(cart.id).await?;
         check_base("cart", self.base_version, &cart)?;
         storage::management_site(&mut cart, cx.settings)?;
         Ok(cart)
@@ -211,11 +215,27 @@ impl PruneCarts {
     }
 
     pub(crate) async fn execute(self, cx: &OpCx<'_>) -> Result<Outcome<u64>, Error> {
-        let count = db::table(storage::CARTS)
-            .filter(col("visitor_changed_at").le(storage::expired_by(cx.now)?))
-            .delete()
+        let cutoff = storage::expired_by(cx.now)?;
+        // A placement may commit while a PostgreSQL prune waits for the cart lock.
+        // Rechecking in a new statement sees that order even if the visitor time stayed put.
+        let candidates = Cart::query()
+            .filter(Cart::visitor_changed_at.le(cutoff))
+            .order_by(Cart::id.asc())
+            .lock_for_update()
+            .pluck(Cart::id)
             .await
             .map_err(db_failed)?;
+        let mut count = 0;
+        // Bound the number of SQL parameters even after a long gap between cleanups.
+        for ids in candidates.chunks(500) {
+            count += db::table(storage::CARTS)
+                .filter(
+                    Cart::id.is_in(ids) & Cart::visitor_changed_at.le(cutoff) & !storage::pending(),
+                )
+                .delete()
+                .await
+                .map_err(db_failed)?;
+        }
         if count == 0 {
             return Ok(Outcome::unchanged(0));
         }

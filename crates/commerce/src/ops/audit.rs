@@ -40,8 +40,25 @@ pub(crate) const SHIPPING_METHOD_DELETED: &str = "commerce.shipping_method_delet
 /// `PruneCarts`.
 pub(crate) const CARTS_PRUNED: &str = "commerce.carts_pruned";
 
+pub(crate) const ORDER_PLACED: &str = "commerce.order_placed";
+pub(crate) const ORDER_CANCELLED: &str = "commerce.order_cancelled";
+pub(crate) const ORDER_PAID: &str = "commerce.order_paid";
+pub(crate) const ORDER_FULFILLED: &str = "commerce.order_fulfilled";
+pub(crate) const ORDER_EXPIRED: &str = "commerce.order_expired";
+pub(crate) const ORDER_VAT_REVIEWED: &str = "commerce.order_vat_reviewed";
+
 /// Every code with its English and Dutch text.
-const CODES: [(&str, &str, &str); 16] = [
+const CODES: [(&str, &str, &str); 22] = [
+    (ORDER_PLACED, "Order placed", "Bestelling geplaatst"),
+    (ORDER_CANCELLED, "Order cancelled", "Bestelling geannuleerd"),
+    (ORDER_PAID, "Order paid", "Bestelling betaald"),
+    (ORDER_FULFILLED, "Order fulfilled", "Bestelling afgehandeld"),
+    (ORDER_EXPIRED, "Order expired", "Bestelling verlopen"),
+    (
+        ORDER_VAT_REVIEWED,
+        "Order VAT assessed",
+        "Btw op bestelling beoordeeld",
+    ),
     (
         CARTS_PRUNED,
         "Expired carts removed",

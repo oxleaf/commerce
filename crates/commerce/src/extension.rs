@@ -15,7 +15,10 @@ use crate::{actions, capabilities, messages, reads};
 pub struct Commerce;
 
 /// The tables commerce's migrations create, which only commerce's own actions write.
-const TABLES: [&str; 21] = [
+const TABLES: [&str; 24] = [
+    "commerce_order_sequences",
+    "commerce_orders",
+    "commerce_order_lines",
     "commerce_carts",
     "commerce_cart_lines",
     "commerce_options",
@@ -63,6 +66,7 @@ impl oxleaf::Extension for Commerce {
         actions::register(ext);
         reads::register(ext);
         messages::register(ext);
+        crate::orders::messages::register(ext);
     }
 }
 
@@ -96,6 +100,12 @@ mod tests {
                 "commerce.leaf_variants_synced",
                 "commerce.markets_pruned",
                 "commerce.option_deleted",
+                "commerce.order_cancelled",
+                "commerce.order_expired",
+                "commerce.order_fulfilled",
+                "commerce.order_paid",
+                "commerce.order_placed",
+                "commerce.order_vat_reviewed",
                 "commerce.price_list_deleted",
                 "commerce.prices_set",
                 "commerce.shipping_method_deleted",

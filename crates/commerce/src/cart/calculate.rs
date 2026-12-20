@@ -1,16 +1,20 @@
 //! Reconcile stored quantities against the current site and price the corrected lines once.
 //! GET returns the projection. Only a dispatched write persists the same corrections.
 
+use std::collections::HashMap;
+
+use laravel::db;
 use laravel::str::Uuid;
 use oxleaf::schema::Problem;
 use oxleaf::{Error, ErrorKind};
 use oxleaf_commerce_pricing::{
     Buyer, Country, Destination, Quantity, ShippingInput, ShippingOption, TaxInput, TaxLineInput,
-    VariantId, calculate_tax,
+    TaxResult, VariantId, calculate_tax,
 };
 use oxleaf_money::Currency;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
+use super::checkout::FrozenLine;
 use super::{Choices, Edit, Shop, State, refused};
 use crate::access::ListScope;
 use crate::catalog::db_failed;
@@ -22,8 +26,9 @@ use crate::prices::lines::{LineInput, LinePrices, PricedLine};
 use crate::shipping::quote;
 use crate::tax::loader::load_tax_table;
 
-#[derive(Clone, Debug, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 pub(crate) struct CartView {
+    pub(super) locked: bool,
     currency: Currency,
     destination: Option<Destination>,
     shipping_method: Option<String>,
@@ -32,7 +37,7 @@ pub(crate) struct CartView {
     calculation: Option<Calculation>,
 }
 
-#[derive(Clone, Debug, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 struct Line {
     variant: VariantId,
     quantity: Quantity,
@@ -53,7 +58,7 @@ impl From<&PricedLine> for Line {
     }
 }
 
-#[derive(Clone, Debug, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(tag = "reason", rename_all = "snake_case")]
 enum Correction {
     Stock { variant: Uuid, from: i64, to: i64 },
@@ -64,7 +69,7 @@ enum Correction {
     CurrencyUnavailable,
 }
 
-#[derive(Clone, Debug, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 struct Calculation {
     country: Country,
     method: Option<String>,
@@ -76,11 +81,57 @@ struct Calculation {
     problem: Option<Problem>,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 struct Amounts {
     net: i64,
     tax: i64,
     gross: i64,
+}
+
+/// A cart can show an incomplete calculation. An order requires the full breakdown.
+struct Delivery {
+    view: Calculation,
+    taxes: Result<TaxResult, Problem>,
+}
+
+/// Cart visits may reconcile existing lines. In checkout every line must be accepted as given.
+enum Pricing<'a> {
+    Cart {
+        requested: Option<Uuid>,
+        changes: &'a mut Vec<Correction>,
+    },
+    Order(&'a mut Vec<FrozenLine>),
+}
+
+impl Pricing<'_> {
+    fn corrections(&mut self, id: Uuid) -> Option<&mut Vec<Correction>> {
+        match self {
+            Self::Cart { requested, changes } if *requested != Some(id) => Some(changes),
+            _ => None,
+        }
+    }
+
+    async fn available(
+        &self,
+        shop: &Shop<'_>,
+        ids: &[Uuid],
+    ) -> Result<HashMap<Uuid, Variant>, Error> {
+        let sellable = Where::Site(shop.site.handle()).condition(shop.settings);
+        let query = Variant::query()
+            .use_write_connection()
+            .filter(Variant::id.is_in(ids) & sellable);
+        // Placement and payment lock variants in the same order. A review takes no locks.
+        let query = if matches!(self, Self::Order(_)) && db::in_transaction().map_err(db_failed)? {
+            query.order_by(Variant::id.asc()).lock_for_update()
+        } else {
+            query
+        };
+        let variants = query.get().await.map_err(db_failed)?;
+        Ok(variants
+            .into_iter()
+            .map(|variant| (variant.id, variant))
+            .collect())
+    }
 }
 
 impl State {
@@ -111,13 +162,21 @@ impl State {
             Some(edit) => self.apply(edit, shop.market)?,
             None => None,
         };
-        let lines = self.price_lines(shop, requested, &mut changes).await?;
+        let lines = self
+            .price_lines(
+                shop,
+                Pricing::Cart {
+                    requested,
+                    changes: &mut changes,
+                },
+            )
+            .await?;
         let destination = self
             .destination
             .clone()
             .or_else(|| shop.market.default_country.map(Destination::in_country));
         let calculation = if let Some(place) = destination.filter(|_| !lines.is_empty()) {
-            Some(self.quote(shop, place, &lines).await?)
+            Some(self.quote(shop, place, &lines).await?.view)
         } else {
             None
         };
@@ -137,37 +196,44 @@ impl State {
             self.shipping_method = None;
             changes.push(Correction::ShippingMethodUnavailable);
         }
-        Ok(CartView {
+        Ok(self.view(&lines, changes, calculation))
+    }
+
+    fn view(
+        &self,
+        lines: &[PricedLine],
+        changes: Vec<Correction>,
+        calculation: Option<Calculation>,
+    ) -> CartView {
+        CartView {
+            locked: false,
             currency: self.currency,
             destination: self.destination.clone(),
             shipping_method: self.shipping_method.clone(),
             lines: lines.iter().map(Line::from).collect(),
             changes,
             calculation,
-        })
+        }
+    }
+
+    pub(super) async fn checkout_lines(
+        &mut self,
+        shop: &Shop<'_>,
+        frozen: &mut Vec<FrozenLine>,
+    ) -> Result<Vec<PricedLine>, Error> {
+        self.price_lines(shop, Pricing::Order(frozen)).await
     }
 
     async fn price_lines(
         &mut self,
         shop: &Shop<'_>,
-        requested: Option<Uuid>,
-        changes: &mut Vec<Correction>,
+        mut purpose: Pricing<'_>,
     ) -> Result<Vec<PricedLine>, Error> {
         if self.lines.is_empty() {
             return Ok(Vec::new());
         }
         let ids: Vec<_> = self.lines.keys().copied().collect();
-        let sellable = Where::Site(shop.site.handle()).condition(shop.settings);
-        let variants = Variant::query()
-            .use_write_connection()
-            .filter(Variant::id.is_in(&ids) & sellable)
-            .get()
-            .await
-            .map_err(db_failed)?;
-        let variants: std::collections::HashMap<_, _> = variants
-            .into_iter()
-            .map(|variant| (variant.id, variant))
-            .collect();
+        let variants = purpose.available(shop, &ids).await?;
         let pricing = LinePrices::load(
             shop.settings,
             shop.market,
@@ -180,56 +246,59 @@ impl State {
         let mut priced = Vec::with_capacity(ids.len());
         for (index, (&id, &units)) in self.lines.iter().enumerate() {
             let from = units.get();
-            let explicit = Some(id) == requested;
+            let corrections = purpose.corrections(id);
             let Some(variant) = variants.get(&id) else {
-                if explicit {
-                    return Err(refused("variant", CART_UNAVAILABLE));
-                }
-                changes.push(Correction::Unavailable {
-                    variant: id,
-                    from,
-                    to: 0,
-                });
+                corrections
+                    .ok_or_else(|| refused("variant", CART_UNAVAILABLE))?
+                    .push(Correction::Unavailable {
+                        variant: id,
+                        from,
+                        to: 0,
+                    });
                 continue;
             };
-            let to = variant
-                .stock
-                .map_or(from, |stock| from.min(i64::from(stock).max(0)));
-            if to != from && explicit {
+            let to = variant.stock.map_or(from, |stock| from.min(stock.max(0)));
+            if to != from && corrections.is_none() {
                 return Err(refused("quantity", CART_STOCK));
             }
             if to == 0 {
-                changes.push(Correction::Stock {
-                    variant: id,
-                    from,
-                    to,
-                });
+                if let Some(changes) = corrections {
+                    changes.push(Correction::Stock {
+                        variant: id,
+                        from,
+                        to,
+                    });
+                }
                 continue;
             }
             let line = LineInput {
                 variant: VariantId(id),
                 quantity: Quantity::new(to).map_err(errors::internal)?,
             };
-            match pricing.price(index, line, variant) {
-                Ok(price) => {
-                    if to != from {
+            match pricing.price_with_derivation(index, line, variant) {
+                Ok((price, derivation)) => {
+                    if to != from
+                        && let Some(changes) = corrections
+                    {
                         changes.push(Correction::Stock {
                             variant: id,
                             from,
                             to,
                         });
                     }
+                    if let Pricing::Order(frozen) = &mut purpose {
+                        frozen.push(FrozenLine::new(&price, variant, derivation));
+                    }
                     priced.push(price);
                 }
                 Err(error) if error.kind == ErrorKind::NotFound => {
-                    if explicit {
-                        return Err(refused("variant", CART_NO_PRICE));
-                    }
-                    changes.push(Correction::NoPrice {
-                        variant: id,
-                        from,
-                        to: 0,
-                    });
+                    corrections
+                        .ok_or_else(|| refused("variant", CART_NO_PRICE))?
+                        .push(Correction::NoPrice {
+                            variant: id,
+                            from,
+                            to: 0,
+                        });
                 }
                 Err(error) => return Err(error),
             }
@@ -241,12 +310,35 @@ impl State {
         Ok(priced)
     }
 
+    /// Checkout must freeze the explicit method only. A change to an unrelated option
+    /// should not invalidate the terms a customer confirmed.
+    pub(super) async fn reviewed(
+        &self,
+        shop: &Shop<'_>,
+        destination: Destination,
+        lines: &[PricedLine],
+    ) -> Result<(CartView, ShippingOption, TaxResult), Error> {
+        let Delivery { mut view, taxes } = self.quote(shop, destination, lines).await?;
+        if view.estimated {
+            return Err(refused("shipping_method", CART_METHOD));
+        }
+        let taxes = taxes.map_err(|problem| errors::validation_failed(vec![problem]))?;
+        view.options
+            .retain(|option| Some(&option.method) == self.shipping_method.as_ref());
+        let selected = view
+            .options
+            .first()
+            .cloned()
+            .ok_or_else(|| refused("shipping_method", CART_METHOD))?;
+        Ok((self.view(lines, Vec::new(), Some(view)), selected, taxes))
+    }
+
     async fn quote(
         &self,
         shop: &Shop<'_>,
         destination: Destination,
         lines: &[PricedLine],
-    ) -> Result<Calculation, Error> {
+    ) -> Result<Delivery, Error> {
         let country = destination.country();
         let mut options = quote::options(
             &shop.market.handle,
@@ -296,9 +388,9 @@ impl State {
             problem: None,
         };
         let table = load_tax_table().await?;
-        match calculate_tax(&input, &table) {
+        let taxes = match calculate_tax(&input, &table) {
             Ok(tax) => {
-                let delivery = tax.shipping;
+                let delivery = &tax.shipping;
                 calculation.goods = Some(Amounts {
                     net: tax.net - delivery.net,
                     tax: tax.tax - delivery.tax,
@@ -316,11 +408,17 @@ impl State {
                         gross: tax.gross,
                     });
                 }
+                Ok(tax)
             }
             Err(error) => {
-                calculation.problem = Some(crate::tax::calculate::tax_problem(&input, error)?);
+                let problem = crate::tax::calculate::tax_problem(&input, error)?;
+                calculation.problem = Some(problem.clone());
+                Err(problem)
             }
-        }
-        Ok(calculation)
+        };
+        Ok(Delivery {
+            view: calculation,
+            taxes,
+        })
     }
 }

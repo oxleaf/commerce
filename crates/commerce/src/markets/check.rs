@@ -3,6 +3,7 @@
 
 use std::fmt;
 
+use laravel::time::tz::TimeZone;
 use oxleaf_commerce_pricing::Country;
 use oxleaf_money::Currency;
 
@@ -59,6 +60,7 @@ pub(crate) enum BootProblem {
     },
     InvalidProviderName(String),
     InvalidImportTime(String),
+    InvalidOrderNumberTimezone(String),
 }
 
 impl fmt::Display for BootProblem {
@@ -120,14 +122,17 @@ impl fmt::Display for BootProblem {
             BootProblem::InvalidImportTime(time) => {
                 write!(f, "invalid rate import time: {time}")
             }
+            BootProblem::InvalidOrderNumberTimezone(zone) => {
+                write!(f, "invalid order number time zone: {zone}")
+            }
         }
     }
 }
 
 /// Checks `builder` against the content types and sites Oxleaf registered, in a fixed order: every
 /// purchasable type first, then every market handle, and so on; then the tax categories, and each
-/// market's tax origin followed by its countries; the name of the rate provider and the time of
-/// its daily import last.
+/// market's tax origin followed by its countries, the provider and its daily import time, and
+/// finally the order numbering time zone.
 ///
 /// # Errors
 ///
@@ -212,11 +217,23 @@ pub(crate) fn check(
         return Err(BootProblem::InvalidImportTime(time.to_owned()));
     }
 
+    let zone = builder.order_number_timezone.as_deref().unwrap_or("UTC");
+    let order_number_timezone = TimeZone::get(zone)
+        .ok()
+        .filter(|timezone| timezone.iana_name().is_some())
+        .ok_or_else(|| BootProblem::InvalidOrderNumberTimezone(zone.to_owned()))?;
+
     Ok(CommerceSettings {
         purchasable: builder.purchasable.clone(),
         markets: configured,
         tax_categories,
         rate_provider: builder.rate_provider.clone(),
+        order_number_prefix: builder
+            .order_number_prefix
+            .as_deref()
+            .unwrap_or("ORD-")
+            .to_owned(),
+        order_number_timezone,
     })
 }
 
@@ -477,6 +494,8 @@ mod tests {
                 }],
                 tax_categories: vec![TaxCategory::standard()],
                 rate_provider: SharedProvider::default(),
+                order_number_prefix: "ORD-".to_owned(),
+                order_number_timezone: TimeZone::UTC,
             }
         );
     }

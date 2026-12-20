@@ -41,6 +41,14 @@ use crate::ops::audit::{
     PRICE_LIST_DELETED, PRICES_SET, SHIPPING_METHOD_DELETED, TAX_RATE_DELETED, TAX_ZONE_DELETED,
     VARIANT_ARCHIVED, VARIANT_UNARCHIVED,
 };
+use crate::ops::audit::{
+    ORDER_CANCELLED, ORDER_EXPIRED, ORDER_FULFILLED, ORDER_PAID, ORDER_PLACED, ORDER_VAT_REVIEWED,
+};
+use crate::orders::checkout::PlaceOrder;
+use crate::orders::lifecycle::{
+    CancelOrder, ConfirmOrderPayment, ExpireOrder, FulfillOrder, ReviewOrderVat,
+};
+use crate::orders::reads::OrderSummary;
 use crate::prices::PriceListView;
 use crate::prices::lists::{CreatePriceList, DeletePriceList, UpdatePriceList};
 use crate::prices::prune::{PruneMarkets, PrunedMarkets};
@@ -88,6 +96,12 @@ pub(crate) fn register(ext: &mut ExtensionBuilder) {
         .action::<CreateShippingMethod>()
         .action::<UpdateShippingMethod>()
         .action::<DeleteShippingMethod>()
+        .action::<PlaceOrder>()
+        .action::<CancelOrder>()
+        .action::<FulfillOrder>()
+        .action::<ReviewOrderVat>()
+        .action::<ConfirmOrderPayment>()
+        .action::<ExpireOrder>()
         .action::<VisitCart>()
         .action::<UpdateCart>()
         .action::<PruneCarts>()
@@ -591,6 +605,56 @@ action!(
     }
 );
 
+action!(
+    PlaceOrder -> OrderSummary, "commerce_order_place",
+    audit_code: ORDER_PLACED,
+    event: "OrderPlaced",
+    "Place an order",
+    "Place the exact cart and customer details approved in a checkout review.",
+    needs: crate::capabilities::ORDERS_MANAGE,
+    destructive: false,
+    authorize: |input, cx| {
+        if input.visitor.is_some() && is_commerce(cx.principal()) {
+            Ok(())
+        } else {
+            crate::orders::staff_checkout(cx,cx.sites(),&input.site).await
+        }
+    }
+);
+
+action!(
+    CancelOrder -> OrderSummary, "commerce_order_cancel",
+    audit_code: ORDER_CANCELLED,
+    event: "OrderCancelled",
+    "Cancel an order",
+    "Cancel an unpaid order and discard its locked cart.",
+    needs: crate::capabilities::ORDERS_MANAGE,
+    destructive: true,
+    authorize: |input,cx| crate::orders::manage(cx,input.order).await
+);
+
+action!(
+    FulfillOrder -> OrderSummary, "commerce_order_fulfill",
+    audit_code: ORDER_FULFILLED,
+    event: "OrderFulfilled",
+    "Fulfill an order",
+    "Mark a paid order as fulfilled.",
+    needs: crate::capabilities::ORDERS_MANAGE,
+    destructive: false,
+    authorize: |input,cx| crate::orders::manage(cx,input.order).await
+);
+
+action!(
+    ReviewOrderVat -> OrderSummary, "commerce_order_vat_review",
+    audit_code: ORDER_VAT_REVIEWED,
+    event: "OrderVatReviewed",
+    "Review order VAT",
+    "Record whether VAT is due or a correction is needed. Leave amounts and payments intact.",
+    needs: crate::capabilities::ORDERS_MANAGE,
+    destructive: false,
+    authorize: |input,cx| crate::orders::manage(cx,input.order).await
+);
+
 /// Internal writes have neither transport. Only this extension may dispatch them.
 macro_rules! internal_action {
     ($input:ident -> $output:ty, $wire:literal, $code:expr, $event:literal,
@@ -634,6 +698,20 @@ macro_rules! internal_action {
         }
     };
 }
+
+internal_action!(
+    ConfirmOrderPayment -> OrderSummary, "commerce_order_payment_confirm", ORDER_PAID,
+    "OrderPaid", "Confirm payment",
+    "Apply a provider-confirmed payment and take stock exactly once.",
+    destructive: false
+);
+
+internal_action!(
+    ExpireOrder -> OrderSummary, "commerce_order_expire", ORDER_EXPIRED,
+    "OrderExpired", "Expire an order",
+    "Expire an unpaid order at its payment deadline and discard its cart.",
+    destructive: true
+);
 
 internal_action!(
     SyncLeafVariants -> SyncedVariants, "commerce_leaf_variants_sync", LEAF_VARIANTS_SYNCED,

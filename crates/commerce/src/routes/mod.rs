@@ -1,12 +1,23 @@
-//! Register just the cart routes in Laravel's session and CSRF protected web group.
+//! Shop routes use Laravel's session and CSRF protected web group.
 
 use laravel::container::Registrar;
 use laravel::http::{Next, Request, Response, header, middleware};
 
-use crate::http::handlers::cart;
+use crate::http::handlers::{cart, orders};
 
 pub(crate) fn register(app: &mut Registrar) {
     app.routing().web(|router| {
+        router.post("/commerce/{site}/checkout", orders::review);
+        router.post("/commerce/{site}/orders", orders::store);
+        // The signed receipt is its own credential. Do not retain its URL in a session.
+        router
+            .without_middleware::<laravel::session::StartSession>()
+            .without_middleware::<laravel::http::middleware::PreventRequestForgery>()
+            .group(|router| {
+                router
+                    .get("/commerce/{site}/orders/{order}", orders::show)
+                    .middleware(laravel::http::middleware::ValidateSignature);
+            });
         router.get("/commerce/{site}/cart", cart::show);
         router.patch("/commerce/{site}/cart", cart::update);
         router.delete("/commerce/{site}/cart", cart::destroy);
@@ -16,22 +27,25 @@ pub(crate) fn register(app: &mut Registrar) {
         router.delete("/commerce/{site}/cart/lines/{variant}", cart::destroy_line);
     });
     app.middleware().web(|web| {
-        web.prepend(private_cart);
+        web.prepend(private_shop);
     });
 }
 
 /// Run outside the CSRF middleware so a refusal receives the same cache policy as a cart.
 #[middleware]
-async fn private_cart(request: Request, next: Next) -> Response {
-    let is_cart = request.route_is(cart::show)
+async fn private_shop(request: Request, next: Next) -> Response {
+    let is_shop = request.route_is(cart::show)
         || request.route_is(cart::update)
         || request.route_is(cart::destroy)
         || request.route_is(cart::refresh)
         || request.route_is(cart::store_line)
         || request.route_is(cart::update_line)
-        || request.route_is(cart::destroy_line);
+        || request.route_is(cart::destroy_line)
+        || request.route_is(orders::review)
+        || request.route_is(orders::store)
+        || request.route_is(orders::show);
     let response = next.run(request).await;
-    if is_cart {
+    if is_shop {
         response.with_header(header::CACHE_CONTROL, "private, no-store")
     } else {
         response

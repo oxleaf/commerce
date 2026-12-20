@@ -130,7 +130,10 @@ async fn the_app_boots_with_commerce_installed() {
 
 /// Commerce's tables: the catalog, where each leaf is live, customers, price lists and exchange
 /// rates.
-const TABLES: [&str; 14] = [
+const TABLES: [&str; 17] = [
+    "commerce_orders",
+    "commerce_order_sequences",
+    "commerce_order_lines",
     "commerce_carts",
     "commerce_cart_lines",
     "commerce_options",
@@ -213,6 +216,9 @@ async fn the_extension_declares_every_commerce_table() {
             "commerce_leaf_sites",
             "commerce_option_values",
             "commerce_options",
+            "commerce_order_lines",
+            "commerce_order_sequences",
+            "commerce_orders",
             "commerce_price_list_currencies",
             "commerce_price_list_markets",
             "commerce_price_lists",
@@ -244,6 +250,10 @@ async fn the_extension_registers_the_message_keys_of_its_problems() {
             "commerce.cart.noPrice",
             "commerce.cart.shippingMethodUnavailable",
             "commerce.cart.unavailable",
+            "commerce.checkout.countryNotInMarket",
+            "commerce.checkout.regionInvalid",
+            "commerce.checkout.shippingConflict",
+            "commerce.checkout.vatInvalid",
             "commerce.company.unknown",
             "commerce.currency.base_has_mode",
             "commerce.currency.not_in_market",

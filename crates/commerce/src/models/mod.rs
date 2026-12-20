@@ -13,6 +13,7 @@
 mod cart;
 mod catalog;
 mod customers;
+mod order;
 mod prices;
 mod rates;
 mod shipping;
@@ -23,6 +24,7 @@ pub(crate) use catalog::{
     LeafSite, LeafState, OptionValue, ProductOption, Variant, VariantOptionValue, VariantStatus,
 };
 pub(crate) use customers::{Company, CustomerGroup};
+pub(crate) use order::{Order, OrderStatus};
 pub(crate) use prices::{
     CurrencyMode, Price, PriceList, PriceListCurrency, PriceListKind, PriceListMarket,
     PriceListStatus,

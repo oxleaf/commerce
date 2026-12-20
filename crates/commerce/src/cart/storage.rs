@@ -9,48 +9,101 @@ use laravel::time::Timestamp;
 use oxleaf::Error;
 use oxleaf_commerce_pricing::{Destination, Quantity, Region};
 
-use super::{Shop, State};
+use super::{CartView, Shop, State, checkout::Quote};
 use crate::catalog::db_failed;
 use crate::markets::CommerceSettings;
-use crate::models::Cart;
+use crate::models::{Cart, Order, OrderStatus};
 use crate::ops::{OpCx, errors};
 use crate::prices::stored_currency;
 
 pub(super) const CARTS: &str = "commerce_carts";
 const LINES: &str = "commerce_cart_lines";
 
-pub(super) fn expired_by(now: Timestamp) -> Result<Timestamp, Error> {
+pub(crate) fn expired_by(now: Timestamp) -> Result<Timestamp, Error> {
     now.checked_sub(Duration::from_hours(30 * 24))
         .map_err(errors::internal)
 }
 
+/// An open order owns its cart until payment, cancellation or expiry removes it.
+pub(super) fn pending() -> Condition {
+    Cart::id.is_in(
+        Order::query()
+            .filter(Order::status.eq(OrderStatus::AwaitingPayment))
+            .select_column(Order::cart_id),
+    )
+}
+
+/// Writers check this after taking the cart lock, including the path that clears a cart.
+pub(super) async fn ensure_unlocked(id: Uuid) -> Result<(), Error> {
+    if Order::query()
+        .use_write_connection()
+        .filter(Order::cart_id.eq(id) & Order::status.eq(OrderStatus::AwaitingPayment))
+        .exists()
+        .await
+        .map_err(db_failed)?
+    {
+        return Err(locked());
+    }
+    Ok(())
+}
+
+pub(super) fn locked() -> Error {
+    errors::conflict(
+        "cart_locked",
+        serde_json::json!({}),
+        "The order for this cart is awaiting payment.",
+    )
+}
+
+fn current(now: Timestamp) -> Result<Condition, Error> {
+    Ok(Cart::visitor_changed_at.gt(expired_by(now)?) | pending())
+}
+
 /// A cart belongs to its market even when its last site moves elsewhere.
-pub(super) fn active(settings: &CommerceSettings, now: Timestamp) -> Result<Condition, Error> {
+pub(crate) fn active(settings: &CommerceSettings, now: Timestamp) -> Result<Condition, Error> {
     let markets: Vec<_> = settings
         .markets()
         .iter()
         .map(|market| market.handle.as_str())
         .collect();
-    Ok(Cart::visitor_changed_at.gt(expired_by(now)?) & Cart::market.is_in(markets))
+    Ok(current(now)? & Cart::market.is_in(markets))
 }
 
-pub(super) fn visitor(shop: &Shop<'_>, digest: &str) -> Result<Condition, Error> {
-    Ok(Cart::visitor_changed_at.gt(expired_by(shop.now)?)
-        & Cart::market.eq(shop.market.handle.as_str())
-        & Cart::token_digest.eq(digest))
+pub(crate) fn visitor(market: &str, digest: &str, now: Timestamp) -> Result<Condition, Error> {
+    Ok(current(now)? & Cart::market.eq(market) & Cart::token_digest.eq(digest))
+}
+
+pub(super) enum Contents {
+    Live(State),
+    Locked(Box<CartView>),
+}
+
+impl Contents {
+    pub(super) async fn view(self, shop: &Shop<'_>) -> Result<CartView, Error> {
+        match self {
+            Self::Live(mut state) => state.calculate(shop, None).await,
+            Self::Locked(frozen) => Ok(*frozen),
+        }
+    }
 }
 
 /// Read the version, selections and lines in one statement. A concurrent update must not
 /// leave the caller with the previous version and the new quantities.
-pub(super) async fn snapshot(condition: Condition) -> Result<Option<(Cart, State)>, Error> {
+pub(super) async fn snapshot(condition: Condition) -> Result<Option<(Cart, Contents)>, Error> {
     let rows: Vec<CartRow> = db::table(CARTS)
         .use_write_connection()
         .left_join(
+            "commerce_orders",
+            Order::cart_id.eq(Cart::id) & Order::status.eq(OrderStatus::AwaitingPayment),
+        )
+        .left_join(
             LINES,
-            col("commerce_cart_lines.cart_id").eq(col("commerce_carts.id")),
+            col("commerce_cart_lines.cart_id").eq(col("commerce_carts.id"))
+                & col("commerce_orders.cart_id").is_null(),
         )
         .select([
             "commerce_carts.*",
+            "commerce_orders.snapshot",
             "commerce_cart_lines.variant_id",
             "commerce_cart_lines.quantity",
         ])
@@ -62,16 +115,24 @@ pub(super) async fn snapshot(condition: Condition) -> Result<Option<(Cart, State
     let Some(first) = rows.next() else {
         return Ok(None);
     };
+    if let Some(snapshot) = first.snapshot {
+        let mut frozen = serde_json::from_str::<Quote>(&snapshot)
+            .map_err(errors::internal)?
+            .cart;
+        frozen.locked = true;
+        return Ok(Some((first.cart, Contents::Locked(Box::new(frozen)))));
+    }
     let lines = first
         .line
         .into_iter()
         .chain(rows.filter_map(|row| row.line));
     let state = State::from_rows(&first.cart, lines)?;
-    Ok(Some((first.cart, state)))
+    Ok(Some((first.cart, Contents::Live(state))))
 }
 
 struct CartRow {
     cart: Cart,
+    snapshot: Option<String>,
     line: Option<(Uuid, i64)>,
 }
 
@@ -83,6 +144,7 @@ impl FromRow for CartRow {
         };
         Ok(Self {
             cart: Cart::from_row(row)?,
+            snapshot: row.try_get("snapshot")?,
             line,
         })
     }

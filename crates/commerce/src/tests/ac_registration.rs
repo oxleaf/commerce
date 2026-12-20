@@ -14,7 +14,7 @@ use crate::Commerce;
 /// The actions by wire name: struct name, the capability they need (`commerce.<needs>.manage`, or
 /// `-` for none and no transport, as for commerce's own `SyncLeafVariants`), audit code and whether
 /// they are destructive.
-const ACTIONS: [&str; 35] = [
+const ACTIONS: [&str; 41] = [
     "commerce_cart_update UpdateCart carts updated no",
     "commerce_cart_visit VisitCart - updated no",
     "commerce_carts_prune PruneCarts - commerce.carts_pruned yes",
@@ -32,6 +32,12 @@ const ACTIONS: [&str; 35] = [
     "commerce_option_create CreateOption catalog created no",
     "commerce_option_delete DeleteOption catalog commerce.option_deleted yes",
     "commerce_option_update UpdateOption catalog updated no",
+    "commerce_order_cancel CancelOrder orders commerce.order_cancelled yes",
+    "commerce_order_expire ExpireOrder - commerce.order_expired yes",
+    "commerce_order_fulfill FulfillOrder orders commerce.order_fulfilled no",
+    "commerce_order_payment_confirm ConfirmOrderPayment - commerce.order_paid no",
+    "commerce_order_place PlaceOrder orders commerce.order_placed no",
+    "commerce_order_vat_review ReviewOrderVat orders commerce.order_vat_reviewed no",
     "commerce_price_list_create CreatePriceList prices created no",
     "commerce_price_list_delete DeletePriceList prices commerce.price_list_deleted yes",
     "commerce_price_list_update UpdatePriceList prices updated no",
@@ -93,6 +99,10 @@ fn reads() -> Value {
     json!([
         read("commerce_cart_get", json!(["commerce.carts.view"])),
         read("commerce_cart_list", json!(["commerce.carts.view"])),
+        read(
+            "commerce_checkout_review",
+            json!(["commerce.orders.manage", "commerce.carts.manage"])
+        ),
         read("commerce_company_get", customers.clone()),
         read("commerce_company_list", customers.clone()),
         read("commerce_customer_group_get", customers.clone()),
@@ -103,6 +113,8 @@ fn reads() -> Value {
         ),
         read("commerce_market_list", json!([])),
         read("commerce_option_list", catalog.clone()),
+        read("commerce_order_get", json!(["commerce.orders.view"])),
+        read("commerce_order_list", json!(["commerce.orders.view"])),
         read("commerce_price_list_get", prices.clone()),
         read("commerce_price_list_list", prices.clone()),
         read("commerce_price_list_prices", prices.clone()),
@@ -171,6 +183,8 @@ async fn ac_creg_01_extension_list_shows_what_commerce_registers() {
                 { "key": "commerce.catalog.view", "scope": "install", "token_with": "view" },
                 { "key": "commerce.customers.manage", "scope": "install", "token_with": "edit" },
                 { "key": "commerce.customers.view", "scope": "install", "token_with": "view" },
+                { "key": "commerce.orders.manage", "scope": "site", "token_with": "edit" },
+                { "key": "commerce.orders.view", "scope": "site", "token_with": "view" },
                 { "key": "commerce.prices.manage", "scope": "site", "token_with": "edit" },
                 { "key": "commerce.prices.view", "scope": "site", "token_with": "view" },
                 { "key": "commerce.rates.manage", "scope": "install", "token_with": "edit" },
@@ -185,6 +199,7 @@ async fn ac_creg_01_extension_list_shows_what_commerce_registers() {
                 "commerce.customer_group",
                 "commerce.exchange_rate",
                 "commerce.option",
+                "commerce.order",
                 "commerce.price_list",
                 "commerce.shipping_method",
                 "commerce.tax_rate",
@@ -200,6 +215,9 @@ async fn ac_creg_01_extension_list_shows_what_commerce_registers() {
                 "commerce_leaf_sites",
                 "commerce_option_values",
                 "commerce_options",
+                "commerce_order_lines",
+                "commerce_order_sequences",
+                "commerce_orders",
                 "commerce_price_list_currencies",
                 "commerce_price_list_markets",
                 "commerce_price_lists",
@@ -384,6 +402,7 @@ async fn assert_commerce_transports(app: &TestApp, secret: &str) {
             "commerce_customer_group_delete",
             "commerce_markets_prune",
             "commerce_option_delete",
+            "commerce_order_cancel",
             "commerce_price_list_delete",
             "commerce_shipping_method_delete",
             "commerce_tax_rate_delete",
@@ -393,7 +412,11 @@ async fn assert_commerce_transports(app: &TestApp, secret: &str) {
     assert!(
         tools.iter().all(|(name, _)| !matches!(
             name.as_str(),
-            "commerce_leaf_variants_sync" | "commerce_cart_visit" | "commerce_carts_prune"
+            "commerce_leaf_variants_sync"
+                | "commerce_cart_visit"
+                | "commerce_carts_prune"
+                | "commerce_order_expire"
+                | "commerce_order_payment_confirm"
         )),
         "{tools:?}"
     );

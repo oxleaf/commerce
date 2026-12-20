@@ -33,6 +33,8 @@ use crate::customers::reads::{
 };
 use crate::markets::{CommerceSettings, MarketList, MarketListView};
 use crate::ops::{OpCx, errors};
+use crate::orders::checkout::{CheckoutReview, Reviewed};
+use crate::orders::reads::{OrderDetail, OrderGet, OrderList, OrderSummary};
 use crate::prices::PriceListView;
 use crate::prices::reads::{PriceListGet, PriceListList, PriceListPrices, PriceView};
 use crate::prices::resolve::{PriceResolve, configured_market};
@@ -67,7 +69,10 @@ pub(crate) fn register(ext: &mut ExtensionBuilder) {
         .read::<ShippingMethodGet>()
         .read::<ShippingQuote>()
         .read::<CartList>()
-        .read::<CartGet>();
+        .read::<CartGet>()
+        .read::<CheckoutReview>()
+        .read::<OrderList>()
+        .read::<OrderGet>();
 }
 
 /// The permission of `capability`, for a read's `needs`.
@@ -107,6 +112,35 @@ macro_rules! read {
         }
     };
 }
+
+read!(
+    CheckoutReview -> Reviewed,
+    "commerce_checkout_review",
+    "Review a checkout",
+    "Check a cart and customer details before placement and return the offer for confirmation.",
+    needs: [crate::capabilities::ORDERS_MANAGE,crate::capabilities::CARTS_MANAGE],
+    |read,cx| {
+        read.run(cx,&*settings().await?).await
+    }
+);
+
+read!(
+    OrderList -> Page<OrderSummary>,
+    "commerce_order_list",
+    "List orders",
+    "List orders on the sites you may view, with filters for status, site and VAT review.",
+    needs: [crate::capabilities::ORDERS_VIEW],
+    |read,cx| {read.run(cx).await}
+);
+
+read!(
+    OrderGet -> OrderDetail,
+    "commerce_order_get",
+    "Get an order",
+    "Inspect a placed order, including its customer details, frozen lines, VAT and shipping.",
+    needs: [crate::capabilities::ORDERS_VIEW],
+    |read,cx| {read.run(cx).await}
+);
 
 read!(
     CartList -> Page<CartSummary>,

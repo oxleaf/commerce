@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
+use laravel::time::tz::TimeZone;
 use oxleaf::schema::{ContentType, Label};
 use oxleaf_commerce_pricing::Country;
 use oxleaf_money::Currency;
@@ -152,6 +153,8 @@ pub struct CommerceBuilder {
     tax_categories: Vec<TaxCategory>,
     rate_provider: SharedProvider,
     rate_import: RateImport,
+    order_number_prefix: Option<String>,
+    order_number_timezone: Option<String>,
 }
 
 /// When the daily import of the provider's rates runs.
@@ -167,6 +170,20 @@ pub(crate) enum RateImport {
 }
 
 impl CommerceBuilder {
+    /// The prefix of future order numbers, `ORD-` by default. Changing the prefix keeps
+    /// the current month's sequence across all sites.
+    pub fn order_number_prefix(&mut self, prefix: &str) -> &mut Self {
+        self.order_number_prefix = Some(prefix.to_owned());
+        self
+    }
+
+    /// The IANA time zone that determines the order number's calendar month, UTC by default.
+    /// Placement times stay in UTC.
+    pub fn order_number_timezone(&mut self, zone: &str) -> &mut Self {
+        self.order_number_timezone = Some(zone.to_owned());
+        self
+    }
+
     /// Marks a content type of the site as purchasable: its leaves can have variants. Oxleaf must
     /// register the type too.
     pub fn purchasable<T: ContentType>(&mut self) -> &mut Self {
@@ -249,6 +266,8 @@ pub(crate) struct CommerceSettings {
     markets: Vec<ConfiguredMarket>,
     tax_categories: Vec<TaxCategory>,
     rate_provider: SharedProvider,
+    pub(crate) order_number_prefix: String,
+    pub(crate) order_number_timezone: TimeZone,
 }
 
 /// A market of the checked configuration.
