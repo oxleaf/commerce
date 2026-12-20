@@ -180,7 +180,13 @@ pub(crate) async fn commerce_access() -> (TestApp, [PriceListView; 4]) {
 }
 
 /// The names of commerce's events, which [`listen`] records.
-pub(crate) const COMMERCE_EVENTS: [&str; 33] = [
+pub(crate) const COMMERCE_EVENTS: [&str; 39] = [
+    "OrderPlaced",
+    "OrderPaid",
+    "OrderFulfilled",
+    "OrderCancelled",
+    "OrderExpired",
+    "OrderVatReviewed",
     "CartUpdated",
     "CartsPruned",
     "OptionCreated",

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- [Guest checkout and orders](crates/commerce/README.md#guest-checkout-and-orders) with
+  confirmed totals, monthly order numbers, private status links and a manual VAT worklist.
+  The cart stays locked until payment, cancellation or expiry. Only confirmed payment takes
+  stock. Payment provider integration and emails follow separately.
+- Run `migrate` to add orders, order lines and the monthly sequence and to widen existing stock
+  counts on PostgreSQL. `capabilities::ALL` includes the new site permissions
+  `commerce.orders.view` and `commerce.orders.manage`.
+
 - Guest carts share live prices, tax and shipping estimates across sites of a market where
   cookies can be shared. The [cart routes](crates/commerce/README.md#guest-carts) report stock
   and availability corrections. Product pages now show `in_stock`.

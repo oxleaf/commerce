@@ -8,8 +8,8 @@ use laravel::str::Uuid;
 use laravel::time::Timestamp;
 use oxleaf::Error;
 use oxleaf_commerce_pricing::{
-    CustomerContext, MarketHandle, PriceError, PriceQuery, Quantity, RateSet, VariantId,
-    resolve_price,
+    CustomerContext, Derivation, MarketHandle, PriceError, PriceQuery, Quantity, RateSet,
+    VariantId, resolve_price,
 };
 use oxleaf_money::Currency;
 use serde::Deserialize;
@@ -134,6 +134,17 @@ impl LinePrices {
         line: LineInput,
         variant: &Variant,
     ) -> Result<PricedLine, Error> {
+        self.price_with_derivation(index, line, variant)
+            .map(|(price, _)| price)
+    }
+
+    /// The same price with the currency conversion the order will retain, if any.
+    pub(crate) fn price_with_derivation(
+        &self,
+        index: usize,
+        line: LineInput,
+        variant: &Variant,
+    ) -> Result<(PricedLine, Option<Derivation>), Error> {
         let query = PriceQuery {
             variant: line.variant,
             quantity: line.quantity,
@@ -161,14 +172,17 @@ impl LinePrices {
                     "An amount is too large.",
                 )
             })?;
-        Ok(PricedLine {
-            variant: line.variant,
-            quantity: line.quantity,
-            amount,
-            includes_tax: price.prices_include_tax,
-            tax_category: variant.tax_category.clone(),
-            weight_g: variant.weight_g,
-        })
+        Ok((
+            PricedLine {
+                variant: line.variant,
+                quantity: line.quantity,
+                amount,
+                includes_tax: price.prices_include_tax,
+                tax_category: variant.tax_category.clone(),
+                weight_g: variant.weight_g,
+            },
+            price.derivation,
+        ))
     }
 }
 

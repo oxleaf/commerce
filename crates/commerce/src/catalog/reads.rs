@@ -30,7 +30,7 @@ pub(crate) struct VariantView {
     pub(crate) leaf_state: LeafState,
     /// The handle of the tax category whose rates apply to the variant.
     pub(crate) tax_category: String,
-    pub(crate) stock: Option<i32>,
+    pub(crate) stock: Option<i64>,
     /// Whether the variant is sellable where the read or action asked: on its `site`, or else in
     /// any market.
     pub(crate) sellable: bool,

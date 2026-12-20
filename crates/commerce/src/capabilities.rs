@@ -71,8 +71,16 @@ pub const CARTS_VIEW: ExtensionCapability =
 pub const CARTS_MANAGE: ExtensionCapability =
     ExtensionCapability::scoped("commerce.carts.manage").token_with(LeafAction::Edit);
 
+/// List and view orders on the sites on which they were placed.
+pub const ORDERS_VIEW: ExtensionCapability =
+    ExtensionCapability::scoped("commerce.orders.view").token_with(LeafAction::View);
+
+/// Place, cancel, fulfill and assess orders on a site.
+pub const ORDERS_MANAGE: ExtensionCapability =
+    ExtensionCapability::scoped("commerce.orders.manage").token_with(LeafAction::Edit);
+
 /// Every capability of commerce: a role that holds all of them manages the whole shop.
-pub const ALL: [ExtensionCapability; 13] = [
+pub const ALL: [ExtensionCapability; 15] = [
     CATALOG_VIEW,
     CATALOG_MANAGE,
     PRICES_VIEW,
@@ -86,10 +94,12 @@ pub const ALL: [ExtensionCapability; 13] = [
     SHIPPING_MANAGE,
     CARTS_VIEW,
     CARTS_MANAGE,
+    ORDERS_VIEW,
+    ORDERS_MANAGE,
 ];
 
 /// The English and Dutch label of each capability of [`ALL`], in its order.
-const LABELS: [(&str, &str); 13] = [
+const LABELS: [(&str, &str); 15] = [
     ("View the catalog", "Catalogus bekijken"),
     ("Manage the catalog", "Catalogus beheren"),
     ("View prices", "Prijzen bekijken"),
@@ -109,6 +119,8 @@ const LABELS: [(&str, &str); 13] = [
     ("Manage shipping", "Verzending beheren"),
     ("View active carts", "Actieve winkelwagens bekijken"),
     ("Manage active carts", "Actieve winkelwagens beheren"),
+    ("View orders", "Bestellingen bekijken"),
+    ("Manage orders", "Bestellingen beheren"),
 ];
 
 /// Every capability with its English and Dutch label, for the extension's registration.
@@ -160,6 +172,8 @@ mod tests {
                 ),
                 ("commerce.carts.view", "site", Some(LeafAction::View)),
                 ("commerce.carts.manage", "site", Some(LeafAction::Edit)),
+                ("commerce.orders.view", "site", Some(LeafAction::View)),
+                ("commerce.orders.manage", "site", Some(LeafAction::Edit)),
             ]
         );
     }

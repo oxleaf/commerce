@@ -33,6 +33,19 @@ use crate::markets::CommerceSettings;
 #[cfg(test)]
 pub(crate) use run::run_in_transaction;
 
+/// Store only a one-way digest of an opaque cookie or checkout confirmation.
+pub(crate) fn digest(token: &str) -> String {
+    use sha2::{Digest, Sha256};
+    use std::fmt::Write as _;
+
+    Sha256::digest(token.as_bytes())
+        .iter()
+        .fold(String::with_capacity(64), |mut text, byte| {
+            let _ = write!(text, "{byte:02x}");
+            text
+        })
+}
+
 /// What every operation runs with: the moment it runs at, who runs it through which source for
 /// which action, core's storage for reading leaves, and the checked configuration. Actions and
 /// reads build it from the `ActionCx` or `ReadCx`; the tests from their app.
@@ -87,6 +100,7 @@ impl OpCx<'_> {
 /// registered under the extension's namespace.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Target {
+    Order,
     Cart,
     Option,
     Variant,
@@ -101,7 +115,8 @@ pub(crate) enum Target {
 
 impl Target {
     /// Every target kind, for the extension's registration.
-    pub(crate) const ALL: [Target; 10] = [
+    pub(crate) const ALL: [Target; 11] = [
+        Target::Order,
         Target::Cart,
         Target::Option,
         Target::Variant,
@@ -117,6 +132,7 @@ impl Target {
     /// The key: `commerce.variant`.
     pub(crate) const fn key(self) -> &'static str {
         match self {
+            Target::Order => "commerce.order",
             Target::Cart => "commerce.cart",
             Target::Option => "commerce.option",
             Target::Variant => "commerce.variant",
@@ -138,6 +154,7 @@ impl Target {
     /// The English and Dutch label of the kind.
     pub(crate) fn label(self) -> Label {
         let (en, nl) = match self {
+            Target::Order => ("Order", "Bestelling"),
             Target::Cart => ("Cart", "Winkelwagen"),
             Target::Option => ("Option", "Optie"),
             Target::Variant => ("Variant", "Variant"),
@@ -199,6 +216,7 @@ mod tests {
         assert_eq!(
             keys,
             [
+                "commerce.order",
                 "commerce.cart",
                 "commerce.option",
                 "commerce.variant",

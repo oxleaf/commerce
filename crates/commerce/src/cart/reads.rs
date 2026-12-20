@@ -22,13 +22,13 @@ pub(crate) async fn visitor(
     now: Timestamp,
 ) -> Result<CartView, Error> {
     let shop = Shop::new(settings, site, now)?;
-    let mut state = match digest {
-        Some(digest) => storage::snapshot(storage::visitor(&shop, digest)?)
-            .await?
-            .map_or_else(|| State::empty(shop.market), |(_, state)| state),
-        None => State::empty(shop.market),
-    };
-    state.calculate(&shop, None).await
+    if let Some(digest) = digest
+        && let Some((_, contents)) =
+            storage::snapshot(storage::visitor(&shop.market.handle, digest, now)?).await?
+    {
+        return contents.view(&shop).await;
+    }
+    State::empty(shop.market).calculate(&shop, None).await
 }
 
 #[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
@@ -121,14 +121,14 @@ impl CartGet {
         settings: &CommerceSettings,
         now: Timestamp,
     ) -> Result<CartDetail, Error> {
-        let (mut cart, mut state) =
+        let (mut cart, contents) =
             storage::snapshot(storage::active(settings, now)? & Cart::id.eq(self.cart))
                 .await?
                 .ok_or_else(|| errors::not_found("cart", self.cart))?;
         storage::management_site(&mut cart, settings)?;
         let site = site(&cart.site).await?;
         let shop = Shop::new(settings, &site, now)?;
-        let view = state.calculate(&shop, None).await?;
+        let view = contents.view(&shop).await?;
         Ok(CartDetail {
             summary: cart.try_into()?,
             cart: view,
@@ -136,7 +136,7 @@ impl CartGet {
     }
 }
 
-pub(super) async fn site(handle: &str) -> Result<Site, Error> {
+pub(crate) async fn site(handle: &str) -> Result<Site, Error> {
     laravel::resolve::<SiteRegistry>()
         .await
         .map_err(errors::internal)?

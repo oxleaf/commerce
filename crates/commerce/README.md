@@ -1,13 +1,14 @@
 # oxleaf-commerce
 
 The Oxleaf Commerce extension for [Oxleaf CMS](https://github.com/oxleaf/cms) on Laravel Rust: its
-tables, configuration, actions, reads, capabilities, events, the daily rate import, tax, shipping and
-guest carts. Money lives in `oxleaf-money`, the pure price, tax and shipping calculations in
+tables, configuration, actions, reads, capabilities, events, the daily rate import, tax, shipping,
+guest carts and orders. Money lives in `oxleaf-money`, the pure price, tax and shipping calculations in
 `oxleaf-commerce-pricing`.
 
 ## Installing
 
-Use these versions together in a Laravel Rust 0.4.0 application.
+The last released pair for a Laravel Rust 0.4.0 application is shown below. The cart and
+checkout sections describe the unreleased source on this branch.
 
 ```toml
 [dependencies]
@@ -74,14 +75,14 @@ that finds everything in step changes nothing.
 
 `Commerce` registers everything under the namespace `commerce`; `extension_list` shows it.
 
-- Commerce registers 35 actions. Of these, 32 have both a CLI command and an MCP tool.
-  Only commerce can run `commerce_leaf_variants_sync`, `commerce_cart_visit` and
-  `commerce_carts_prune`.
-- All 23 reads have a command and an MCP tool, including `commerce_tax_calculate`,
+- Commerce registers 41 actions. Of these, 36 have both a CLI command and an MCP tool.
+  Only commerce can run `commerce_leaf_variants_sync`, `commerce_cart_visit`,
+  `commerce_carts_prune`, `commerce_order_payment_confirm` and `commerce_order_expire`.
+- All 26 reads have a command and an MCP tool, including `commerce_tax_calculate`,
   `commerce_shipping_quote`, `commerce_cart_list` and `commerce_cart_get`.
 - **Capabilities, audit codes and target kinds**: see below; the audit log names commerce's
   changes with codes such as `commerce.prices_set` and targets such as `commerce.price_list`.
-- **Tables**: the 21 `commerce_` tables, which only commerce's own actions write.
+- **Tables**: the 24 `commerce_` tables, which only commerce's own actions write.
 - **No admin screens yet**: every read and action is shaped for core's declarative resources,
   which commerce registers in a later block.
 
@@ -102,11 +103,13 @@ that finds everything in step changes nothing.
 | `commerce.shipping.manage` | install | `edit` | Writing shipping methods |
 | `commerce.carts.view` | every site | `view` | Listing and inspecting active carts |
 | `commerce.carts.manage` | every site | `edit` | Editing active carts |
+| `commerce.orders.view` | site | `view` | Listing and inspecting orders on that site |
+| `commerce.orders.manage` | site | `edit` | Placing, cancelling, fulfilling and reviewing VAT on orders |
 
 Commerce declares no roles: by default only Oxleaf's administrator holds these capabilities. A
 site that wants a shop manager, a price viewer or a tax reader declares its own roles in Oxleaf's
 `configure`, with the constants of `oxleaf_commerce::capabilities`. The following example uses
-`ALL`, which includes both cart permissions.
+`ALL`, which includes the cart and order permissions.
 
 ```rust
 use oxleaf::auth::{Capability, Role};
@@ -626,7 +629,7 @@ A separate encrypted HttpOnly cookie named `commerce_cart_<market>` belongs to `
 Sites of one market share a cart wherever the configured cookie domain allows it. A site
 outside the market cannot use that cookie. Only a change by the visitor renews the cart's
 30-day lifetime. Reading or editing it through management keeps the same expiry. Expired
-carts are inaccessible immediately. The scheduler runs
+carts are inaccessible immediately. A cart locked for payment stays until the order changes state. The scheduler runs
 `commerce:carts-prune` daily to remove them and their lines. Product pages remain independent
 of these cookies.
 
@@ -677,6 +680,118 @@ To replace a quantity, pass the cart id, the version you read and one change.
 Other changes are `add` with a variant and optional quantity, `remove` with a variant, and
 `choices` with the same fields as a visitor's PATCH. A stale version fails without changing
 the cart. Guest writes are audited as commerce and management writes as the user or token.
+
+## Guest checkout and orders
+
+Run `migrate` to add orders, their lines and the order number sequence. The upgrade also
+widens the stock count on PostgreSQL to match the signed 64-bit quantities in the cart.
+SQLite already supports that range.
+
+### Review before placing
+
+Use the same cookies, JSON headers and CSRF protection as on the cart. Send the actual
+delivery address and a chosen method. For example, POST to `/commerce/demo-en/checkout`.
+
+```json
+{
+  "email": "guest@example.test",
+  "billing": {
+    "name": "Robin Example",
+    "line1": "Voorbeeldstraat 10",
+    "postal_code": "1234 AB",
+    "city": "Utrecht",
+    "country": "NL"
+  },
+  "same_as_billing": true,
+  "shipping_method": "postnl"
+}
+```
+
+Set `same_as_billing` to false and supply `shipping` in the same form for a different delivery
+address. Both countries must be served by the market. An address may also have `company`,
+`line2` and a region such as `NL-UT`. The top-level `phone` and `vat_number` are optional.
+Each market that takes orders ships from its `tax_origin`.
+
+Show the returned `cart`, `currency`, `net`, `tax`, `gross` and any VAT warning to the guest.
+Amounts use the currency's minor unit. No stock or order number is reserved. The response's
+encrypted `confirmation` is valid for 15 minutes on this site and cart. Keep it private.
+After the guest accepts the offer, POST only that value to `/commerce/demo-en/orders`.
+
+```json
+{ "confirmation": "<confirmation from the checkout response>" }
+```
+
+Placement checks the live prices, quantities, availability, delivery, tax and VAT review state
+again. A `409` with reason `checkout_changed` includes the differences under `error.details`
+as `changes`, `before` and `after`. Show the revised amounts and request a new checkout review
+and explicit confirmation. With `checkout_expired`, start a new review. A shortage or an
+unavailable method must be corrected before placement. A stock change that still leaves enough
+units does not change the offer.
+
+A successful response contains the number, status, amounts and a signed `link`. Retrying the
+same submission with the same credential cannot create another order. Anyone with the link
+can see only status, currency and amounts for 30 days from placement. Do not log or publish it.
+The 24-hour payment window is separate. The payment provider and order emails follow separately.
+
+### Numbering and the cart
+
+One sequence serves all sites. Set the prefix and IANA time zone on the commerce builder.
+The defaults are `ORD-` and `UTC`.
+
+```rust
+c.order_number_prefix("ORD-")
+    .order_number_timezone("Europe/Amsterdam");
+```
+
+The first order in December 2026 is `ORD-2612001`. The counter restarts in January with
+`ORD-2701001`. It can grow past 999. Changing only the prefix continues the same counter.
+
+A placed order starts in `awaiting_payment`. Its lines, exchange rates, tax breakdown and
+shipping price are frozen. The cart reports `locked: true` and shows those amounts. Visitor and
+management changes, refreshes and deletion are blocked. The cleanup command skips the cart.
+Payment, cancellation and expiry discard it and leave the order intact.
+
+Only a provider confirmation through commerce can mark an order `paid`. Confirmation deducts
+tracked stock exactly once. If stock has fallen short, accept payment, allow negative stock and
+flag `oversold`. A manager can mark a paid order `fulfilled`. Only an awaiting order can be
+`cancelled` or `expired`. Neither transition deducts stock.
+
+The lowest supported stock count is `-9223372036854775808`. If a payment would take any
+variant below it, confirmation returns a `stock_out_of_range` conflict identifying the variant
+in `details.variant`. The order stays in `awaiting_payment`, the cart stays locked and all
+stock counts remain unchanged. An administrator must correct the stock before the same
+payment confirmation can be retried. Do not charge the customer again.
+
+### VAT review
+
+With a VAT number, the checkout sends only its prefix and national part to the European
+Commission's VIES service. An invalid number gives a field error. An unavailable check keeps
+the ordinary tax and sets `vat_unverified`. A potential intra-Community supply of goods also
+requires manual review, even with a valid number. The checkout charges the ordinary VAT while
+the shop checks the evidence. The tax calculation can still model reverse charge separately.
+
+Use `commerce_order_list` with `{"vat_review":"pending"}` for the worklist. It omits cancelled
+and expired orders. Record `vat_due` or `correction_required` through
+`commerce_order_vat_review` with `order`, `base_version` and `outcome`. The order records who
+reviewed it and when. A review leaves the original charge untouched. Corrections, credit notes
+and refunds require a separate step.
+
+### Order operations
+
+- `commerce_order_list` accepts `site`, `status`, `vat_review`, an order-number prefix `q`,
+  `page` and `per_page`. `commerce_order_get` takes `order`, the id from the list. Only detail
+  shows the buyer's contact information and addresses. Site permissions are applied before
+  counting and paging.
+- For a staff-assisted purchase, `commerce_checkout_review` takes `site`, `cart` and the
+  `checkout` object above. The same principal submits `site`, `cart` and `confirmation` to
+  `commerce_order_place`. Both require cart management across the installation and order
+  management on the order's site.
+- `commerce_order_cancel` and `commerce_order_fulfill` take `order` and `base_version`.
+  An agent needs the same site permissions as a person and the corresponding token scopes.
+
+Contact and address data are encrypted with Laravel's application key. Keep the keys needed
+for existing orders and backups when rotating `APP_KEY`. Laravel can read older records with
+`APP_PREVIOUS_KEYS`. Protect earlier keys as carefully as the current one.
 
 ## Configuration
 

@@ -385,3 +385,51 @@ event! {
         count: u64,
     }
 }
+
+event! {
+    /// A guest or staff member placed an order.
+    OrderPlaced {
+        /// The order id.
+        order: Uuid,
+    }
+}
+
+event! {
+    /// The first confirmed payment made the order paid.
+    OrderPaid {
+        /// The order id.
+        order: Uuid,
+    }
+}
+
+event! {
+    /// The shop fulfilled the paid order.
+    OrderFulfilled {
+        /// The order id.
+        order: Uuid,
+    }
+}
+
+event! {
+    /// The shop cancelled an unpaid order.
+    OrderCancelled {
+        /// The order id.
+        order: Uuid,
+    }
+}
+
+event! {
+    /// The payment deadline passed for an unpaid order.
+    OrderExpired {
+        /// The order id.
+        order: Uuid,
+    }
+}
+
+event! {
+    /// A reviewer assessed the VAT on an order.
+    OrderVatReviewed {
+        /// The order id.
+        order: Uuid,
+    }
+}

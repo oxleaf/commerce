@@ -1,5 +1,6 @@
 //! Shop routes identify a cart only by its encrypted cookie and the site's configured market.
 
+use crate::ops::digest;
 use laravel::cookie::Cookie;
 use laravel::http::header;
 use laravel::prelude::*;
@@ -8,7 +9,6 @@ use oxleaf::action::{Dispatcher, Principal};
 use oxleaf::site::{HostResolution, Site, SiteRegistry};
 use oxleaf_commerce_pricing::{Quantity, VariantId};
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
 
 use crate::Commerce;
 use crate::cart::actions::{CookieChange, Visit, VisitCart};
@@ -121,7 +121,7 @@ fn no_input(request: &Request) -> laravel::Result<()> {
 
 /// The same strict JSON types as commerce's actions. Laravel's form decoder accepts numeric
 /// strings and ignores extra fields, but a shop must reject both here.
-fn input<T: serde::de::DeserializeOwned>(request: &Request) -> laravel::Result<T> {
+pub(super) fn input<T: serde::de::DeserializeOwned>(request: &Request) -> laravel::Result<T> {
     let json = request
         .header(header::CONTENT_TYPE)
         .and_then(|value| value.split(';').next())
@@ -130,55 +130,48 @@ fn input<T: serde::de::DeserializeOwned>(request: &Request) -> laravel::Result<T
         .content()
         .filter(|body| json && body.trim_ascii_start().starts_with(b"{"))
         .ok_or_else(|| errors::invalid_input("", "type", "Expected a JSON object.").into_http())?;
-    serde_json::from_slice(bytes)
-        .map_err(|error| errors::invalid_input("", "type", error.to_string()).into_http())
+    serde_json::from_slice(bytes).map_err(|_| {
+        errors::invalid_input("", "type", "The JSON fields do not match the request.").into_http()
+    })
 }
 
-struct Visitor {
-    site: Site,
-    name: String,
-    token: Option<String>,
+pub(super) struct Visitor {
+    pub(super) site: Site,
+    pub(super) name: String,
+    pub(super) token: Option<String>,
+}
+
+/// Resolve the site's own prefix on the request authority. The commerce path itself
+/// does not include that prefix, as a market can span multiple languages on one host.
+pub(super) async fn request_site(handle: &str, request: &Request) -> laravel::Result<Site> {
+    let sites = laravel::resolve::<SiteRegistry>().await?;
+    let site = sites.site(handle).or_abort(404)?;
+    let origin = request.origin();
+    let authority = origin
+        .split_once("://")
+        .map(|(_, authority)| authority)
+        .or_abort(404)?;
+    let HostResolution::Known(found) = sites.resolve(authority, &site.url_path("/")) else {
+        return Err(laravel::abort(404));
+    };
+    let site = found
+        .site
+        .filter(|context| context.site.handle() == handle)
+        .or_abort(404)?
+        .site;
+    Ok(site)
 }
 
 impl Visitor {
-    /// Resolve the site's own prefix on the request authority. The commerce path itself
-    /// does not include that prefix, as a market can span multiple languages on one host.
-    async fn identify(handle: &str, request: &Request) -> laravel::Result<Self> {
-        let sites = laravel::resolve::<SiteRegistry>().await?;
-        let site = sites.site(handle).or_abort(404)?;
-        let origin = request.origin();
-        let authority = origin
-            .split_once("://")
-            .map(|(_, authority)| authority)
-            .or_abort(404)?;
-        let HostResolution::Known(found) = sites.resolve(authority, &site.url_path("/")) else {
-            return Err(laravel::abort(404));
-        };
-        let site = found
-            .site
-            .filter(|context| context.site.handle() == handle)
-            .or_abort(404)?
-            .site;
+    pub(super) async fn identify(handle: &str, request: &Request) -> laravel::Result<Self> {
+        let site = request_site(handle, request).await?;
         let settings = settings().await.map_err(oxleaf::Error::into_http)?;
         let market = settings.market_of_site(handle).or_abort(404)?;
         let name = format!("commerce_cart_{}", market.handle);
         let token = request.cookie(&name);
         Ok(Self { site, name, token })
     }
-}
 
-fn digest(token: &str) -> String {
-    use std::fmt::Write as _;
-
-    Sha256::digest(token.as_bytes())
-        .iter()
-        .fold(String::with_capacity(64), |mut text, byte| {
-            let _ = write!(text, "{byte:02x}");
-            text
-        })
-}
-
-impl Visitor {
     async fn visit(self, operation: Visit) -> laravel::Result<Response> {
         let fresh = laravel::str::random(48);
         let action = VisitCart {

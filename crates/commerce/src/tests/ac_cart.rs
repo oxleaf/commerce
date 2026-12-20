@@ -32,7 +32,7 @@ fn estimates() -> Market {
         .preferred_shipping_method("NL", "postnl")
 }
 
-async fn publish(app: &TestApp, action: &str, site: &str) {
+pub(crate) async fn publish(app: &TestApp, action: &str, site: &str) {
     let leaf = LeafId::from_uuid(app.id("product.hoodie")).expect("hoodie");
     let head = app
         .storage()
@@ -67,7 +67,7 @@ async fn shop() -> TestApp {
     shop_with(estimates()).await
 }
 
-fn host(app: &TestApp, site: &str) -> String {
+pub(crate) fn host(app: &TestApp, site: &str) -> String {
     app.resolve::<SiteRegistry>()
         .site(site)
         .expect("a site")
@@ -84,7 +84,7 @@ fn cookie(response: &TestResponse) -> Option<&str> {
         .find(|value| value.starts_with("commerce_cart_eu="))
 }
 
-fn pair(response: &TestResponse) -> &str {
+pub(crate) fn pair(response: &TestResponse) -> &str {
     cookie(response)
         .expect("the response sets the cart cookie")
         .split(';')
@@ -93,7 +93,7 @@ fn pair(response: &TestResponse) -> &str {
 }
 
 /// Send only the cart cookie. A new Laravel session must not lose the visitor's cart.
-async fn request(
+pub(crate) async fn request(
     app: &TestApp,
     site: &str,
     cookie: &str,
@@ -115,7 +115,7 @@ async fn request(
     request.send().await
 }
 
-fn ok(response: &TestResponse) -> Value {
+pub(crate) fn ok(response: &TestResponse) -> Value {
     assert_eq!(response.status, 200, "{}", response.text());
     response.json()
 }
@@ -145,14 +145,18 @@ async fn add(app: &TestApp, quantity: i64) -> TestResponse {
     response
 }
 
-async fn rows(app: &TestApp, table: &'static str) -> u64 {
+pub(crate) async fn rows(app: &TestApp, table: &'static str) -> u64 {
     app.scope(async || db::table(table).count().await)
         .await
         .expect("count rows")
 }
 
-async fn set_stock(app: &TestApp, stock: Value) {
-    let id = fixture::variant_id(app, "HO-RED").await;
+pub(crate) async fn set_stock(app: &TestApp, stock: Value) {
+    set_stock_for(app, "HO-RED", stock).await;
+}
+
+pub(crate) async fn set_stock_for(app: &TestApp, sku: &str, stock: Value) {
+    let id = fixture::variant_id(app, sku).await;
     let ada = app.as_user("ada");
     let current = ada
         .read_json("commerce_variant_get", json!({"variant": id}))
@@ -168,7 +172,7 @@ async fn set_stock(app: &TestApp, stock: Value) {
     .expect("set stock");
 }
 
-async fn set_prices(app: &TestApp, prices: Value) {
+pub(crate) async fn set_prices(app: &TestApp, prices: Value) {
     let ada = app.as_user("ada");
     let lists = ada
         .read_json("commerce_price_list_list", json!({"q": "retail"}))
@@ -320,7 +324,7 @@ async fn ac_cart_05_get_uses_the_current_price_without_writing_or_explaining_it(
     }
 }
 
-async fn managed(app: &TestApp) -> Value {
+pub(crate) async fn managed(app: &TestApp) -> Value {
     let carts = app
         .as_user("ada")
         .read_json("commerce_cart_list", json!({}))
@@ -880,7 +884,7 @@ async fn ac_cart_22_management_requires_permissions_on_every_site_and_an_active_
     );
 }
 
-async fn token(app: &TestApp, name: &str, scopes: Value) -> Principal {
+pub(crate) async fn token(app: &TestApp, name: &str, scopes: Value) -> Principal {
     let created = app
         .as_user("ada")
         .dispatch(CreateToken {

@@ -47,7 +47,7 @@ pub(crate) struct Variant {
     #[default]
     pub(crate) tax_category: String,
     /// Available units, or `None` when stock is not tracked.
-    pub(crate) stock: Option<i32>,
+    pub(crate) stock: Option<i64>,
     pub(crate) weight_g: Option<i32>,
     pub(crate) length_mm: Option<i32>,
     pub(crate) width_mm: Option<i32>,

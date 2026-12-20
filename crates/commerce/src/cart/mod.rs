@@ -3,8 +3,9 @@
 
 pub(crate) mod actions;
 mod calculate;
+pub(crate) mod checkout;
 pub(crate) mod reads;
-mod storage;
+pub(crate) mod storage;
 
 use std::collections::BTreeMap;
 
