@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.1.0-alpha.5
+
+Requires Oxleaf CMS `0.1.0-alpha.6` and Laravel Rust `0.4.0`. Run `migrate` before
+serving requests. Review the new role permissions, especially roles that grant
+`capabilities::ALL`. The site supplies its storefront and checkout. Shop management
+is available through the CLI and MCP. Admin screens are still to come.
+
 - [Order emails and private status](crates/commerce/README.md#customer-emails-and-private-order-status)
   include the original product titles, order totals and a way to resume payment. The
   Dutch and English emails are on by default and can be replaced or disabled per site.
@@ -30,7 +37,11 @@
   expired carts daily. `capabilities::ALL` now includes `commerce.carts.view` and
   `commerce.carts.manage`, each checked on every site for active cart management.
 
-- Requires Oxleaf CMS `0.1.0-alpha.6`.
+- [Shipping methods](crates/commerce/README.md#shipping) support market destinations,
+  localized names and prices per currency. `commerce_shipping_quote` explains each
+  method's price or why it is unavailable. The migration adds the shipping tables.
+  Review the installation-wide `commerce.shipping.view` and `commerce.shipping.manage`
+  permissions. The pricing crate exposes `quote_shipping`.
 - Prices on a site's pages: `storefront::ProductData` puts a product's options, variants and
   their prices in every currency of the market on its page, and `storefront::offers` gives the
   lowest prices for an overview of products. The README shows the data and how to cache these

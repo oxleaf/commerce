@@ -23,13 +23,14 @@
 ## About Oxleaf Commerce
 
 The pluggable e-commerce extension for [Oxleaf CMS](https://github.com/oxleaf/cms), built on Laravel
-Rust, the way Craft Commerce extends Craft. Alpha: block 1, the catalogue and its prices, headless
-through Oxleaf's CLI and MCP; see the [CHANGELOG](CHANGELOG.md) for what it holds and its known
-limits.
+Rust. Add a catalogue, prices, a guest cart and checkout to your site. Commerce calculates tax
+and shipping, handles Mollie payments and refunds, and sends order emails with a private
+status page. Manage the shop through Oxleaf's CLI and MCP. See the [changelog](CHANGELOG.md)
+for upgrade instructions and current limits.
 
 ## Installing
 
-Commerce 0.1.0-alpha.4 works with [Oxleaf CMS 0.1.0-alpha.6](https://github.com/oxleaf/cms/releases/tag/v0.1.0-alpha.6)
+Commerce 0.1.0-alpha.5 works with [Oxleaf CMS 0.1.0-alpha.6](https://github.com/oxleaf/cms/releases/tag/v0.1.0-alpha.6)
 and Laravel Rust 0.4.0. See the [installation guide](crates/commerce/README.md) for setup, markets and roles.
 
 ## Where things live

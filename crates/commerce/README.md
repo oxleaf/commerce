@@ -8,13 +8,12 @@ the pure price, tax and shipping calculations in
 
 ## Installing
 
-The last released pair for a Laravel Rust 0.4.0 application is shown below. The cart,
-checkout, payment and customer email sections describe the unreleased source on this branch.
+Use these versions together in a Laravel Rust 0.4.0 application.
 
 ```toml
 [dependencies]
 oxleaf = "=0.1.0-alpha.6"
-oxleaf-commerce = "=0.1.0-alpha.4"
+oxleaf-commerce = "=0.1.0-alpha.5"
 ```
 
 Then install commerce with two lines:
