@@ -68,15 +68,12 @@ impl CommerceSettings {
             .is_none_or(|kinds| !kinds.contains(&kind))
     }
 
-    pub(crate) fn render_mail(&self, site: &str, data: &MailData) -> MailContent {
-        let view = self
-            .order_mail
+    pub(crate) fn render_mail(&self, site: &str, data: &MailData, combined: bool) -> MailContent {
+        self.order_mail
             .messages
             .get(site)
             .and_then(|views| views.get(&data.kind))
-            .copied()
-            .unwrap_or(templates::render);
-        view(data)
+            .map_or_else(|| templates::render(data, combined), |view| view(data))
     }
 
     pub(crate) fn render_status(&self, site: &str, page: &StatusPage) -> String {

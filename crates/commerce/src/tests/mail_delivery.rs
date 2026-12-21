@@ -8,6 +8,7 @@ use std::time::Duration;
 use laravel::config::mail::MailerConfig;
 use laravel::config::{Config, Env};
 use laravel::container::Registrar;
+use laravel::event::Event;
 use laravel::foundation::ServiceProvider;
 use laravel::mail::{Address, Email, SentMessage, Transport};
 use laravel::queue::{self, Job};
@@ -21,12 +22,15 @@ use tracing::instrument::WithSubscriber;
 
 use super::ac_cart::{managed, rows};
 use super::ac_orders::{EN, add, audit, boot_shop, input, set_stock, shop_builder};
-use super::mail::{deliveries, shop};
+use super::mail::{deliveries, fail_payment, shop};
 use super::payment::{current, detail, fake, guest, opened, start, stock, sync, webhook};
 use super::payment_lifecycle::reach_stock_limit;
 use crate::Commerce;
+use crate::events::OrderMailUpdated;
+use crate::models::{OrderMail, OrderStatus};
 use crate::order_mail::delivery::SendOrderMail;
 use crate::order_mail::{MailKind, templates};
+use crate::payments;
 
 mod queue_tables {
     laravel::queue::tables!();
@@ -142,7 +146,7 @@ async fn ac_mail_16_only_commit_can_release_the_overview_or_the_receipt() {
         deliveries(&app, &buyer)
             .await
             .iter()
-            .filter(|row| row["kind"] == "paid" && row["status"] == "sent")
+            .filter(|row| row["kind"] == "placed" && row["status"] == "sent")
             .count(),
         1
     );
@@ -150,10 +154,13 @@ async fn ac_mail_16_only_commit_can_release_the_overview_or_the_receipt() {
 
 #[laravel::test]
 async fn ac_mail_17_identifier_only_jobs_share_one_claim_and_recover_a_lost_dispatch() {
-    let (app, _fake) = shop().await;
+    let (app, fake) = shop().await;
     let queue = app.scope(async || queue::fake()).await;
     let first = guest(&app, EN).await;
     let lost = guest(&app, EN).await;
+    queue.assert_pushed_times::<SendOrderMail>(0);
+    fail_payment(&app, &fake, &first).await;
+    fail_payment(&app, &fake, &lost).await;
     queue.assert_pushed_times::<SendOrderMail>(2);
     let jobs = queue.pushed::<SendOrderMail>();
     // Destructure the complete job. A recipient, customer, message or link cannot fit here.
@@ -193,13 +200,16 @@ async fn the_database_queue_stores_just_one_delivery_id_across_recovery_runs() {
     })
     .env("QUEUE_CONNECTION", "database");
     let app = Box::pin(boot_shop(builder)).await;
-    let _fake = fake(&app).await;
+    let mollie = fake(&app).await;
     app.scope(async || laravel::db::transaction(async |tx| queue_tables::migrate(tx).await).await)
         .await
         .expect("test application's queue tables");
     let buyer = guest(&app, EN).await;
     let history = deliveries(&app, &buyer).await;
     assert_eq!(history[0]["status"], "pending");
+    recover(&app).await;
+    assert_eq!(rows(&app, "jobs").await, 0);
+    fail_payment(&app, &mollie, &buyer).await;
     recover(&app).await;
     recover(&app).await;
     let jobs: Vec<String> = app
@@ -214,11 +224,46 @@ async fn the_database_queue_stores_just_one_delivery_id_across_recovery_runs() {
 }
 
 #[laravel::test]
+async fn settlement_during_an_interrupted_overview_recovers_one_paid_message() {
+    let (app, mollie) = shop().await;
+    let queue = app.scope(async || queue::fake()).await;
+    let buyer = guest(&app, EN).await;
+    fail_payment(&app, &mollie, &buyer).await;
+    let id = deliveries(&app, &buyer).await[0]["id"].clone();
+    drop(queue);
+    let claimed = app
+        .as_principal(Principal::extension::<Commerce>())
+        .dispatch_json("commerce_order_mail_claim", json!({"delivery":id}))
+        .await
+        .unwrap();
+    assert_eq!(claimed, 1);
+    assert_eq!(start(&app, &buyer.link, json!({})).await.status, 200);
+    mollie.status(&mollie.id(), "paid");
+    assert_eq!(
+        webhook(&app, &mollie.attempt(), &mollie.id()).await.status,
+        200
+    );
+    app.clock().advance(Duration::from_secs(89));
+    recover(&app).await;
+    assert_eq!(app.mailbox().len(), 0);
+    app.clock().advance(Duration::from_secs(1));
+    recover(&app).await;
+    recover(&app).await;
+    let messages = app.mailbox();
+    assert_eq!(messages.len(), 1);
+    assert!(messages[0].text.contains("HO-RED"));
+    assert!(messages[0].text.contains("Paid"));
+    assert!(!messages[0].text.contains("Continue payment"));
+}
+
+#[laravel::test]
 async fn recovery_waits_for_an_interrupted_worker_and_honours_the_attempt_limit() {
-    let (app, _fake) = shop().await;
+    let (app, fake) = shop().await;
     let queue = app.scope(async || queue::fake()).await;
     let first = guest(&app, EN).await;
     let second = guest(&app, EN).await;
+    fail_payment(&app, &fake, &first).await;
+    fail_payment(&app, &fake, &second).await;
     drop(queue);
     let first_id = deliveries(&app, &first).await[0]["id"].clone();
     let second_id = deliveries(&app, &second).await[0]["id"].clone();
@@ -247,6 +292,124 @@ async fn recovery_waits_for_an_interrupted_worker_and_honours_the_attempt_limit(
     assert_eq!(exhausted["reason"], "delivery_failed");
     assert_eq!(exhausted["attempts"], 3);
     assert_eq!(app.mailbox().len(), 1);
+}
+
+struct RetryAfterClaim;
+
+impl ServiceProvider for RetryAfterClaim {
+    fn register(&self, app: &mut Registrar) {
+        app.events().listen(async |event: Event<OrderMailUpdated>| {
+            let mail = OrderMail::query()
+                .filter(OrderMail::id.eq(event.delivery))
+                .first()
+                .await?
+                .expect("claimed overview");
+            let order = crate::orders::find(event.order)
+                .await
+                .map_err(oxleaf::Error::into_http)?;
+            // After the claim commits, the buyer starts another payment before rendering.
+            if mail.status == "sending" && order.status == OrderStatus::AwaitingPayment {
+                payments::dispatch(payments::start::StartPayment {
+                    order: order.id,
+                    gateway: None,
+                    guest: true,
+                })
+                .await
+                .map_err(oxleaf::Error::into_http)?;
+            }
+            Ok::<(), laravel::Error>(())
+        });
+    }
+}
+
+#[laravel::test]
+async fn a_retry_after_claim_defers_the_overview_without_using_a_transport_attempt() {
+    let app = with_transport(RetryAfterClaim).await;
+    let mollie = fake(&app).await;
+    let buyer = guest(&app, EN).await;
+    fail_payment(&app, &mollie, &buyer).await;
+    assert_eq!(rows(&app, "commerce_payments").await, 2);
+    assert_eq!(app.mailbox().len(), 0);
+    let overview = &deliveries(&app, &buyer).await[0];
+    assert_eq!(overview["status"], "pending");
+    assert_eq!(overview["attempts"], 0);
+    recover(&app).await;
+    assert_eq!(app.mailbox().len(), 0);
+    sync(&app).await;
+    mollie.status(&mollie.id(), "paid");
+    assert_eq!(
+        webhook(&app, &mollie.attempt(), &mollie.id()).await.status,
+        200
+    );
+    let sent = app.mailbox();
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0].text.contains("Paid"));
+    assert!(sent[0].text.contains("HO-RED"));
+    assert!(!sent[0].text.contains("Continue payment"));
+}
+
+#[derive(Clone, Default)]
+struct SettleDuringDelivery {
+    notification: Arc<Mutex<Option<(Uuid, String)>>>,
+    messages: Arc<Mutex<Vec<String>>>,
+}
+
+impl ServiceProvider for SettleDuringDelivery {
+    fn config(&self, config: &mut Config, _: &Env) {
+        config
+            .mail
+            .add_mailer("overlap", MailerConfig::custom("overlap"));
+        config.mail.default = "overlap".to_owned();
+    }
+
+    fn register(&self, app: &mut Registrar) {
+        let transport = self.clone();
+        app.mail().extend("overlap", move |_, _| {
+            std::future::ready(Ok(transport.clone()))
+        });
+    }
+}
+
+impl Transport for SettleDuringDelivery {
+    async fn send(&self, email: &Email) -> laravel::Result<SentMessage> {
+        assert!(!laravel::db::in_transaction()?);
+        self.messages
+            .lock()
+            .unwrap()
+            .push(email.text().unwrap().to_owned());
+        let notification = self.notification.lock().unwrap().take();
+        if let Some((attempt, id)) = notification {
+            payments::sync::notify("mollie", attempt, &id)
+                .await
+                .map_err(oxleaf::Error::into_http)?;
+            // The first hand-off is still in progress.
+            assert_eq!(self.messages.lock().unwrap().len(), 1);
+        }
+        Ok(SentMessage::default())
+    }
+}
+
+#[laravel::test]
+async fn settlement_during_an_unpaid_hand_off_waits_then_releases_one_short_receipt() {
+    let transport = SettleDuringDelivery::default();
+    let app = with_transport(transport.clone()).await;
+    let mollie = fake(&app).await;
+    let queue = app.scope(async || queue::fake()).await;
+    let buyer = guest(&app, EN).await;
+    fail_payment(&app, &mollie, &buyer).await;
+    drop(queue);
+    mollie.status(&mollie.id(), "paid");
+    *transport.notification.lock().unwrap() =
+        Some((Uuid::parse_str(&mollie.attempt()).unwrap(), mollie.id()));
+    recover(&app).await;
+    assert_eq!(current(&app, &buyer).await["status"], "paid");
+    assert_eq!(transport.messages.lock().unwrap().len(), 2);
+    recover(&app).await;
+    let sent = transport.messages.lock().unwrap();
+    assert_eq!(sent.len(), 2);
+    assert!(sent[0].contains("Continue payment"));
+    assert!(sent[1].contains("Payment received for order"));
+    assert!(!sent[1].contains("HO-RED"));
 }
 
 #[derive(Clone, Default)]
@@ -350,8 +513,9 @@ impl Transport for SiteFailover {
 async fn a_sites_failover_driver_receives_the_email_instead_of_its_members() {
     let transport = SiteFailover::default();
     let app = with_transport(transport.clone()).await;
-    let _fake = fake(&app).await;
+    let mollie = fake(&app).await;
     let buyer = guest(&app, EN).await;
+    fail_payment(&app, &mollie, &buyer).await;
     assert_eq!(transport.0.load(Ordering::SeqCst), 1);
     assert_eq!(app.mailbox().len(), 0);
     assert_eq!(deliveries(&app, &buyer).await[0]["status"], "sent");
@@ -391,15 +555,16 @@ async fn only_the_mail_transport_is_isolated_from_the_workers_trace_subscriber()
         c.payment_gateways(EN, &["mollie"])
             .order_mail_view(EN, MailKind::Placed, |data| {
                 tracing::warn!(target: "order_mail_test.render", "Rendering");
-                templates::render(data)
+                templates::render(data, false)
             });
     })
     .provider(transport.clone())
     .provider(SafeFailover);
     let app = Box::pin(boot_shop(builder)).await;
-    let _fake = fake(&app).await;
+    let mollie = fake(&app).await;
     let queue = app.scope(async || queue::fake()).await;
     let buyer = guest(&app, EN).await;
+    fail_payment(&app, &mollie, &buyer).await;
     let delivery = queue.pushed::<SendOrderMail>()[0].delivery;
     drop(queue);
     app.scope(async || {
@@ -441,15 +606,17 @@ async fn safe_failover_uses_the_mail_queue_and_stops_at_the_first_success() {
     .provider(transport.clone())
     .provider(SafeFailover);
     let app = Box::pin(boot_shop(builder)).await;
-    let _fake = fake(&app).await;
+    let mollie = fake(&app).await;
     let queue = app.scope(async || queue::fake()).await;
     let first = guest(&app, EN).await;
+    fail_payment(&app, &mollie, &first).await;
     queue.assert_pushed_where::<SendOrderMail>(|job| job.queue() == "customer-mail");
     drop(queue);
     recover(&app).await;
     assert_eq!(app.mailbox().len(), 1);
     assert_eq!(deliveries(&app, &first).await[0]["status"], "sent");
     let second = guest(&app, EN).await;
+    fail_payment(&app, &mollie, &second).await;
     assert_eq!(transport.0.load(Ordering::SeqCst), 2);
     assert_eq!(app.mailbox().len(), 1);
     assert_eq!(deliveries(&app, &second).await[0]["status"], "sent");
@@ -461,6 +628,7 @@ async fn ac_mail_18_timeouts_retry_outside_the_transaction_and_stop_after_three_
     let app = with_transport(transport.clone()).await;
     let mollie = fake(&app).await;
     let buyer = guest(&app, EN).await;
+    fail_payment(&app, &mollie, &buyer).await;
     assert_eq!(SendOrderMail::options().tries, Some(3));
     assert_eq!(transport.0.load(Ordering::SeqCst), 1);
     let first = &deliveries(&app, &buyer).await[0];
@@ -543,9 +711,10 @@ impl ServiceProvider for UnsafeMailer {
 
 #[laravel::test]
 async fn a_worker_rechecks_the_current_mailer_before_decrypting_a_queued_orders_recipient() {
-    let (app, _mollie) = shop().await;
+    let (app, mollie) = shop().await;
     let queue = app.scope(async || queue::fake()).await;
     let buyer = guest(&app, EN).await;
+    fail_payment(&app, &mollie, &buyer).await;
     queue.assert_pushed_times::<SendOrderMail>(1);
     drop(queue);
     let worker = Box::pin(

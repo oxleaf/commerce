@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 
 use super::{MailContent, MailData, MailKind, OrderView, PaymentAction};
 
-pub(crate) fn render(data: &MailData) -> MailContent {
+pub(crate) fn render(data: &MailData, combined: bool) -> MailContent {
     let order = &data.order;
     let dutch = order.dutch();
     let (prefix, amount_label) = match (data.kind, dutch) {
@@ -14,7 +14,15 @@ pub(crate) fn render(data: &MailData) -> MailContent {
         (MailKind::Paid, false) => ("Payment received for order", "Amount paid"),
     };
     let subject = format!("{prefix} {}", order.number);
-    let status = status(order, data.action);
+    let status = if combined && order.status == "fulfilled" {
+        if dutch {
+            "Betaald · Afgehandeld"
+        } else {
+            "Paid · Fulfilled"
+        }
+    } else {
+        status(order, data.action)
+    };
     let mut text = format!("{}\n\n{subject}\n{status}\n\n", order.shop);
     let mut rows = String::new();
     if data.kind == MailKind::Placed {

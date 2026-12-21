@@ -318,6 +318,7 @@ impl ClaimPayment {
             .updated_at(cx.now)
             .await
             .map_err(db_failed)?;
+        crate::order_mail::delivery::attempt_ended(cx, &order, &attempt).await?;
         Ok(changed(
             cx,
             allowed.then_some(version),
@@ -401,6 +402,7 @@ impl RecordPaymentCreation {
             .next_check_at(next)
             .await
             .map_err(db_failed)?;
+        crate::order_mail::delivery::attempt_ended(cx, &order, &attempt).await?;
         Ok(changed(
             cx,
             (),

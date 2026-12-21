@@ -903,6 +903,9 @@ independently of fulfillment, inventory and the original order total.
 
 ## Customer emails and private order status
 
+The timing below applies to the unreleased changes after alpha.5. That release sends
+the overview at placement. Let running mail jobs finish before replacing workers.
+
 Run `migrate` to create the delivery history. Configure the site's Laravel mailer and sender,
 run its queue worker and run the scheduler once a minute. Both messages are enabled by
 default. Commerce queues only the delivery id. It loads the original recipient and renders
@@ -914,15 +917,24 @@ history, audit and other job steps remain available.
 
 | Event | Automatic message |
 |---|---|
-| An order awaiting payment is placed | An overview with the published product titles at placement, SKUs, quantities, delivery, included VAT and the final total. The private page lets the customer continue paying. |
-| A positive payment settles the order | A short receipt with the number, amount paid and private status link. |
+| An order is placed with an amount due | Wait for a definitive result. There is no reminder timer for abandoned checkouts. |
+| Payment settles before the overview goes out | One full overview marked paid, with a private status link. |
+| A payment attempt fails, is cancelled or expires while the order can still be paid | One overview with the option to retry payment on the same order. Further unsuccessful attempts do not repeat it. |
+| Payment settles after the overview went out | A short receipt with the number, amount paid and private status link. |
 | Nothing is due | A single overview saying that no payment is required. |
 
-The messages use the original order locale. Dutch locales get Dutch, and other locales
-get English. When delivery runs late, an automatic overview for a positive order is
-skipped if the order has already been paid, fulfilled, cancelled or expired. Correcting a
-blocked stock booking sends a receipt only after settlement. Duplicate notifications and
-refunds never cause another automatic confirmation.
+The overview includes the original product titles, SKUs, quantities, delivery, included
+VAT and total. Direct payments use the overview template. If the overview is disabled,
+only an enabled receipt is sent. Disabling the receipt still allows a paid overview.
+Dutch orders use Dutch. Other locales use English.
+
+Open, pending, authorized and uncertain payments wait for a definitive outcome.
+A provider result awaiting a webhook or stock correction still needs local settlement.
+Keep the signed order link returned at placement available to the guest so they can
+resume checkout even if they leave before starting payment.
+Workers check for newer attempts before delivery. Cancelled and expired orders receive
+no automatic payment invitation. Repeated notifications and refunds cannot trigger a
+second automatic confirmation.
 
 ### The private page
 
@@ -973,7 +985,10 @@ and external assets off the page. A callback cannot change the recipient or rene
   omits obsolete payment invitations and omits the link after 30 days. A paid email
   requires a settled positive payment. An explicitly disabled message remains disabled.
 
-The scheduler runs `commerce:order-mails-send` to recover pending or interrupted jobs.
+The scheduler runs `commerce:order-mails-send` to recover due or interrupted jobs.
+In the history, a pending overview with reason `awaiting_payment` waits for a definitive
+result. A receipt can wait for an outstanding overview (`awaiting_overview`). A skipped
+receipt with reason `combined` means the paid overview already confirmed payment.
 A hand-off can be attempted up to three times. If a mail service accepts a message but
 times out before confirming delivery, an automatic retry may deliver a duplicate. The
 history distinguishes pending, sending, sent, skipped and failed messages. Sent means

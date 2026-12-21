@@ -7,9 +7,9 @@ use serde_json::json;
 
 use super::ac_orders::{NL, add, confirmation, input, ok, order, place, publish, review};
 use super::fixture;
-use super::mail::shop;
+use super::mail::{fail_payment, shop};
 use super::order_quote::change_catalog;
-use super::payment::guest;
+use super::payment::{Guest, guest};
 use crate::cart::checkout::FrozenLine;
 
 async fn draft(app: &TestApp, title: &str) {
@@ -25,7 +25,7 @@ async fn draft(app: &TestApp, title: &str) {
 
 #[laravel::test]
 async fn ac_mail_07_resends_keep_the_published_local_title_and_gross_line_at_placement() {
-    let (app, _mollie) = shop().await;
+    let (app, mollie) = shop().await;
     let inbox = app.scope(async || mail::fake()).await;
     let ada = app.as_user("ada");
     let lists = ada
@@ -60,6 +60,12 @@ async fn ac_mail_07_resends_keep_the_published_local_title_and_gross_line_at_pla
     draft(&app, "Nieuwe collectie").await;
     publish(&app, "leaf_publish", NL).await;
     change_catalog(&app).await;
+    let buyer = Guest {
+        order: placed.clone(),
+        cookie,
+        link: receipt["link"].as_str().unwrap().to_owned(),
+    };
+    fail_payment(&app, &mollie, &buyer).await;
     ada.dispatch_json(
         "commerce_order_mail_resend",
         json!({
@@ -103,11 +109,12 @@ async fn ac_mail_07_resends_keep_the_published_local_title_and_gross_line_at_pla
 
 #[laravel::test]
 async fn a_blank_published_title_leaves_only_the_sku_even_with_a_named_draft() {
-    let (app, _mollie) = shop().await;
+    let (app, mollie) = shop().await;
     draft(&app, "   ").await;
     fixture::publish(&app, "product.hoodie", NL).await;
     draft(&app, "Geheim ontwerp").await;
     let purchase = guest(&app, NL).await;
+    fail_payment(&app, &mollie, &purchase).await;
     assert!(purchase.order["lines"][0]["title"].is_null());
     let mails = app.mailbox();
     assert_eq!(mails.len(), 1);

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- [Order emails](crates/commerce/README.md#customer-emails-and-private-order-status)
+  wait for a definitive payment result. Buyers who pay immediately receive one complete
+  paid overview. An unsuccessful attempt on a payable order sends an overview with a
+  retry link. A later successful payment then gets a short receipt. Abandoned checkouts
+  stay silent. Free orders and manual resends keep their existing behavior.
+
 ## 0.1.0-alpha.5
 
 Requires Oxleaf CMS `0.1.0-alpha.6` and Laravel Rust `0.4.0`. Run `migrate` before

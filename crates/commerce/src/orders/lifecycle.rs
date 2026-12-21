@@ -191,6 +191,11 @@ impl Change {
                 None,
             )
             .await?;
+        } else if matches!(
+            self,
+            Self::Cancel(_) | Self::CompleteCancellation | Self::Expire
+        ) {
+            crate::order_mail::delivery::close(cx, &order).await?;
         }
         if matches!(
             self,
