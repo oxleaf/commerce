@@ -2,13 +2,13 @@
 
 The Oxleaf Commerce extension for [Oxleaf CMS](https://github.com/oxleaf/cms) on Laravel Rust: its
 tables, configuration, actions, reads, capabilities, events, the daily rate import, tax, shipping,
-guest carts and orders. Money lives in `oxleaf-money`, the pure price, tax and shipping calculations in
+guest carts, orders and hosted payments. Money lives in `oxleaf-money`, the pure price, tax and shipping calculations in
 `oxleaf-commerce-pricing`.
 
 ## Installing
 
-The last released pair for a Laravel Rust 0.4.0 application is shown below. The cart and
-checkout sections describe the unreleased source on this branch.
+The last released pair for a Laravel Rust 0.4.0 application is shown below. The cart,
+checkout and payment sections describe the unreleased source on this branch.
 
 ```toml
 [dependencies]
@@ -75,14 +75,14 @@ that finds everything in step changes nothing.
 
 `Commerce` registers everything under the namespace `commerce`; `extension_list` shows it.
 
-- Commerce registers 41 actions. Of these, 36 have both a CLI command and an MCP tool.
-  Only commerce can run `commerce_leaf_variants_sync`, `commerce_cart_visit`,
-  `commerce_carts_prune`, `commerce_order_payment_confirm` and `commerce_order_expire`.
-- All 26 reads have a command and an MCP tool, including `commerce_tax_calculate`,
+- Commerce registers 50 actions. Of these, 39 have both a CLI command and an MCP tool.
+  Commerce handles visitor changes, catalogue synchronization, cleanup, confirmation
+  of payments and provider results internally.
+- All 28 reads have a command and an MCP tool, including `commerce_tax_calculate`,
   `commerce_shipping_quote`, `commerce_cart_list` and `commerce_cart_get`.
 - **Capabilities, audit codes and target kinds**: see below; the audit log names commerce's
   changes with codes such as `commerce.prices_set` and targets such as `commerce.price_list`.
-- **Tables**: the 24 `commerce_` tables, which only commerce's own actions write.
+- Only commerce's own actions write the 26 `commerce_` tables.
 - **No admin screens yet**: every read and action is shaped for core's declarative resources,
   which commerce registers in a later block.
 
@@ -103,8 +103,8 @@ that finds everything in step changes nothing.
 | `commerce.shipping.manage` | install | `edit` | Writing shipping methods |
 | `commerce.carts.view` | every site | `view` | Listing and inspecting active carts |
 | `commerce.carts.manage` | every site | `edit` | Editing active carts |
-| `commerce.orders.view` | site | `view` | Listing and inspecting orders on that site |
-| `commerce.orders.manage` | site | `edit` | Placing, cancelling, fulfilling and reviewing VAT on orders |
+| `commerce.orders.view` | site | `view` | Inspecting orders, payments, refunds and exceptions on that site |
+| `commerce.orders.manage` | site | `edit` | Placing, cancelling and fulfilling orders, assessing VAT, starting payments, reviewing exceptions and requesting refunds |
 
 Commerce declares no roles: by default only Oxleaf's administrator holds these capabilities. A
 site that wants a shop manager, a price viewer or a tax reader declares its own roles in Oxleaf's
@@ -712,6 +712,12 @@ address. Both countries must be served by the market. An address may also have `
 `line2` and a region such as `NL-UT`. The top-level `phone` and `vat_number` are optional.
 Each market that takes orders ships from its `tax_origin`.
 
+For a positive total, [enable payments](#hosted-payments-and-refunds) on the order site.
+The review selects the only eligible gateway automatically. With several, handle
+`gateway_required` by showing the handles in `error.details.gateways` and resubmit the
+review with the chosen `gateway`. When none can process the amount, `payment_unavailable`
+leaves the cart editable. The confirmation binds the chosen gateway to the offer.
+
 Show the returned `cart`, `currency`, `net`, `tax`, `gross` and any VAT warning to the guest.
 Amounts use the currency's minor unit. No stock or order number is reserved. The response's
 encrypted `confirmation` is valid for 15 minutes on this site and cart. Keep it private.
@@ -731,7 +737,7 @@ units does not change the offer.
 A successful response contains the number, status, amounts and a signed `link`. Retrying the
 same submission with the same credential cannot create another order. Anyone with the link
 can see only status, currency and amounts for 30 days from placement. Do not log or publish it.
-The 24-hour payment window is separate. The payment provider and order emails follow separately.
+Use the [payment flow](#paying-an-order) below. The payment window defaults to 24 hours.
 
 ### Numbering and the cart
 
@@ -746,12 +752,16 @@ c.order_number_prefix("ORD-")
 The first order in December 2026 is `ORD-2612001`. The counter restarts in January with
 `ORD-2701001`. It can grow past 999. Changing only the prefix continues the same counter.
 
-A placed order starts in `awaiting_payment`. Its lines, exchange rates, tax breakdown and
+A placed order with a positive total starts in `awaiting_payment`. Its lines, exchange rates, tax breakdown and
 shipping price are frozen. The cart reports `locked: true` and shows those amounts. Visitor and
 management changes, refreshes and deletion are blocked. The cleanup command skips the cart.
 Payment, cancellation and expiry discard it and leave the order intact.
 
-Only a provider confirmation through commerce can mark an order `paid`. Confirmation deducts
+When the final total including delivery and tax is zero, placement returns `paid` with
+`no_payment_required: true`, takes stock once and retires the cart. No payment is created.
+Free goods with a shipping charge still require a gateway.
+
+For a positive total only a verified webhook can mark an order `paid`. Confirmation deducts
 tracked stock exactly once. If stock has fallen short, accept payment, allow negative stock and
 flag `oversold`. A manager can mark a paid order `fulfilled`. Only an awaiting order can be
 `cancelled` or `expired`. Neither transition deducts stock.
@@ -760,7 +770,9 @@ The lowest supported stock count is `-9223372036854775808`. If a payment would t
 variant below it, confirmation returns a `stock_out_of_range` conflict identifying the variant
 in `details.variant`. The order stays in `awaiting_payment`, the cart stays locked and all
 stock counts remain unchanged. An administrator must correct the stock before the same
-payment confirmation can be retried. Do not charge the customer again.
+payment confirmation can be retried. Find the recorded receipt on the payment worklist.
+The receipt can be refunded immediately. The scheduler still applies the original stock
+deduction once after correction and preserves the refund. Do not charge the customer again.
 
 ### VAT review
 
@@ -792,6 +804,102 @@ and refunds require a separate step.
 Contact and address data are encrypted with Laravel's application key. Keep the keys needed
 for existing orders and backups when rotating `APP_KEY`. Laravel can read older records with
 `APP_PREVIOUS_KEYS`. Protect earlier keys as carefully as the current one.
+
+## Hosted payments and refunds
+
+Run `migrate` to add `commerce_payments`, `commerce_refunds` and the payment link on orders.
+Unpaid development orders created before gateway selection have no selected gateway.
+They cannot start payment. Cancel or expire those orders and place a fresh one.
+Enable at least one gateway on every site that sells for a positive amount. In the
+`CommerceServiceProvider::new` closure, after defining the market, add the following.
+
+```rust
+c.payment_gateways("demo-en", &["mollie"])
+    .payment_return_path("demo-en", "/order/thanks")
+    .payment_gateways("demo-nl", &["mollie"])
+    .payment_return_path("demo-nl", "/bestelling/bedankt")
+    .payment_window_hours(24);
+```
+
+| Environment variable | Default | Purpose |
+|---|---|---|
+| `COMMERCE_MOLLIE_KEY` | Unset | Server-side API key for the installation's shared Mollie profile. Use a test key for integration testing. |
+
+Store the key in the site's secret configuration. Keep it out of source control and client
+responses. A missing key disables Mollie. A site with an empty gateway list can still use
+the catalogue. Register a site's own implementation of
+`oxleaf_commerce::payments::PaymentProvider` with `c.payment_provider(provider)` before
+enabling its handle. Use the same handle for the lifetime of those payments. Disabling a
+gateway on a site stops new attempts. Keep its credentials available to process earlier
+payments and refunds.
+
+Run the Laravel scheduler every minute. It runs `commerce:payments-sync` for staff requests,
+interrupted creates, pending refunds, cancellation, settlement recovery and expiry.
+Installations with several scheduler hosts need a shared cache for scheduler locks.
+The overlap lock expires after ten minutes so another runner can recover a crashed request.
+Commerce retries a submitted payment create only with the original terms, credential
+and request identity, within 59 minutes of the first submission. If the result is still
+uncertain, reconcile with the provider before taking further action. A refund with an
+unknown result is never automatically resubmitted.
+To process a batch manually run `cargo run -- commerce:payments-sync`.
+
+### Paying an order
+
+1. On a single confirmation by the shopper, place the reviewed order and keep the signed
+   `link` private. When nothing is due, show the successful order and stop here.
+2. Immediately POST `{}` as JSON to that exact signed URL with the same CSRF protection as
+   the cart. If the guest returns later, a cart GET can establish a fresh session. The
+   signed receipt GET itself never starts payment.
+3. If the response includes `checkout_url`, navigate to it with a GET. A repeated POST
+   resumes the open checkout. Pending, authorized or uncertain attempts must be resolved
+   before another can start. After a definitive failure, cancellation or expiry of the
+   attempt, POST again within the order window. The optional `gateway` field can select
+   another eligible provider on the same site. Every new attempt checks availability
+   for the frozen order amount and currency.
+4. On the site's return page, read the status using the original signed link. Keep it out
+   of the return path, webhook URL and server logs. The path defaults to `/` within the
+   configured site. The shopper may return while the order still awaits confirmation.
+
+The configured site origin must be publicly reachable by Mollie. Route its form POSTs to
+`/commerce/payments/mollie/webhook/{attempt}` without a login or browser challenge. Commerce
+provides this URL to Mollie and fetches the actual payment from the authenticated API.
+The payment id, attempt, mode, currency and gross amount must agree. A browser redirect,
+a staff request or an authorization cannot confirm payment.
+
+The deadline applies to starting attempts. After it passes, an unpaid order with no live
+attempt expires. An in-flight payment can still settle it. Staff cancellation of an order
+with a cancellable payment waits for a definitive provider result. While that is pending,
+the cart stays locked. An extra receipt or a payment on a closed order goes to the worklist.
+The staff audit entry uses `commerce.order_cancellation` and records `details.outcome` as
+`pending` or `cancelled`. A separate `commerce.order_cancelled` entry confirms completion
+of a pending request. Include both codes when filtering for cancellations.
+
+### Payment operations
+
+Use the CLI or MCP with the order permissions on the original site. Reads require
+`commerce.orders.view`. Management operations, including refunds, require
+`commerce.orders.manage`. An accepted request is processed asynchronously. Inspect the
+result before acting again.
+
+- `commerce_payment_list` filters by `order`, `site` and `attention`. Use
+  `{"attention":true}` for the worklist. `commerce_payment_get` takes the local `payment` id
+  and returns the financial state, amounts and refund history, including dashboard refunds.
+- `commerce_payment_start` takes `order` and an optional `gateway`. A manager can retrieve
+  the hosted link from the payment detail while the checkout is open.
+- `commerce_payment_review` records who reviewed a chargeback, late receipt or duplicate
+  payment and when. Read the open `attention_reasons`. Pass `payment`, `base_version` and
+  the `reason` to review (`chargeback`, `late_payment` or `duplicate_payment`). You can omit
+  `reason` when only one manual issue is open. Reviewing never moves money or clears a
+  separate issue. The payment shows the most recent review and the audit retains each one.
+- `commerce_payment_refund` takes `payment`, a unique UUID `request_id` and an optional
+  positive `amount` in the original currency's minor units. Omit `amount` to refund the
+  remaining balance. Use the same UUID and terms for a retry of the same request.
+
+For example, refunding 495 of a 2490 EUR payment returns €4.95 and leaves €19.95. Pending
+and uncertain refunds reserve their amount. Only `refunded` counts as money returned.
+If a request times out, check the recorded history and the provider dashboard before
+considering another request. A refund or bank chargeback changes the financial record
+independently of fulfillment, inventory and the original order total.
 
 ## Configuration
 

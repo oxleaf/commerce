@@ -52,7 +52,10 @@ pub(crate) async fn manage(cx: &impl Guarded, id: Uuid) -> Result<(), Error> {
         .await
 }
 
-async fn visible_sites(cx: &ReadCx<'_>, filter: Option<&str>) -> Result<Vec<String>, Error> {
+pub(crate) async fn visible_sites(
+    cx: &ReadCx<'_>,
+    filter: Option<&str>,
+) -> Result<Vec<String>, Error> {
     let mut visible = Vec::new();
     let mut denial = None;
     for site in cx

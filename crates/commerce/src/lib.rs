@@ -38,6 +38,7 @@ mod migration;
 mod models;
 mod ops;
 mod orders;
+pub mod payments;
 mod prices;
 mod provider;
 mod rates;

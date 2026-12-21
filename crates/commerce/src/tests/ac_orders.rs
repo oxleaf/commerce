@@ -18,7 +18,29 @@ use crate::{Commerce, CommerceBuilder};
 pub(crate) const EN: &str = "demo-en";
 pub(crate) const NL: &str = "demo-nl";
 
-pub(crate) async fn shop_configure(extra: impl FnOnce(&mut CommerceBuilder)) -> TestApp {
+pub(crate) fn shop_configure(
+    extra: impl FnOnce(&mut CommerceBuilder),
+) -> impl Future<Output = TestApp> {
+    shop_with_key("", |settings| {
+        local_payments(settings);
+        extra(settings);
+    })
+}
+
+pub(crate) fn local_payments(settings: &mut CommerceBuilder) {
+    settings
+        .payment_provider(super::payment_checkout::Local)
+        .payment_gateways(EN, &["local"])
+        .payment_gateways(NL, &["local"]);
+}
+
+pub(crate) fn shop_with_payments(
+    extra: impl FnOnce(&mut CommerceBuilder),
+) -> impl Future<Output = TestApp> {
+    shop_with_key("test_checkout", extra)
+}
+
+pub(crate) async fn shop_with_key(key: &str, extra: impl FnOnce(&mut CommerceBuilder)) -> TestApp {
     let (builder, _) = fixture::listen(fixture::builder(move |c| {
         fixture::configure_taxes_with(
             c,
@@ -30,7 +52,10 @@ pub(crate) async fn shop_configure(extra: impl FnOnce(&mut CommerceBuilder)) -> 
         );
         extra(c);
     }));
-    let app = fixture::storefront_booted(builder).await;
+    let app = Box::pin(fixture::storefront_booted(
+        builder.env("COMMERCE_MOLLIE_KEY", key),
+    ))
+    .await;
     seed_hoodie(&app).await;
     fixture::tax_zones(&app).await;
     fixture::create_shipping_methods(&app).await;
@@ -92,7 +117,13 @@ pub(crate) async fn set_price(app: &TestApp, amount: i64) {
     .await;
 }
 
-async fn post(app: &TestApp, site: &str, cookie: &str, path: &str, body: Value) -> TestResponse {
+pub(crate) async fn post(
+    app: &TestApp,
+    site: &str,
+    cookie: &str,
+    path: &str,
+    body: Value,
+) -> TestResponse {
     app.request("POST", &format!("/commerce/{site}/{path}"))
         .host(&host(app, site))
         .header("cookie", cookie)
@@ -162,22 +193,22 @@ pub(crate) async fn placed(app: &TestApp, quantity: i64) -> Value {
     order(app, result["number"].as_str().expect("order number")).await
 }
 
-fn confirmation(checked: &Value) -> &str {
+pub(crate) fn confirmation(checked: &Value) -> &str {
     checked["confirmation"].as_str().expect("confirmation")
 }
 
-async fn audit(app: &TestApp) -> Value {
+pub(crate) async fn audit(app: &TestApp) -> Value {
     app.as_user("ada")
         .read_json("audit_list", json!({}))
         .await
         .expect("audit")
 }
 
-async fn site_token(app: &TestApp, scope: Value) -> Principal {
+pub(crate) async fn site_token(app: &TestApp, scope: Value) -> Principal {
     let created = app
         .as_user("ada")
         .dispatch(CreateToken {
-            name: "Single-site staff".to_owned(),
+            name: format!("Single-site staff {scope}"),
             expires_in_days: None,
             scopes: serde_json::from_value(json!({"demo-en":scope})).expect("scope"),
         })
@@ -366,7 +397,7 @@ async fn ac_order_12_a_confirmation_expires_and_cannot_place_twice_even_concurre
     );
 }
 
-async fn follow(app: &TestApp, url: &str) -> TestResponse {
+pub(crate) async fn follow(app: &TestApp, url: &str) -> TestResponse {
     let path = url.split_once("/commerce/").expect("shop link").1;
     app.request("GET", &format!("/commerce/{path}"))
         .host(&host(app, EN))

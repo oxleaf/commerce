@@ -33,6 +33,7 @@ pub(crate) struct CheckoutInput {
     #[serde(default, deserialize_with = "text")]
     #[schemars(required)]
     pub(crate) shipping_method: String,
+    pub(crate) gateway: Option<String>,
     #[serde(default, deserialize_with = "vat_number")]
     pub(crate) vat_number: Option<String>,
 }

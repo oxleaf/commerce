@@ -2,10 +2,17 @@
 
 ## Unreleased
 
+- [Hosted payments and refunds](crates/commerce/README.md#hosted-payments-and-refunds)
+  through Mollie, with per-site gateway selection, verified notifications, retries and a
+  worklist for financial exceptions. Orders with nothing due complete without a gateway.
+  Run `migrate`, enable gateways on each selling site and run the Laravel scheduler.
+  A positive checkout total now requires an available gateway. Order managers can issue
+  full and partial refunds.
+
 - [Guest checkout and orders](crates/commerce/README.md#guest-checkout-and-orders) with
   confirmed totals, monthly order numbers, private status links and a manual VAT worklist.
   The cart stays locked until payment, cancellation or expiry. Only confirmed payment takes
-  stock. Payment provider integration and emails follow separately.
+  stock. Order emails follow separately.
 - Run `migrate` to add orders, order lines and the monthly sequence and to widen existing stock
   counts on PostgreSQL. `capabilities::ALL` includes the new site permissions
   `commerce.orders.view` and `commerce.orders.manage`.

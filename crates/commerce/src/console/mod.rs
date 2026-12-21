@@ -4,4 +4,5 @@
 mod carts_prune;
 mod exchange_rates_import;
 mod markets_prune;
+mod payments_sync;
 mod variants_sync;

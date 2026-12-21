@@ -14,6 +14,7 @@ mod cart;
 mod catalog;
 mod customers;
 mod order;
+mod payment;
 mod prices;
 mod rates;
 mod shipping;
@@ -25,6 +26,7 @@ pub(crate) use catalog::{
 };
 pub(crate) use customers::{Company, CustomerGroup};
 pub(crate) use order::{Order, OrderStatus};
+pub(crate) use payment::{PaymentAttempt, PaymentRefund};
 pub(crate) use prices::{
     CurrencyMode, Price, PriceList, PriceListCurrency, PriceListKind, PriceListMarket,
     PriceListStatus,

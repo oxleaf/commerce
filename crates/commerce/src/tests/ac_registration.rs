@@ -14,7 +14,7 @@ use crate::Commerce;
 /// The actions by wire name: struct name, the capability they need (`commerce.<needs>.manage`, or
 /// `-` for none and no transport, as for commerce's own `SyncLeafVariants`), audit code and whether
 /// they are destructive.
-const ACTIONS: [&str; 41] = [
+const ACTIONS: [&str; 50] = [
     "commerce_cart_update UpdateCart carts updated no",
     "commerce_cart_visit VisitCart - updated no",
     "commerce_carts_prune PruneCarts - commerce.carts_pruned yes",
@@ -32,16 +32,25 @@ const ACTIONS: [&str; 41] = [
     "commerce_option_create CreateOption catalog created no",
     "commerce_option_delete DeleteOption catalog commerce.option_deleted yes",
     "commerce_option_update UpdateOption catalog updated no",
-    "commerce_order_cancel CancelOrder orders commerce.order_cancelled yes",
+    "commerce_order_cancel CancelOrder orders commerce.order_cancellation yes",
+    "commerce_order_cancellation_complete CompleteOrderCancellation - commerce.order_cancelled yes",
     "commerce_order_expire ExpireOrder - commerce.order_expired yes",
     "commerce_order_fulfill FulfillOrder orders commerce.order_fulfilled no",
     "commerce_order_payment_confirm ConfirmOrderPayment - commerce.order_paid no",
     "commerce_order_place PlaceOrder orders commerce.order_placed no",
     "commerce_order_vat_review ReviewOrderVat orders commerce.order_vat_reviewed no",
+    "commerce_payment_claim ClaimPayment - commerce.payment_updated no",
+    "commerce_payment_creation_record RecordPaymentCreation - commerce.payment_updated no",
+    "commerce_payment_record RecordPayment - commerce.payment_updated no",
+    "commerce_payment_refund RefundPayment orders commerce.refund_requested yes",
+    "commerce_payment_review ReviewPayment orders commerce.payment_reviewed no",
+    "commerce_payment_start StartPayment orders commerce.payment_started no",
     "commerce_price_list_create CreatePriceList prices created no",
     "commerce_price_list_delete DeletePriceList prices commerce.price_list_deleted yes",
     "commerce_price_list_update UpdatePriceList prices updated no",
     "commerce_prices_set SetPrices prices commerce.prices_set no",
+    "commerce_refund_claim ClaimRefund - commerce.payment_updated no",
+    "commerce_refund_record RecordRefund - commerce.payment_updated no",
     "commerce_shipping_method_create CreateShippingMethod shipping created no",
     "commerce_shipping_method_delete DeleteShippingMethod shipping commerce.shipping_method_deleted yes",
     "commerce_shipping_method_update UpdateShippingMethod shipping updated no",
@@ -115,6 +124,8 @@ fn reads() -> Value {
         read("commerce_option_list", catalog.clone()),
         read("commerce_order_get", json!(["commerce.orders.view"])),
         read("commerce_order_list", json!(["commerce.orders.view"])),
+        read("commerce_payment_get", json!(["commerce.orders.view"])),
+        read("commerce_payment_list", json!(["commerce.orders.view"])),
         read("commerce_price_list_get", prices.clone()),
         read("commerce_price_list_list", prices.clone()),
         read("commerce_price_list_prices", prices.clone()),
@@ -218,10 +229,12 @@ async fn ac_creg_01_extension_list_shows_what_commerce_registers() {
                 "commerce_order_lines",
                 "commerce_order_sequences",
                 "commerce_orders",
+                "commerce_payments",
                 "commerce_price_list_currencies",
                 "commerce_price_list_markets",
                 "commerce_price_lists",
                 "commerce_prices",
+                "commerce_refunds",
                 "commerce_shipping_free_from",
                 "commerce_shipping_method_countries",
                 "commerce_shipping_methods",
@@ -403,6 +416,7 @@ async fn assert_commerce_transports(app: &TestApp, secret: &str) {
             "commerce_markets_prune",
             "commerce_option_delete",
             "commerce_order_cancel",
+            "commerce_payment_refund",
             "commerce_price_list_delete",
             "commerce_shipping_method_delete",
             "commerce_tax_rate_delete",
@@ -417,6 +431,12 @@ async fn assert_commerce_transports(app: &TestApp, secret: &str) {
                 | "commerce_carts_prune"
                 | "commerce_order_expire"
                 | "commerce_order_payment_confirm"
+                | "commerce_order_cancellation_complete"
+                | "commerce_payment_claim"
+                | "commerce_payment_creation_record"
+                | "commerce_payment_record"
+                | "commerce_refund_claim"
+                | "commerce_refund_record"
         )),
         "{tools:?}"
     );

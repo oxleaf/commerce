@@ -42,13 +42,19 @@ use crate::ops::audit::{
     VARIANT_ARCHIVED, VARIANT_UNARCHIVED,
 };
 use crate::ops::audit::{
-    ORDER_CANCELLED, ORDER_EXPIRED, ORDER_FULFILLED, ORDER_PAID, ORDER_PLACED, ORDER_VAT_REVIEWED,
+    ORDER_CANCELLATION, ORDER_CANCELLED, ORDER_EXPIRED, ORDER_FULFILLED, ORDER_PAID, ORDER_PLACED,
+    ORDER_VAT_REVIEWED, PAYMENT_REVIEWED, PAYMENT_STARTED, PAYMENT_UPDATED, REFUND_REQUESTED,
 };
 use crate::orders::checkout::PlaceOrder;
 use crate::orders::lifecycle::{
-    CancelOrder, ConfirmOrderPayment, ExpireOrder, FulfillOrder, ReviewOrderVat,
+    CancelOrder, CompleteOrderCancellation, ConfirmOrderPayment, ExpireOrder, FulfillOrder,
+    ReviewOrderVat,
 };
 use crate::orders::reads::OrderSummary;
+use crate::payments::reads::{PaymentSummary, ReviewPayment};
+use crate::payments::refunds::{ClaimRefund, RecordRefund, RefundPayment, RefundView};
+use crate::payments::start::{ClaimPayment, RecordPaymentCreation, StartPayment};
+use crate::payments::sync::RecordPayment;
 use crate::prices::PriceListView;
 use crate::prices::lists::{CreatePriceList, DeletePriceList, UpdatePriceList};
 use crate::prices::prune::{PruneMarkets, PrunedMarkets};
@@ -102,6 +108,15 @@ pub(crate) fn register(ext: &mut ExtensionBuilder) {
         .action::<ReviewOrderVat>()
         .action::<ConfirmOrderPayment>()
         .action::<ExpireOrder>()
+        .action::<CompleteOrderCancellation>()
+        .action::<ClaimPayment>()
+        .action::<RecordPaymentCreation>()
+        .action::<RecordPayment>()
+        .action::<RefundPayment>()
+        .action::<ClaimRefund>()
+        .action::<RecordRefund>()
+        .action::<ReviewPayment>()
+        .action::<StartPayment>()
         .action::<VisitCart>()
         .action::<UpdateCart>()
         .action::<PruneCarts>()
@@ -624,10 +639,10 @@ action!(
 
 action!(
     CancelOrder -> OrderSummary, "commerce_order_cancel",
-    audit_code: ORDER_CANCELLED,
+    audit_code: ORDER_CANCELLATION,
     event: "OrderCancelled",
     "Cancel an order",
-    "Cancel an unpaid order and discard its locked cart.",
+    "Cancel an unpaid order once its provider payment is safely closed.",
     needs: crate::capabilities::ORDERS_MANAGE,
     destructive: true,
     authorize: |input,cx| crate::orders::manage(cx,input.order).await
@@ -698,6 +713,87 @@ macro_rules! internal_action {
         }
     };
 }
+
+internal_action!(
+    CompleteOrderCancellation -> OrderSummary, "commerce_order_cancellation_complete", ORDER_CANCELLED,
+    "OrderCancelled", "Complete order cancellation",
+    "Close an order once the provider has confirmed it was not paid.",
+    destructive: true
+);
+
+internal_action!(
+    ClaimPayment -> Option<i64>, "commerce_payment_claim", PAYMENT_UPDATED,
+    "PaymentUpdated", "Claim a payment request",
+    "Claim a committed request for submission to its provider.",
+    destructive: false
+);
+
+internal_action!(
+    RecordPaymentCreation -> (), "commerce_payment_creation_record", PAYMENT_UPDATED,
+    "PaymentUpdated", "Record payment creation",
+    "Record the provider's response to a single attempt.",
+    destructive: false
+);
+
+internal_action!(
+    RecordPayment -> bool, "commerce_payment_record", PAYMENT_UPDATED,
+    "PaymentUpdated", "Update a payment",
+    "Record a verified provider observation and its refund history.",
+    destructive: false
+);
+
+action!(
+    RefundPayment -> RefundView, "commerce_payment_refund",
+    audit_code: REFUND_REQUESTED,
+    event: "PaymentUpdated",
+    "Request a refund",
+    "Reserve all or part of the refundable balance for return to the customer.",
+    needs: crate::capabilities::ORDERS_MANAGE,
+    destructive: true,
+    authorize: |input, cx| crate::payments::manage(cx, input.payment).await
+);
+
+internal_action!(
+    ClaimRefund -> bool, "commerce_refund_claim", PAYMENT_UPDATED,
+    "PaymentUpdated", "Claim a refund request",
+    "Recheck and claim a reserved refund before submission.",
+    destructive: false
+);
+
+internal_action!(
+    RecordRefund -> (), "commerce_refund_record", PAYMENT_UPDATED,
+    "PaymentUpdated", "Record a refund",
+    "Record a refund result without changing order totals or inventory.",
+    destructive: false
+);
+
+action!(
+    ReviewPayment -> PaymentSummary, "commerce_payment_review",
+    audit_code: PAYMENT_REVIEWED,
+    event: "PaymentUpdated",
+    "Review a payment",
+    "Record a review of a financial exception without moving money.",
+    needs: crate::capabilities::ORDERS_MANAGE,
+    destructive: false,
+    authorize: |input, cx| crate::payments::manage(cx, input.payment).await
+);
+
+action!(
+    StartPayment -> PaymentSummary, "commerce_payment_start",
+    audit_code: PAYMENT_STARTED,
+    event: "PaymentUpdated",
+    "Start a payment",
+    "Start or resume payment of the original order total.",
+    needs: crate::capabilities::ORDERS_MANAGE,
+    destructive: false,
+    authorize: |input, cx| {
+        if input.guest && is_commerce(cx.principal()) {
+            Ok(())
+        } else {
+            crate::orders::manage(cx, input.order).await
+        }
+    }
+);
 
 internal_action!(
     ConfirmOrderPayment -> OrderSummary, "commerce_order_payment_confirm", ORDER_PAID,

@@ -3,7 +3,6 @@
 use std::time::Duration;
 
 use oxleaf::ErrorKind;
-use oxleaf::action::Principal;
 use oxleaf::testing::TestApp;
 use serde_json::{Value, json};
 
@@ -13,7 +12,6 @@ use super::ac_orders::{
     shop_configure,
 };
 use super::fixture;
-use crate::Commerce;
 
 const SITE: &str = "demo-en";
 
@@ -313,13 +311,7 @@ async fn ac_order_23_an_awaiting_order_locks_the_cart_until_payment() {
     assert_eq!(cart(&app, &cookie).await, original);
     let number = receipt["number"].as_str().expect("number");
     let pending = order(&app, number).await;
-    app.as_principal(Principal::extension::<Commerce>())
-        .dispatch_json(
-            "commerce_order_payment_confirm",
-            json!({"order":pending["id"]}),
-        )
-        .await
-        .expect("payment confirmation");
+    super::order_lifecycle::paid(&app, &pending).await;
     assert_eq!(rows(&app, "commerce_carts").await, 0);
     assert_eq!(rows(&app, "commerce_cart_lines").await, 0);
     assert_eq!(cart(&app, &cookie).await["lines"], json!([]));

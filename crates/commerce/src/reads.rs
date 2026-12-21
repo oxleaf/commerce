@@ -35,6 +35,7 @@ use crate::markets::{CommerceSettings, MarketList, MarketListView};
 use crate::ops::{OpCx, errors};
 use crate::orders::checkout::{CheckoutReview, Reviewed};
 use crate::orders::reads::{OrderDetail, OrderGet, OrderList, OrderSummary};
+use crate::payments::reads::{PaymentDetail, PaymentGet, PaymentList, PaymentSummary};
 use crate::prices::PriceListView;
 use crate::prices::reads::{PriceListGet, PriceListList, PriceListPrices, PriceView};
 use crate::prices::resolve::{PriceResolve, configured_market};
@@ -72,7 +73,9 @@ pub(crate) fn register(ext: &mut ExtensionBuilder) {
         .read::<CartGet>()
         .read::<CheckoutReview>()
         .read::<OrderList>()
-        .read::<OrderGet>();
+        .read::<OrderGet>()
+        .read::<PaymentList>()
+        .read::<PaymentGet>();
 }
 
 /// The permission of `capability`, for a read's `needs`.
@@ -112,6 +115,24 @@ macro_rules! read {
         }
     };
 }
+
+read!(
+    PaymentList -> Page<PaymentSummary>,
+    "commerce_payment_list",
+    "List payments",
+    "List payment attempts or outstanding financial exceptions on authorized sites.",
+    needs: [crate::capabilities::ORDERS_VIEW],
+    |read, cx| { read.run(cx).await }
+);
+
+read!(
+    PaymentGet -> PaymentDetail,
+    "commerce_payment_get",
+    "Inspect a payment",
+    "Show the attempt, refundable balance and refund history of a payment.",
+    needs: [crate::capabilities::ORDERS_VIEW],
+    |read, cx| { read.run(cx).await }
+);
 
 read!(
     CheckoutReview -> Reviewed,
