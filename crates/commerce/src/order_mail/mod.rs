@@ -255,6 +255,7 @@ pub(crate) async fn content(
     order: &Order,
     kind: MailKind,
     settings: &CommerceSettings,
+    combined: bool,
 ) -> Result<MailContent, Error> {
     let site = crate::cart::reads::site(&order.site).await?;
     let now = oxleaf::clock::now();
@@ -270,7 +271,7 @@ pub(crate) async fn content(
         link,
         action,
     };
-    Ok(settings.render_mail(&order.site, &data))
+    Ok(settings.render_mail(&order.site, &data, combined))
 }
 
 pub(crate) async fn dispatch<A: Action>(action: A) -> Result<A::Output, Error> {

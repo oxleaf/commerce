@@ -7,7 +7,7 @@ use oxleaf::testing::{HtmlPage, TestApp};
 use serde_json::json;
 
 use super::ac_orders::{EN, NL, ok};
-use super::mail::{custom, shop};
+use super::mail::{custom, fail_payment, shop};
 use super::payment::{Guest, MollieFake, guest, paid, start, webhook};
 use crate::markets::CommerceSettings;
 use crate::models::Order;
@@ -76,7 +76,7 @@ async fn ac_mail_06_both_messages_use_the_purchase_locale_even_if_the_site_langu
         locale.clone_into(&mut order.locale);
         for (kind, prefix) in [(MailKind::Placed, overview), (MailKind::Paid, receipt)] {
             let content = app
-                .scope(async || order_mail::content(order, kind, &settings).await)
+                .scope(async || order_mail::content(order, kind, &settings, false).await)
                 .await
                 .unwrap();
             assert_eq!(content.subject, format!("{prefix} {}", order.number));
@@ -188,6 +188,7 @@ async fn ac_mail_08_both_formats_preserve_amounts_status_and_link_and_keep_marku
                 action: PaymentAction::Pay,
                 link: Some(link.to_owned()),
             },
+            false,
         );
 
         let page = HtmlPage::parse(&content.html);
@@ -252,11 +253,18 @@ async fn ac_mail_10_each_site_can_replace_each_message_but_cannot_choose_the_rec
     })
     .await;
     let inbox = app.scope(async || mail::fake()).await;
-    let english = paid(&app, &mollie).await;
+    let english = guest(&app, EN).await;
+    fail_payment(&app, &mollie, &english).await;
+    ok(&start(&app, &english.link, json!({})).await);
+    mollie.status(&mollie.id(), "paid");
+    assert_eq!(
+        webhook(&app, &mollie.attempt(), &mollie.id()).await.status,
+        200
+    );
     let dutch = dutch_purchase(&app, &mollie).await;
 
     let sent = inbox.sent::<Message>();
-    assert_eq!(sent.len(), 4);
+    assert_eq!(sent.len(), 3);
     for email in &sent {
         assert_eq!(email.to().len(), 1);
         assert!(email.has_to("guest@example.test"));
@@ -270,14 +278,37 @@ async fn ac_mail_10_each_site_can_replace_each_message_but_cannot_choose_the_rec
     }
     let number = dutch.number;
     assert_eq!(sent[2].subject(), format!("Bestelling {number}"));
-    assert_eq!(
-        sent[3].subject(),
-        format!("Betaling ontvangen voor bestelling {number}")
-    );
+    assert!(sent[2].text().unwrap().contains("Betaald"));
     for email in &sent[2..] {
         assert!(email.text().unwrap().contains("EUR 24,90"));
         assert!(email.html().unwrap().contains("EUR 24,90"));
     }
+}
+
+#[laravel::test]
+async fn immediate_settlement_uses_the_sites_overview_override_with_no_payment_action() {
+    let (app, mollie) = custom(|c| {
+        c.order_mail_view(EN, MailKind::Placed, |data| {
+            assert_eq!(data.kind, MailKind::Placed);
+            assert_eq!(data.order.status, "paid");
+            assert_eq!(data.action, PaymentAction::None);
+            assert_eq!(data.order.lines[0].sku, "HO-RED");
+            assert!(data.link.is_some());
+            MailContent {
+                subject: format!("Paid order {}", data.order.number),
+                text: data.order.total.clone(),
+                html: format!("<p>{}</p>", data.order.total),
+            }
+        });
+    })
+    .await;
+    let buyer = paid(&app, &mollie).await;
+    let messages = app.mailbox();
+    assert_eq!(messages.len(), 1);
+    assert_eq!(
+        messages[0].subject,
+        format!("Paid order {}", buyer.order["number"].as_str().unwrap())
+    );
 }
 
 #[laravel::test]
@@ -293,7 +324,7 @@ async fn an_in_flight_payment_or_missing_link_never_invites_another_payment() {
         action: PaymentAction::Wait,
     };
 
-    let waiting = settings.render_mail(EN, &data);
+    let waiting = settings.render_mail(EN, &data, false);
     for body in [&waiting.text, &visible(&waiting)] {
         assert!(body.contains("Payment processing"));
         assert!(body.contains("View order"));
@@ -301,7 +332,7 @@ async fn an_in_flight_payment_or_missing_link_never_invites_another_payment() {
     }
     data.link = None;
     data.action = PaymentAction::Pay;
-    let expired = settings.render_mail(EN, &data);
+    let expired = settings.render_mail(EN, &data, false);
     assert_eq!(HtmlPage::parse(&expired.html).all("a").len(), 0);
     for body in [&expired.text, &visible(&expired)] {
         assert!(!body.contains("Continue payment"));

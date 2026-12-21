@@ -325,6 +325,7 @@ async fn apply(
         .version(version)
         .await
         .map_err(db_failed)?;
+    crate::order_mail::delivery::attempt_ended(cx, order, attempt).await?;
     Ok(true)
 }
 

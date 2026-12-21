@@ -11,12 +11,15 @@ use laravel::time::Timestamp;
 use oxleaf::Error;
 use tracing::instrument::WithSubscriber;
 
-use super::{ClaimOrderMail, FinishOrderMail, HandOff, kind, skip_reason};
+use super::{
+    ClaimOrderMail, FinishOrderMail, HandOff, automatic_overview, kind, management, skip_reason,
+};
 use crate::catalog::db_failed;
-use crate::models::OrderMail;
+use crate::models::{OrderMail, OrderStatus};
 use crate::ops::errors;
 use crate::order_mail::{content, dispatch};
 use crate::orders::{self, input::CheckoutInput};
+use crate::payments;
 
 #[derive(Queueable)]
 pub(crate) struct SendOrderMail {
@@ -37,29 +40,32 @@ impl SendOrderMail {
 
     async fn handle(self) -> laravel::Result<()> {
         let delivery = self.delivery;
-        let Some(attempt) = dispatch(ClaimOrderMail { delivery })
+        while let Some(attempt) = dispatch(ClaimOrderMail { delivery })
             .await
             .map_err(|_| failed())?
-        else {
-            return Ok(());
-        };
-
-        // A timeout must leave time for the worker to save the outcome before Laravel
-        // cancels the whole job. Only this fixed error ever reaches the queue.
-        let result =
-            match laravel::task::timeout(Duration::from_secs(30), send(delivery, attempt)).await {
+        {
+            // Leave time for recording the result before the queue cancels the job.
+            let result = match laravel::task::timeout(
+                Duration::from_secs(30),
+                send(delivery, attempt),
+            )
+            .await
+            {
                 Ok(Ok(result)) => result,
                 _ => HandOff::Failed,
             };
-        dispatch(FinishOrderMail {
-            delivery,
-            attempt,
-            result: Some(result),
-        })
-        .await
-        .map_err(|_| failed())?;
-        if matches!(result, HandOff::Failed) {
-            return Err(failed());
+            dispatch(FinishOrderMail {
+                delivery,
+                attempt,
+                result: Some(result),
+            })
+            .await
+            .map_err(|_| failed())?;
+            match result {
+                HandOff::Recheck => {}
+                HandOff::Failed => return Err(failed()),
+                _ => break,
+            }
         }
         Ok(())
     }
@@ -67,6 +73,23 @@ impl SendOrderMail {
 
 fn failed() -> laravel::Error {
     laravel::Error::msg("Order email delivery failed.")
+}
+
+// Cancellation and starting a new attempt both lock the order. Decide on the
+// invitation under that same lock, then release it before calling the transport.
+async fn still_payable(order_id: Uuid) -> Result<bool, Error> {
+    laravel::db::transaction(async |_| {
+        let current = payments::locked_order(order_id)
+            .await
+            .map_err(Error::into_http)?;
+        Ok(payments::start::payable(&current, oxleaf::clock::now())
+            && payments::active(order_id)
+                .await
+                .map_err(Error::into_http)?
+                .is_none())
+    })
+    .await
+    .map_err(db_failed)
 }
 
 async fn send(delivery: Uuid, attempt: i64) -> Result<HandOff, Error> {
@@ -86,7 +109,8 @@ async fn send(delivery: Uuid, attempt: i64) -> Result<HandOff, Error> {
     if let Some(reason) = skip_reason(&order, kind, mail.request_id.is_none(), &settings) {
         return Ok(HandOff::Skipped(reason));
     }
-    let body = content(&order, kind, &settings).await?;
+    let combined = automatic_overview(&mail) && management::settled(&order);
+    let body = content(&order, kind, &settings, combined).await?;
     let recipient = laravel::crypt::decrypt::<CheckoutInput>(&order.customer)
         .map_err(|_| errors::unavailable("The order recipient is unavailable."))?
         .email;
@@ -94,6 +118,12 @@ async fn send(delivery: Uuid, attempt: i64) -> Result<HandOff, Error> {
         .subject(body.subject)
         .html(body.html)
         .text(body.text);
+    if automatic_overview(&mail)
+        && order.status == OrderStatus::AwaitingPayment
+        && !Box::pin(still_payable(order.id)).await?
+    {
+        return Ok(HandOff::Recheck);
+    }
     if mail
         .next_attempt_at
         .is_none_or(|lease| lease <= oxleaf::clock::now())
@@ -108,10 +138,12 @@ async fn send(delivery: Uuid, attempt: i64) -> Result<HandOff, Error> {
         .into_future()
         .with_subscriber(tracing::Dispatch::none())
         .await;
-    Ok(if sent.is_ok() {
-        HandOff::Sent
-    } else {
+    Ok(if sent.is_err() {
         HandOff::Failed
+    } else if combined {
+        HandOff::PaidOverview
+    } else {
+        HandOff::Sent
     })
 }
 

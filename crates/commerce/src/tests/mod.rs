@@ -26,6 +26,7 @@ mod mail_facts;
 mod mail_management;
 mod mail_page;
 mod mail_templates;
+mod mail_upgrade;
 mod models;
 mod ops;
 mod order_input;

@@ -10,7 +10,7 @@ use oxleaf::testing::{HtmlPage, TestApp};
 use serde_json::{Value, json};
 
 use super::ac_orders::{EN, NL, audit, follow, input, set_price};
-use super::mail::{deliveries, shop};
+use super::mail::{deliveries, fail_payment, shop};
 use super::payment::{Guest, current, guest, guest_with, paid, sync};
 
 const LIST: &str = "commerce_order_mail_list";
@@ -44,8 +44,10 @@ async fn ac_mail_20_history_and_resends_require_separate_permissions_on_the_orde
     let (app, fake) = shop().await;
     let en = guest(&app, EN).await;
     let nl = guest(&app, NL).await;
+    assert_eq!(fake.http.sent().len(), 2);
+    fail_payment(&app, &fake, &en).await;
+    fail_payment(&app, &fake, &nl).await;
     let checkout_requests = fake.http.sent().len();
-    assert_eq!(checkout_requests, 2);
     let viewer = staff(&app, json!(["view"])).await;
     let editor = staff(&app, json!(["view", "edit"])).await;
     let history = tool(&app, &viewer, LIST, json!({"order":en.order["id"]})).await;
@@ -156,6 +158,27 @@ async fn check_commands(app: &TestApp, buyer: &Guest) {
     }
     assert_eq!(app.mailbox().len(), 4);
     assert_eq!(deliveries(app, buyer).await.len(), 3);
+}
+
+#[laravel::test]
+async fn an_explicit_resend_does_not_depend_on_or_release_the_automatic_overview() {
+    let (app, _fake) = shop().await;
+    let buyer = guest(&app, EN).await;
+    let input = request(&buyer, "placed");
+    let admin = app.as_user("ada");
+    for _ in 0..2 {
+        admin.dispatch_json(RESEND, input.clone()).await.unwrap();
+    }
+    app.clock().advance(Duration::from_hours(2));
+    super::mail_delivery::recover(&app).await;
+    let sent = app.mailbox();
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0].text.contains("Continue payment"));
+    assert_eq!(sent[0].to, "guest@example.test");
+    let history = deliveries(&app, &buyer).await;
+    let automatic = history.iter().find(|row| row["manual"] == false).unwrap();
+    assert_eq!(automatic["reason"], "awaiting_payment");
+    assert_eq!(automatic["attempts"], 0);
 }
 
 #[laravel::test]

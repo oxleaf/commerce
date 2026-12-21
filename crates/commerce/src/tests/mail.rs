@@ -6,12 +6,19 @@ use oxleaf::testing::{TestApp, TestResponse};
 use serde_json::{Value, json};
 
 use super::ac_cart::{host, managed};
-use super::ac_orders::{EN, NL, add, boot_shop, input, shop_builder};
+use super::ac_orders::{EN, NL, add, boot_shop, input, ok, shop_builder};
 use super::payment::{self, Guest, MollieFake, guest};
 use crate::CommerceBuilder;
 
 pub(super) async fn shop() -> (TestApp, MollieFake) {
     custom(|_| {}).await
+}
+
+pub(super) async fn fail_payment(app: &TestApp, fake: &MollieFake, buyer: &Guest) {
+    ok(&payment::start(app, &buyer.link, json!({})).await);
+    fake.status(&fake.id(), "failed");
+    let response = payment::webhook(app, &fake.attempt(), &fake.id()).await;
+    assert_eq!(response.status, 200);
 }
 
 pub(super) async fn custom(extra: impl FnOnce(&mut CommerceBuilder)) -> (TestApp, MollieFake) {
@@ -73,6 +80,7 @@ pub(super) async fn page(app: &TestApp, guest: &Guest) -> TestResponse {
 async fn ac_mail_12_a_private_status_page_expires_on_the_original_order_deadline() {
     let (app, fake) = shop().await;
     let buyer = guest(&app, EN).await;
+    fail_payment(&app, &fake, &buyer).await;
     let link = app.mailbox()[0].links[0].clone();
     let sent = fake.http.sent().len();
     let valid = get(&app, &link, EN).await;
@@ -113,6 +121,9 @@ async fn two_links_on_the_same_site_cannot_select_each_others_order() {
     let (app, fake) = shop().await;
     let a = guest(&app, EN).await;
     let b = guest(&app, EN).await;
+    fail_payment(&app, &fake, &a).await;
+    fail_payment(&app, &fake, &b).await;
+    let requests = fake.http.sent().len();
     let sent = app.mailbox();
     assert_eq!(sent.len(), 2);
     for (index, own, other) in [(0, &a, &b), (1, &b, &a)] {
@@ -137,7 +148,7 @@ async fn two_links_on_the_same_site_cannot_select_each_others_order() {
             assert!(!response.text().contains(other_id));
         }
     }
-    assert_eq!(fake.creates().len(), 0);
+    fake.http.assert_sent_count(requests);
 }
 
 #[laravel::test]
@@ -181,7 +192,9 @@ async fn ac_mail_22_a_staff_order_and_its_receipt_use_the_order_site_even_outsid
         200
     );
     let messages = app.mailbox();
-    assert_eq!(messages.len(), 2);
+    assert_eq!(messages.len(), 1);
+    assert!(messages[0].text.contains("Betaald"));
+    assert!(messages[0].text.contains("HO-RED"));
     for message in messages {
         let link = &message.links[0];
         assert!(link.starts_with("http://nl.localhost:8000/commerce/demo-nl/"));

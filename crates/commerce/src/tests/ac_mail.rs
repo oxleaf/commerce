@@ -10,7 +10,7 @@ use serde_json::json;
 
 use super::ac_cart::rows;
 use super::ac_orders::{EN, NL, add, confirmation, follow, input, ok, place, review, set_price};
-use super::mail::{custom, deliveries, shop};
+use super::mail::{custom, deliveries, fail_payment, shop};
 use super::mail_delivery::recover;
 use super::payment::{
     Guest, MollieFake, current, detail, guest, guest_with, opened, paid, start, sync, webhook,
@@ -18,14 +18,231 @@ use super::payment::{
 use crate::order_mail::MailKind;
 
 #[laravel::test]
-async fn ac_mail_01_placement_sends_one_overview_to_the_original_buyer() {
-    let (app, _mollie) = shop().await;
+async fn ac_mail_23_immediate_payment_sends_one_complete_paid_overview() {
+    let (app, mollie) = shop().await;
+    let mail = app.scope(async || mail::fake()).await;
+    let buyer = guest(&app, NL).await;
+    ok(&start(&app, &buyer.link, json!({})).await);
+    mail.assert_nothing_sent();
+    notify(&app, &mollie, "paid").await;
+    let messages = mail.sent::<Message>();
+    assert_eq!(messages.len(), 1);
+    let overview = &messages[0];
+    assert_eq!(overview.subject(), format!("Bestelling {}", number(&buyer)));
+    assert_message(&app, &buyer, overview).await;
+    for body in bodies(overview) {
+        for expected in [
+            "Betaald",
+            "1 × Trui",
+            "HO-RED",
+            "EUR 19,95",
+            "PostNL",
+            "EUR 4,95",
+            "EUR 4,32",
+            "EUR 24,90",
+            "Bekijk bestelling",
+        ] {
+            assert!(body.contains(expected), "missing {expected}");
+        }
+        assert!(!body.contains("Verder met betalen"));
+        assert!(!body.contains("Wacht op betaling"));
+    }
+    notify(&app, &mollie, "paid").await;
+    app.clock().advance(Duration::from_secs(120));
+    recover(&app).await;
+    mail.assert_sent_times::<Message>(1);
+}
+
+#[laravel::test]
+async fn ac_mail_24_an_abandoned_checkout_never_releases_an_overview() {
+    let (app, _fake) = shop().await;
+    let buyer = guest(&app, EN).await;
+    assert_eq!(app.mailbox().len(), 0);
+    for seconds in [119, 1, 3600, 86400] {
+        app.clock().advance(Duration::from_secs(seconds));
+        sync(&app).await;
+        recover(&app).await;
+        assert_eq!(app.mailbox().len(), 0);
+        assert_eq!(deliveries(&app, &buyer).await[0]["attempts"], 0);
+    }
+    assert_eq!(current(&app, &buyer).await["status"], "expired");
+    assert_eq!(deliveries(&app, &buyer).await[0]["status"], "skipped");
+}
+
+#[laravel::test]
+async fn ac_mail_25_failure_releases_one_overview_and_retry_sends_only_a_receipt() {
+    let (app, mollie) = shop().await;
+    let buyer = opened(&app).await;
+    assert_eq!(app.mailbox().len(), 0);
+    notify(&app, &mollie, "failed").await;
+    let sent = app.mailbox();
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0].text.contains("Continue payment"));
+    assert!(sent[0].text.contains("HO-RED"));
+    notify(&app, &mollie, "failed").await;
+    ok(&start(&app, &buyer.link, json!({})).await);
+    notify(&app, &mollie, "paid").await;
+    app.clock().advance(Duration::from_secs(120));
+    recover(&app).await;
+    let after = app.mailbox();
+    assert_eq!(after.len(), 2);
+    assert_eq!(after[0], sent[0]);
+    assert_eq!(
+        after[1].subject,
+        format!("Payment received for order {}", number(&buyer))
+    );
+    assert!(!after[1].text.contains("HO-RED"));
+}
+
+#[laravel::test]
+async fn ac_mail_26_ended_attempts_only_release_an_overview_for_a_payable_order() {
+    let (app, mollie) = shop().await;
+    for (index, status) in ["failed", "canceled", "expired"].into_iter().enumerate() {
+        let buyer = opened(&app).await;
+        assert_eq!(app.mailbox().len(), index);
+        notify(&app, &mollie, status).await;
+        assert_eq!(app.mailbox().len(), index + 1);
+        let message = &app.mailbox()[index];
+        assert!(message.text.contains("Continue payment"));
+        assert!(message.text.contains(number(&buyer)));
+        ok(&start(&app, &buyer.link, json!({})).await);
+        notify(&app, &mollie, status).await;
+        recover(&app).await;
+        assert_eq!(app.mailbox().len(), index + 1);
+    }
+
+    let closed = opened(&app).await;
+    transition(&app, &closed, "commerce_order_cancel").await;
+    sync(&app).await;
+    assert_eq!(current(&app, &closed).await["status"], "cancelled");
+    let late = opened(&app).await;
+    app.clock().advance(Duration::from_hours(24));
+    notify(&app, &mollie, "expired").await;
+    sync(&app).await;
+    recover(&app).await;
+    assert_eq!(current(&app, &late).await["status"], "expired");
+    assert_eq!(app.mailbox().len(), 3);
+}
+
+#[laravel::test]
+async fn ac_mail_27_nonterminal_attempts_wait_for_the_verified_outcome() {
+    let (app, mollie) = shop().await;
+    let buyer = opened(&app).await;
+    for status in ["open", "pending", "authorized"] {
+        notify(&app, &mollie, status).await;
+        app.clock().advance(Duration::from_mins(5));
+        recover(&app).await;
+        assert_eq!(app.mailbox().len(), 0);
+        assert_eq!(deliveries(&app, &buyer).await[0]["attempts"], 0);
+    }
+    notify(&app, &mollie, "paid").await;
+    assert_eq!(app.mailbox().len(), 1);
+    assert!(app.mailbox()[0].text.contains("Paid"));
+}
+
+#[laravel::test]
+async fn rejection_on_creation_releases_the_overview_without_a_webhook() {
+    use laravel::http::client;
+    let (app, mollie) = shop().await;
+    let buyer = guest(&app, EN).await;
+    drop(mollie);
+    let rejected = app
+        .scope(async || {
+            client::fake()
+                .with(
+                    "api.mollie.com/v2/methods*",
+                    json!({"_embedded":{"methods":[{"id":"ideal"}]}}),
+                )
+                .with("api.mollie.com/v2/payments", 422)
+                .prevent_stray_requests()
+        })
+        .await;
+    assert_eq!(
+        ok(&start(&app, &buyer.link, json!({})).await)["status"],
+        "failed"
+    );
+    rejected.assert_sent_count(2);
+    let sent = app.mailbox();
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0].text.contains("Continue payment"));
+    assert!(sent[0].text.contains(number(&buyer)));
+}
+
+#[laravel::test]
+async fn uncertain_creation_and_an_unverified_paid_response_both_stay_silent() {
+    let (app, mollie) = shop().await;
+    let buyer = guest(&app, EN).await;
+    mollie.fail_create();
+    assert_eq!(
+        ok(&start(&app, &buyer.link, json!({})).await)["status"],
+        "uncertain"
+    );
+    recover(&app).await;
+    assert_eq!(app.mailbox().len(), 0);
+    mollie.status(&mollie.id(), "paid");
+    app.clock().advance(Duration::from_mins(5));
+    sync(&app).await;
+    assert_eq!(
+        detail(&app, &mollie.attempt()).await["attention"],
+        "awaiting_webhook"
+    );
+    recover(&app).await;
+    assert_eq!(app.mailbox().len(), 0);
+    notify(&app, &mollie, "paid").await;
+    let mails = app.mailbox();
+    assert_eq!(mails.len(), 1);
+    assert!(mails[0].text.contains("Paid"));
+    assert!(mails[0].text.contains("HO-RED"));
+}
+
+#[laravel::test]
+async fn ac_mail_28_a_late_job_waits_for_a_new_attempt_and_combines_the_payment() {
+    let (app, mollie) = shop().await;
+    let queue = app.scope(async || laravel::queue::fake()).await;
+    let buyer = opened(&app).await;
+    notify(&app, &mollie, "failed").await;
+    ok(&start(&app, &buyer.link, json!({})).await);
+    drop(queue);
+    recover(&app).await;
+    assert_eq!(app.mailbox().len(), 0);
+    notify(&app, &mollie, "paid").await;
+    recover(&app).await;
+    let sent = app.mailbox();
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0].text.contains("HO-RED"));
+    assert!(sent[0].text.contains("Paid"));
+    assert!(!sent[0].text.contains("Continue payment"));
+}
+
+#[laravel::test]
+async fn disabling_both_messages_leaves_no_automatic_delivery() {
+    let (app, mollie) = custom(|c| {
+        c.order_mail_enabled(EN, MailKind::Placed, false)
+            .order_mail_enabled(EN, MailKind::Paid, false);
+    })
+    .await;
+    let buyer = paid(&app, &mollie).await;
+    recover(&app).await;
+    assert_eq!(app.mailbox().len(), 0);
+    let rows = deliveries(&app, &buyer).await;
+    assert_eq!(rows.len(), 2);
+    assert!(
+        rows.iter()
+            .all(|row| row["status"] == "skipped" && row["reason"] == "disabled")
+    );
+}
+
+#[laravel::test]
+async fn ac_mail_01_an_unsuccessful_attempt_sends_one_overview_to_the_original_buyer() {
+    let (app, mollie) = shop().await;
     let mail = app.scope(async || mail::fake()).await;
     let mut details = input();
     details["email"] = json!("buyer@example.test");
     let buyer = guest_with(&app, NL, details).await;
     assert_eq!(buyer.order["email"], "buyer@example.test");
     assert_eq!(buyer.order["status"], "awaiting_payment");
+    mail.assert_nothing_sent();
+    fail_payment(&app, &mollie, &buyer).await;
     let sent = mail.sent::<Message>();
     assert_eq!(sent.len(), 1);
     let overview = &sent[0];
@@ -55,11 +272,13 @@ async fn ac_mail_01_placement_sends_one_overview_to_the_original_buyer() {
 }
 
 #[laravel::test]
-async fn ac_mail_02_verified_payment_sends_only_a_short_receipt() {
+async fn ac_mail_02_verified_payment_after_an_overview_sends_only_a_short_receipt() {
     let (app, mollie) = shop().await;
     let mail = app.scope(async || mail::fake()).await;
     let buyer = opened(&app).await;
+    notify(&app, &mollie, "failed").await;
     mail.assert_sent_times::<Message>(1);
+    ok(&start(&app, &buyer.link, json!({})).await);
     notify(&app, &mollie, "paid").await;
     assert_eq!(current(&app, &buyer).await["status"], "paid");
     let sent = mail.sent::<Message>();
@@ -237,26 +456,22 @@ async fn ac_mail_04_free_pickup_needs_no_payment_but_shipping_alone_does() {
     let shipping = opened(&app).await;
     assert_eq!(shipping.order["gross"], 495);
     assert_eq!(shipping.order["status"], "awaiting_payment");
-    mail.assert_sent_times::<Message>(2);
+    mail.assert_sent_times::<Message>(1);
     notify(&app, &mollie, "paid").await;
     let sent = mail.sent::<Message>();
-    assert_eq!(sent.len(), 3);
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[1].subject(), format!("Order {}", number(&shipping)));
     for body in bodies(&sent[1]) {
-        assert!(body.contains("Continue payment") && body.contains("EUR 4.95"));
+        assert!(body.contains("Paid") && body.contains("EUR 4.95"));
+        assert!(!body.contains("Continue payment"));
         assert!(!body.contains("No payment required"));
-    }
-    assert_eq!(
-        sent[2].subject(),
-        format!("Payment received for order {}", number(&shipping))
-    );
-    for body in bodies(&sent[2]) {
-        assert!(body.contains("EUR 4.95"));
     }
 }
 
 #[laravel::test]
-async fn ac_mail_05_delayed_delivery_skips_obsolete_overviews_but_keeps_receipts() {
+async fn ac_mail_05_late_workers_send_full_settled_overviews_and_skip_closed_orders() {
     let (app, mollie) = shop().await;
+    let inbox = app.scope(async || mail::fake()).await;
     let queue = app.scope(async || laravel::queue::fake()).await;
     let settled = paid(&app, &mollie).await;
     let fulfilled = paid(&app, &mollie).await;
@@ -266,10 +481,10 @@ async fn ac_mail_05_delayed_delivery_skips_obsolete_overviews_but_keeps_receipts
     let expired = guest(&app, EN).await;
     app.clock().advance(Duration::from_hours(24));
     sync(&app).await;
-    assert_eq!(app.mailbox().len(), 0);
+    inbox.assert_nothing_sent();
     drop(queue);
     recover(&app).await;
-    let sent = app.mailbox();
+    let sent = inbox.sent::<Message>();
     assert_eq!(sent.len(), 2);
     for (buyer, status) in [
         (&settled, "paid"),
@@ -280,11 +495,24 @@ async fn ac_mail_05_delayed_delivery_skips_obsolete_overviews_but_keeps_receipts
         assert_eq!(current(&app, buyer).await["status"], status);
         let history = deliveries(&app, buyer).await;
         let placed = history.iter().find(|row| row["kind"] == "placed").unwrap();
-        assert_eq!(placed["status"], "skipped");
-        assert_eq!(placed["reason"], "outdated");
         if matches!(status, "paid" | "fulfilled") {
-            let subject = format!("Payment received for order {}", number(buyer));
-            assert!(sent.iter().any(|message| message.subject == subject));
+            assert_eq!(placed["status"], "sent");
+            let subject = format!("Order {}", number(buyer));
+            let message = sent.iter().find(|mail| mail.subject() == subject).unwrap();
+            for body in bodies(message) {
+                assert!(body.contains("HO-RED"));
+                assert!(body.contains("Paid"));
+                if status == "fulfilled" {
+                    assert!(body.contains("Fulfilled"));
+                }
+                assert!(!body.contains("Continue payment"));
+            }
+            let receipt = history.iter().find(|row| row["kind"] == "paid").unwrap();
+            assert_eq!(receipt["status"], "skipped");
+            assert_eq!(receipt["reason"], "combined");
+        } else {
+            assert_eq!(placed["status"], "skipped");
+            assert_eq!(placed["reason"], "outdated");
         }
     }
 }
@@ -299,9 +527,7 @@ async fn awaiting_payment_at_the_deadline_no_longer_invites_payment() {
     drop(queue);
     recover(&app).await;
     let sent = app.mailbox();
-    assert_eq!(sent.len(), 1);
-    assert!(!sent[0].text.contains("Continue payment"));
-    assert_eq!(sent[0].links.len(), 1);
+    assert_eq!(sent.len(), 0);
 }
 
 #[laravel::test]
@@ -318,19 +544,22 @@ async fn delayed_overviews_distinguish_a_pending_payment_from_a_free_order() {
     drop(queue);
     recover(&app).await;
     let sent = app.mailbox();
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0].subject.contains(number(&free)));
+    assert!(sent[0].text.contains("Geen betaling nodig"));
+    assert!(!sent[0].text.contains("Verder met betalen"));
+    assert_eq!(sent[0].links.len(), 1);
+    app.clock().advance(Duration::from_hours(25));
+    sync(&app).await;
+    recover(&app).await;
+    assert_eq!(app.mailbox(), sent);
+    notify(&app, &mollie, "paid").await;
+    let sent = app.mailbox();
     assert_eq!(sent.len(), 2);
-    for (buyer, status, invitation) in [
-        (&waiting, "Payment processing", "Continue payment"),
-        (&free, "Geen betaling nodig", "Verder met betalen"),
-    ] {
-        let message = sent
-            .iter()
-            .find(|mail| mail.subject.contains(number(buyer)))
-            .unwrap();
-        assert!(message.text.contains(status));
-        assert!(!message.text.contains(invitation));
-        assert_eq!(message.links.len(), 1);
-    }
+    assert!(sent[1].subject.contains(number(&waiting)));
+    assert!(sent[1].text.contains("Paid"));
+    assert!(sent[1].text.contains("HO-RED"));
+    assert!(!sent[1].text.contains("Continue payment"));
 }
 
 #[laravel::test]
@@ -372,11 +601,9 @@ async fn ac_mail_09_disabling_either_kind_is_scoped_to_its_site_and_applies_to_r
         ok(&start(&app, &other.link, json!({})).await);
         notify(&app, &mollie, "paid").await;
         let sent = app.mailbox();
-        assert_eq!(sent.len(), 3);
+        assert_eq!(sent.len(), 2);
         assert_eq!(sent[1].subject, format!("Bestelling {}", number(&other)));
-        assert_eq!(
-            sent[2].subject,
-            format!("Betaling ontvangen voor bestelling {}", number(&other))
-        );
+        assert!(sent[1].text.contains("Betaald"));
+        assert!(sent[1].text.contains("HO-RED"));
     }
 }
