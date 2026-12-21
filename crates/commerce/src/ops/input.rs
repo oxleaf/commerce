@@ -370,6 +370,7 @@ versioned!(
     Stamp,
     crate::models::Cart,
     crate::models::Order,
+    crate::models::PaymentAttempt,
     crate::models::Variant,
     crate::models::ProductOption,
     crate::models::CustomerGroup,

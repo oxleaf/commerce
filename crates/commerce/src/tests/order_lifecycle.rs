@@ -51,7 +51,53 @@ async fn internal(app: &TestApp, action: &str, order: &Value) -> Result<Value, E
     .await
 }
 
-async fn paid(app: &TestApp, order: &Value) -> Value {
+/// Supply the verified receipt that the internal order transition consumes. The provider
+/// and webhook tests exercise the HTTP path independently.
+async fn receipt(app: &TestApp, order: &Value) {
+    use crate::payments::{self, Amount, Mode, Payment, PaymentStatus};
+    use crate::prices::stored_currency;
+
+    if current(app, order).await["status"] != "awaiting_payment" {
+        return;
+    }
+    let order_id = serde_json::from_value(order["id"].clone()).expect("order id");
+    if app
+        .scope(async || payments::active(order_id).await)
+        .await
+        .expect("active attempt")
+        .is_some_and(|p| p.confirmed_at.is_some())
+    {
+        return;
+    }
+    let payment = app
+        .as_user("ada")
+        .dispatch_json("commerce_payment_start", json!({"order":order_id}))
+        .await
+        .expect("start local payment");
+    let id = serde_json::from_value(payment["id"].clone()).expect("payment id");
+    app.scope(async || {
+        payments::start::process(id).await?;
+        let attempt = payments::find(id).await?;
+        let verified = Payment {
+            id: attempt.provider_id.clone().expect("local payment"),
+            reference: id,
+            status: PaymentStatus::Paid,
+            amount: Amount::new(attempt.amount, stored_currency(&attempt.currency)?),
+            mode: Mode::Test,
+            checkout_url: None,
+            cancelable: false,
+            refundable: None,
+            charged_back: 0,
+            refunds: vec![],
+        };
+        payments::sync::record(&attempt, verified, true).await
+    })
+    .await
+    .expect("verified payment");
+}
+
+pub(super) async fn paid(app: &TestApp, order: &Value) -> Value {
+    receipt(app, order).await;
     internal(app, CONFIRM, order)
         .await
         .expect("confirmed payment")
@@ -152,6 +198,13 @@ async fn ac_order_19_only_payment_confirmation_deducts_stock_and_emits_once() {
         .await;
     assert!((400..500).contains(&guest.status), "{}", guest.text());
     assert_eq!(current(&app, &original).await["status"], "awaiting_payment");
+    assert_eq!(
+        internal(&app, CONFIRM, &original)
+            .await
+            .expect_err("no verified payment")
+            .kind,
+        ErrorKind::Conflict
+    );
     let before = variant(&app, "HO-RED").await;
     assert_eq!(before["stock"], 3);
     let confirmed = paid(&app, &original).await;
@@ -523,6 +576,7 @@ async fn payments_across_the_lower_stock_limit() {
         i64::MAX
     );
 
+    receipt(&app, &beyond).await;
     let audit = log(&app).await;
     let events = app.events().len();
     let refused = internal(&app, CONFIRM, &beyond)

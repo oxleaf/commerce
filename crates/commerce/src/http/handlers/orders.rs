@@ -49,11 +49,14 @@ pub(crate) async fn store(
         .map_err(oxleaf::Error::into_http)?;
     // The deadline follows the original placement. Generating another link cannot extend it.
     let link = laravel::url::signed_route(show, (order.site.as_str(), order.id))?;
-    let response = Json(json!({
+    let mut result = json!({
         "number":order.number,"status":order.status,"currency":order.currency,
         "net":order.net,"tax":order.tax,"gross":order.gross,"link":link
-    }))
-    .into_response();
+    });
+    if order.no_payment_required {
+        result["no_payment_required"] = json!(true);
+    }
+    let response = Json(result).into_response();
     Ok(response.with_cookie(
         Cookie::new(visitor.name, token)
             .path("/commerce")
@@ -65,7 +68,22 @@ pub(crate) async fn show(
     Params((site, id)): Params<(String, Uuid)>,
     request: Request,
 ) -> laravel::Result<Response> {
-    request_site(&site, &request).await?;
+    let order = receipt(&site, id, &request).await?;
+    Ok(Json(json!({
+        "status":order.status,"currency":order.currency,"net":order.net,
+        "tax":order.tax,"gross":order.gross,"shipping":order.shipping,
+    }))
+    .into_response()
+    .with_header("referrer-policy", "no-referrer"))
+}
+
+/// Both signed routes use the original order's deadline, regardless of payment retries.
+pub(super) async fn receipt(
+    site: &str,
+    id: Uuid,
+    request: &Request,
+) -> laravel::Result<crate::models::Order> {
+    request_site(site, request).await?;
     let order = crate::orders::find(id)
         .await
         .map_err(oxleaf::Error::into_http)?;
@@ -76,10 +94,5 @@ pub(crate) async fn show(
     if order.site != site || oxleaf::clock::now() >= deadline {
         return Err(laravel::abort(403));
     }
-    Ok(Json(json!({
-        "status":order.status,"currency":order.currency,"net":order.net,
-        "tax":order.tax,"gross":order.gross,"shipping":order.shipping,
-    }))
-    .into_response()
-    .with_header("referrer-policy", "no-referrer"))
+    Ok(order)
 }

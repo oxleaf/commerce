@@ -8,6 +8,10 @@ use oxleaf::site::{Site, SiteRegistry};
 
 use crate::markets::{self, CommerceBuilder, CommerceSettings};
 
+/// Leave enough of the provider's one-hour replay window to recover a crashed runner.
+/// The database still serializes claims if an unusually slow batch overlaps the next one.
+pub(crate) const PAYMENT_SYNC_LEASE: std::time::Duration = std::time::Duration::from_mins(10);
+
 laravel::db::migrations!(fn migrations = "database/migrations");
 
 /// The service provider of Oxleaf Commerce. A site adds it after Oxleaf's provider:
@@ -52,6 +56,11 @@ impl ServiceProvider for CommerceServiceProvider {
             .command("commerce:carts-prune")
             .daily()
             .on_one_runner();
+        app.schedule()
+            .command("commerce:payments-sync")
+            .every_minute()
+            .on_one_runner()
+            .without_overlapping_for(PAYMENT_SYNC_LEASE);
         // A time the boot check refuses schedules nothing, so the boot fails with commerce's
         // problem rather than with the scheduler's, which checks its tasks before any boot.
         if let Some(time) = markets::scheduled_rate_import(&self.builder) {
@@ -90,6 +99,13 @@ async fn settings(builder: &CommerceBuilder, app: &Container) -> laravel::Result
         .collect();
     let sites: Vec<&str> = sites.sites().map(Site::handle).collect();
 
-    markets::check(builder, &content_types, &sites)
-        .map_err(|problem| laravel::Error::msg(problem.to_string()))
+    let mut settings = markets::check(builder, &content_types, &sites)
+        .map_err(|problem| laravel::Error::msg(problem.to_string()))?;
+    settings.register_mollie(
+        app.config()
+            .section::<crate::CommerceConfig>()
+            .mollie_key
+            .as_deref(),
+    );
+    Ok(settings)
 }

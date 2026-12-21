@@ -11,6 +11,7 @@ mod reads;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
+use std::time::Duration;
 
 use laravel::time::tz::TimeZone;
 use oxleaf::schema::{ContentType, Label};
@@ -18,6 +19,8 @@ use oxleaf_commerce_pricing::Country;
 use oxleaf_money::Currency;
 
 use crate::fx::{EcbProvider, RateProvider};
+use crate::payments::PaymentProvider;
+use crate::payments::gateways::{Gateways, Registered};
 use crate::rates::Provider;
 use crate::tax::TaxCategory;
 
@@ -155,6 +158,8 @@ pub struct CommerceBuilder {
     rate_import: RateImport,
     order_number_prefix: Option<String>,
     order_number_timezone: Option<String>,
+    gateways: Gateways,
+    payment_window_hours: Option<u32>,
 }
 
 /// When the daily import of the provider's rates runs.
@@ -181,6 +186,39 @@ impl CommerceBuilder {
     /// Placement times stay in UTC.
     pub fn order_number_timezone(&mut self, zone: &str) -> &mut Self {
         self.order_number_timezone = Some(zone.to_owned());
+        self
+    }
+
+    /// Register a hosted payment provider once under its unique handle. The built-in
+    /// `mollie` provider reads the installation's `COMMERCE_MOLLIE_KEY`.
+    pub fn payment_provider(&mut self, provider: impl PaymentProvider) -> &mut Self {
+        self.gateways.providers.push(Registered(Arc::new(provider)));
+        self
+    }
+
+    /// Set the gateways a site offers, in checkout order. By default a site has none.
+    /// An empty list disables new charges without losing access to existing payments.
+    pub fn payment_gateways(&mut self, site: &str, handles: &[&str]) -> &mut Self {
+        self.gateways.sites.insert(
+            site.to_owned(),
+            handles.iter().map(|&name| name.to_owned()).collect(),
+        );
+        self
+    }
+
+    /// Set the path within a site to return to after payment, `/` by default. Start
+    /// with a slash and omit the site's own prefix, query parameters and fragments.
+    pub fn payment_return_path(&mut self, site: &str, path: &str) -> &mut Self {
+        self.gateways
+            .return_paths
+            .insert(site.to_owned(), path.to_owned());
+        self
+    }
+
+    /// Set how long a new order accepts payment attempts. The default is 24 hours.
+    /// The duration must be positive and existing orders retain their deadlines.
+    pub fn payment_window_hours(&mut self, hours: u32) -> &mut Self {
+        self.payment_window_hours = Some(hours);
         self
     }
 
@@ -268,6 +306,8 @@ pub(crate) struct CommerceSettings {
     rate_provider: SharedProvider,
     pub(crate) order_number_prefix: String,
     pub(crate) order_number_timezone: TimeZone,
+    pub(crate) gateways: Gateways,
+    pub(crate) payment_window: Duration,
 }
 
 /// A market of the checked configuration.

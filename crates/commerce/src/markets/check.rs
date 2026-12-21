@@ -1,8 +1,11 @@
 //! The boot checks of the commerce configuration, without an app: the builder and the handles
 //! Oxleaf knows go in, the settings or the first problem come out.
 
+use std::collections::BTreeSet;
 use std::fmt;
+use std::time::Duration;
 
+use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
 use oxleaf_commerce_pricing::Country;
 use oxleaf_money::Currency;
@@ -61,6 +64,19 @@ pub(crate) enum BootProblem {
     InvalidProviderName(String),
     InvalidImportTime(String),
     InvalidOrderNumberTimezone(String),
+    InvalidPaymentWindow,
+    InvalidPaymentProvider(String),
+    DuplicatePaymentProvider(String),
+    UnknownPaymentSite(String),
+    UnknownPaymentGateway {
+        site: String,
+        handle: String,
+    },
+    DuplicatePaymentGateway {
+        site: String,
+        handle: String,
+    },
+    InvalidReturnPath(String),
 }
 
 impl fmt::Display for BootProblem {
@@ -125,6 +141,25 @@ impl fmt::Display for BootProblem {
             BootProblem::InvalidOrderNumberTimezone(zone) => {
                 write!(f, "invalid order number time zone: {zone}")
             }
+            BootProblem::InvalidPaymentWindow => f.write_str("invalid payment window in hours"),
+            BootProblem::InvalidPaymentProvider(name) => {
+                write!(f, "invalid payment provider handle: {name}")
+            }
+            BootProblem::DuplicatePaymentProvider(name) => {
+                write!(f, "duplicate payment provider: {name}")
+            }
+            BootProblem::UnknownPaymentSite(site) => {
+                write!(f, "payment settings name the unknown site {site}")
+            }
+            BootProblem::UnknownPaymentGateway { site, handle } => {
+                write!(f, "site {site} names the unknown payment gateway {handle}")
+            }
+            BootProblem::DuplicatePaymentGateway { site, handle } => {
+                write!(f, "site {site} names the payment gateway {handle} twice")
+            }
+            BootProblem::InvalidReturnPath(site) => {
+                write!(f, "invalid payment return path for site {site}")
+            }
         }
     }
 }
@@ -132,7 +167,7 @@ impl fmt::Display for BootProblem {
 /// Checks `builder` against the content types and sites Oxleaf registered, in a fixed order: every
 /// purchasable type first, then every market handle, and so on; then the tax categories, and each
 /// market's tax origin followed by its countries, the provider and its daily import time, and
-/// finally the order numbering time zone.
+/// finally the order numbering time zone and payment settings.
 ///
 /// # Errors
 ///
@@ -223,6 +258,7 @@ pub(crate) fn check(
         .filter(|timezone| timezone.iana_name().is_some())
         .ok_or_else(|| BootProblem::InvalidOrderNumberTimezone(zone.to_owned()))?;
 
+    let payment_window = payment_settings(builder, sites)?;
     Ok(CommerceSettings {
         purchasable: builder.purchasable.clone(),
         markets: configured,
@@ -234,6 +270,72 @@ pub(crate) fn check(
             .unwrap_or("ORD-")
             .to_owned(),
         order_number_timezone,
+        gateways: builder.gateways.clone(),
+        payment_window,
+    })
+}
+
+fn payment_settings(builder: &CommerceBuilder, sites: &[&str]) -> Result<Duration, BootProblem> {
+    let hours = builder.payment_window_hours.unwrap_or(24);
+    let window = Duration::from_hours(u64::from(hours));
+    if window.is_zero() || Timestamp::UNIX_EPOCH.checked_add(window).is_err() {
+        return Err(BootProblem::InvalidPaymentWindow);
+    }
+
+    // Missing credentials disable Mollie at runtime. Its handle stays reserved at boot.
+    let mut registered = BTreeSet::from(["mollie"]);
+    for provider in &builder.gateways.providers {
+        let handle = provider.0.name();
+        if !is_handle(handle) {
+            return Err(BootProblem::InvalidPaymentProvider(handle.to_owned()));
+        }
+        if !registered.insert(handle) {
+            return Err(BootProblem::DuplicatePaymentProvider(handle.to_owned()));
+        }
+    }
+    for site in builder
+        .gateways
+        .sites
+        .keys()
+        .chain(builder.gateways.return_paths.keys())
+    {
+        if !sites.contains(&site.as_str()) {
+            return Err(BootProblem::UnknownPaymentSite(site.clone()));
+        }
+    }
+    for (site, gateways) in &builder.gateways.sites {
+        let mut active = BTreeSet::new();
+        for handle in gateways {
+            if !registered.contains(handle.as_str()) {
+                return Err(BootProblem::UnknownPaymentGateway {
+                    site: site.clone(),
+                    handle: handle.clone(),
+                });
+            }
+            if !active.insert(handle) {
+                return Err(BootProblem::DuplicatePaymentGateway {
+                    site: site.clone(),
+                    handle: handle.clone(),
+                });
+            }
+        }
+    }
+    for (site, path) in &builder.gateways.return_paths {
+        if !safe_return_path(path) {
+            return Err(BootProblem::InvalidReturnPath(site.clone()));
+        }
+    }
+    Ok(window)
+}
+
+fn safe_return_path(path: &str) -> bool {
+    path.strip_prefix('/').is_some_and(|tail| {
+        tail.split_terminator('/').all(|segment| {
+            !matches!(segment, "" | "." | "..")
+                && segment
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | '~'))
+        })
     })
 }
 
@@ -440,7 +542,7 @@ mod tests {
     use super::*;
     use oxleaf_commerce_pricing::Country;
 
-    use crate::markets::{ConfiguredMarket, Market, SharedProvider};
+    use crate::markets::{ConfiguredMarket, Gateways, Market, SharedProvider};
     use crate::tax::TaxCategory;
 
     const CONTENT_TYPES: [&str; 2] = ["page", "product"];
@@ -496,6 +598,8 @@ mod tests {
                 rate_provider: SharedProvider::default(),
                 order_number_prefix: "ORD-".to_owned(),
                 order_number_timezone: TimeZone::UTC,
+                gateways: Gateways::default(),
+                payment_window: Duration::from_hours(24),
             }
         );
     }

@@ -22,6 +22,9 @@ pub(crate) struct Order {
     pub(crate) gross: i64,
     pub(crate) shipping: i64,
     pub(crate) oversold: bool,
+    pub(crate) gateway: Option<String>,
+    pub(crate) payment_id: Option<Uuid>,
+    pub(crate) no_payment_required: bool,
     /// Contact and addresses encrypted with the application's key.
     pub(crate) customer: String,
     /// The immutable price, tax, shipping and line details at placement.

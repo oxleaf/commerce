@@ -11,7 +11,7 @@ use oxleaf::schema::Rel;
 use oxleaf::testing::{Fixture, PropsJsonRenderer, TestApp};
 use oxleaf::{ContentType, Error, OxleafServiceProvider};
 use oxleaf_commerce::storefront::{ProductData, offers};
-use oxleaf_commerce::{Commerce, CommerceServiceProvider};
+use oxleaf_commerce::{Commerce, CommerceConfig, CommerceServiceProvider};
 use serde_json::{Map, Value};
 
 /// A purchasable content type of the test site.
@@ -130,7 +130,9 @@ async fn the_app_boots_with_commerce_installed() {
 
 /// Commerce's tables: the catalog, where each leaf is live, customers, price lists and exchange
 /// rates.
-const TABLES: [&str; 17] = [
+const TABLES: [&str; 19] = [
+    "commerce_payments",
+    "commerce_refunds",
     "commerce_orders",
     "commerce_order_sequences",
     "commerce_order_lines",
@@ -219,10 +221,12 @@ async fn the_extension_declares_every_commerce_table() {
             "commerce_order_lines",
             "commerce_order_sequences",
             "commerce_orders",
+            "commerce_payments",
             "commerce_price_list_currencies",
             "commerce_price_list_markets",
             "commerce_price_lists",
             "commerce_prices",
+            "commerce_refunds",
             "commerce_shipping_free_from",
             "commerce_shipping_method_countries",
             "commerce_shipping_methods",
@@ -306,4 +310,33 @@ async fn the_rate_import_command_is_registered_in_a_site() {
         app.command_names()
             .contains(&"commerce:exchange-rates-import".to_owned())
     );
+}
+
+#[laravel::test]
+async fn the_payment_scheduler_command_is_installed_with_the_package() {
+    let app = kit_app().await;
+    assert!(
+        app.command_names()
+            .contains(&"commerce:payments-sync".to_owned())
+    );
+}
+
+#[laravel::test]
+async fn the_mollie_key_is_optional_and_is_not_printed_with_configuration() {
+    let app = create();
+    assert!(
+        app.config()
+            .section::<CommerceConfig>()
+            .mollie_key
+            .is_none()
+    );
+    let app = configure()
+        .with_envs([("COMMERCE_MOLLIE_KEY", "test_fixture")])
+        .create();
+    let config = app.config().section::<CommerceConfig>();
+    assert_eq!(config.mollie_key.as_deref(), Some("test_fixture"));
+    assert!(!format!("{config:?}").contains("test_fixture"));
+    app.boot()
+        .await
+        .expect("boot with the installation profile");
 }

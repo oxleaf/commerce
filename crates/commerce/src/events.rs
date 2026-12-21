@@ -1,6 +1,6 @@
 //! The events of commerce's actions.
 //!
-//! Each action emits one event after its commit, a public struct named after what happened with
+//! Actions emit events after commit. Each public struct is named after what happened with
 //! core's [`EventMeta`] as `meta` and only the identifiers of what changed as payload. An event
 //! derives the framework's `Event` and `Queueable`, so a site listens to one by its type on the
 //! framework's event bus, inline or on a queue worker:
@@ -391,6 +391,16 @@ event! {
     OrderPlaced {
         /// The order id.
         order: Uuid,
+    }
+}
+
+event! {
+    /// An attempt or a refund on it changed. Read the current details with order permission.
+    PaymentUpdated {
+        /// The order id.
+        order: Uuid,
+        /// The local payment id.
+        payment: Uuid,
     }
 }
 

@@ -3,13 +3,16 @@
 use laravel::container::Registrar;
 use laravel::http::{Next, Request, Response, header, middleware};
 
-use crate::http::handlers::{cart, orders};
+use crate::http::handlers::{cart, orders, payments};
 
 pub(crate) fn register(app: &mut Registrar) {
     app.routing().web(|router| {
         router.post("/commerce/{site}/checkout", orders::review);
         router.post("/commerce/{site}/orders", orders::store);
-        // The signed receipt is its own credential. Do not retain its URL in a session.
+        router
+            .post("/commerce/{site}/orders/{order}", payments::pay)
+            .middleware(laravel::http::middleware::ValidateSignature);
+        // The receipt GET never stores its URL in a session. The provider has no browser session.
         router
             .without_middleware::<laravel::session::StartSession>()
             .without_middleware::<laravel::http::middleware::PreventRequestForgery>()
@@ -17,6 +20,10 @@ pub(crate) fn register(app: &mut Registrar) {
                 router
                     .get("/commerce/{site}/orders/{order}", orders::show)
                     .middleware(laravel::http::middleware::ValidateSignature);
+                router.post(
+                    "/commerce/payments/{gateway}/webhook/{attempt}",
+                    payments::webhook,
+                );
             });
         router.get("/commerce/{site}/cart", cart::show);
         router.patch("/commerce/{site}/cart", cart::update);
@@ -43,6 +50,8 @@ async fn private_shop(request: Request, next: Next) -> Response {
         || request.route_is(cart::destroy_line)
         || request.route_is(orders::review)
         || request.route_is(orders::store)
+        || request.route_is(payments::pay)
+        || request.route_is(payments::webhook)
         || request.route_is(orders::show);
     let response = next.run(request).await;
     if is_shop {

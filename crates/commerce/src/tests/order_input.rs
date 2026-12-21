@@ -318,6 +318,7 @@ fn origin(app: &TestApp, country: &str) {
         &mut builder,
         fixture::eu().tax_origin(country).countries(&["NL", "DE"]),
     );
+    super::ac_orders::local_payments(&mut builder);
     let settings = crate::markets::check(&builder, &["product"], &[EN, "demo-nl"])
         .expect("a new dispatch country");
     app.app().swap(settings);

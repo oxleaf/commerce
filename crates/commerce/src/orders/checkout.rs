@@ -19,13 +19,13 @@ use super::vies::{VatCheck, VatStatus};
 use crate::cart::checkout::{self, Quote};
 use crate::cart::{CartView, storage};
 use crate::catalog::{db_failed, next_version};
-use crate::events::OrderPlaced;
+use crate::events::{OrderPaid, OrderPlaced};
 use crate::markets::CommerceSettings;
 use crate::models::{Cart, Order, OrderStatus};
 use crate::ops::{OpCx, Target, changed, digest, errors};
+use crate::payments::{Amount, gateways};
 
 const CONFIRMATION_LIFETIME: Duration = Duration::from_mins(15);
-const PAYMENT_WINDOW: Duration = Duration::from_hours(24);
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -46,6 +46,7 @@ struct Review {
 #[derive(Serialize, schemars::JsonSchema)]
 pub(crate) struct Reviewed {
     confirmation: String,
+    gateway: Option<String>,
     cart: CartView,
     currency: String,
     net: i64,
@@ -60,6 +61,7 @@ impl Review {
         let confirmation = laravel::crypt::encrypt(&self).map_err(errors::internal)?;
         Ok(Reviewed {
             confirmation,
+            gateway: self.checkout.gateway,
             cart: self.quote.cart,
             currency: self.quote.taxes.currency.code().to_owned(),
             net: self.quote.taxes.net,
@@ -220,7 +222,7 @@ async fn review(
     settings: &CommerceSettings,
     site: &Site,
     condition: db::Condition,
-    input: CheckoutInput,
+    mut input: CheckoutInput,
     actor: Actor,
     visitor: Option<String>,
     now: Timestamp,
@@ -240,6 +242,13 @@ async fn review(
     .await?;
     // VIES is contacted only for an authorized, valid checkout, outside the placement transaction.
     let vat = input.verify(market).await?;
+    input.gateway = settings
+        .select_gateway(
+            site.handle(),
+            Amount::new(quote.taxes.gross, quote.taxes.currency),
+            input.gateway.as_deref(),
+        )
+        .await?;
     Review {
         cart: cart.id,
         version: cart.version,
@@ -361,6 +370,12 @@ impl PlaceOrder {
         .await?;
         let pending = review.checkout.needs_review(market, review.vat.status);
         review.compare(&cart, &fresh, pending)?;
+        // A provider lookup under the cart lock would keep the transaction open during HTTP.
+        match (fresh.taxes.gross, review.checkout.gateway.as_deref()) {
+            (0, None) => {}
+            (1.., Some(handle)) if cx.settings.gateway(&review.site, handle).is_some() => {}
+            _ => return Err(gateways::unavailable()),
+        }
         review.quote = fresh;
         save(cx, review, &cart, confirmation_digest).await
     }
@@ -380,19 +395,28 @@ async fn save(
         VatStatus::Valid => "valid",
         VatStatus::Unverified => "unverified",
     };
-    let number = allocate(cx.settings, cx.now).await?;
     let expires_at = cx
         .now
-        .checked_add(PAYMENT_WINDOW)
+        .checked_add(cx.settings.payment_window)
         .map_err(errors::internal)?;
-    let order = laravel::model::create!(Order {
+    let number = allocate(cx.settings, cx.now).await?;
+    let no_payment_required = taxes.gross == 0;
+    let status = if no_payment_required {
+        OrderStatus::Paid
+    } else {
+        OrderStatus::AwaitingPayment
+    };
+    let mut order = laravel::model::create!(Order {
         cart_id: cart.id,
         confirmation_digest: confirmation_digest,
         number: number,
         market: cart.market.clone(),
         site: review.site,
         locale: review.quote.locale,
-        status: OrderStatus::AwaitingPayment,
+        status: status,
+        gateway: review.checkout.gateway,
+        payment_id: None,
+        no_payment_required: no_payment_required,
         currency: taxes.currency.code().to_owned(),
         net: taxes.net,
         tax: taxes.tax,
@@ -408,7 +432,7 @@ async fn save(
         vat_reviewed_by_kind: None,
         vat_reviewed_by_id: None,
         expires_at: expires_at,
-        paid_at: None,
+        paid_at: no_payment_required.then_some(cx.now),
         fulfilled_at: None,
         cancelled_at: None,
         expired_at: None,
@@ -439,10 +463,8 @@ async fn save(
     } else {
         cart.visitor_changed_at
     };
-    db::table("commerce_carts").filter(col("id").eq(cart.id)).update(values!{
-        site:order.site.as_str(),version:next_version(cart.version)?,updated_at:cx.now,
-        visitor_changed_at:last_visit,updated_by_kind:cx.updated_by_kind(),updated_by_id:cx.updated_by_id()
-    }).await.map_err(db_failed)?;
+    finish_cart(cx, cart, &mut order, last_visit).await?;
+
     let mut result = changed(
         summary(&order)?,
         Target::Order,
@@ -455,5 +477,50 @@ async fn save(
         },
     );
     result.audit.site = Some(order.site);
+    if no_payment_required {
+        result.events.push(Box::new(OrderPaid {
+            meta: cx.event_meta(),
+            order: order.id,
+        }));
+    }
     Ok(result)
+}
+
+/// Only a payable balance keeps a cart for a later payment attempt.
+async fn finish_cart(
+    cx: &OpCx<'_>,
+    cart: &Cart,
+    order: &mut Order,
+    last_visit: Timestamp,
+) -> Result<(), Error> {
+    if order.no_payment_required {
+        if super::lifecycle::take_stock(cx, order.id).await? {
+            order
+                .update()
+                .oversold(true)
+                .updated_at(cx.now)
+                .await
+                .map_err(db_failed)?;
+        }
+        Cart::query()
+            .filter(Cart::id.eq(cart.id))
+            .delete()
+            .await
+            .map_err(db_failed)?;
+        return Ok(());
+    }
+
+    db::table("commerce_carts")
+        .filter(col("id").eq(cart.id))
+        .update(values! {
+            site: order.site.as_str(),
+            version: next_version(cart.version)?,
+            updated_at: cx.now,
+            visitor_changed_at: last_visit,
+            updated_by_kind: cx.updated_by_kind(),
+            updated_by_id: cx.updated_by_id()
+        })
+        .await
+        .map_err(db_failed)?;
+    Ok(())
 }
