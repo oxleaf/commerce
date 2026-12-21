@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- [Order emails and private status](crates/commerce/README.md#customer-emails-and-private-order-status)
+  include the original product titles, order totals and a way to resume payment. The
+  Dutch and English emails are on by default and can be replaced or disabled per site.
+  Run `migrate`, configure a delivery mailer and run Laravel's queue worker and scheduler.
+  Staff can inspect history and resend to the original recipient.
+
 - [Hosted payments and refunds](crates/commerce/README.md#hosted-payments-and-refunds)
   through Mollie, with per-site gateway selection, verified notifications, retries and a
   worklist for financial exceptions. Orders with nothing due complete without a gateway.
@@ -12,7 +18,7 @@
 - [Guest checkout and orders](crates/commerce/README.md#guest-checkout-and-orders) with
   confirmed totals, monthly order numbers, private status links and a manual VAT worklist.
   The cart stays locked until payment, cancellation or expiry. Only confirmed payment takes
-  stock. Order emails follow separately.
+  stock.
 - Run `migrate` to add orders, order lines and the monthly sequence and to widen existing stock
   counts on PostgreSQL. `capabilities::ALL` includes the new site permissions
   `commerce.orders.view` and `commerce.orders.manage`.

@@ -7,7 +7,7 @@ use oxleaf::action::Principal;
 use oxleaf::auth::CreateToken;
 use oxleaf::id::UserId;
 use oxleaf::testing::seed::By;
-use oxleaf::testing::{TestApp, TestResponse};
+use oxleaf::testing::{TestApp, TestAppBuilder, TestResponse};
 use serde_json::{Value, json};
 
 use super::ac_cart::{host, managed, pair, rows, set_prices, token};
@@ -41,6 +41,20 @@ pub(crate) fn shop_with_payments(
 }
 
 pub(crate) async fn shop_with_key(key: &str, extra: impl FnOnce(&mut CommerceBuilder)) -> TestApp {
+    // Keep order and payment assertions independent of the test kit's inline queue.
+    use crate::order_mail::MailKind;
+    Box::pin(boot_shop(shop_builder(key, |builder| {
+        for site in [EN, NL] {
+            builder
+                .order_mail_enabled(site, MailKind::Placed, false)
+                .order_mail_enabled(site, MailKind::Paid, false);
+        }
+        extra(builder);
+    })))
+    .await
+}
+
+pub(super) fn shop_builder(key: &str, extra: impl FnOnce(&mut CommerceBuilder)) -> TestAppBuilder {
     let (builder, _) = fixture::listen(fixture::builder(move |c| {
         fixture::configure_taxes_with(
             c,
@@ -52,10 +66,11 @@ pub(crate) async fn shop_with_key(key: &str, extra: impl FnOnce(&mut CommerceBui
         );
         extra(c);
     }));
-    let app = Box::pin(fixture::storefront_booted(
-        builder.env("COMMERCE_MOLLIE_KEY", key),
-    ))
-    .await;
+    builder.env("COMMERCE_MOLLIE_KEY", key)
+}
+
+pub(super) async fn boot_shop(builder: TestAppBuilder) -> TestApp {
+    let app = Box::pin(fixture::storefront_booted(builder)).await;
     seed_hoodie(&app).await;
     fixture::tax_zones(&app).await;
     fixture::create_shipping_methods(&app).await;

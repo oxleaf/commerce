@@ -68,6 +68,7 @@ pub(crate) enum BootProblem {
     InvalidPaymentProvider(String),
     DuplicatePaymentProvider(String),
     UnknownPaymentSite(String),
+    UnknownOrderMailSite(String),
     UnknownPaymentGateway {
         site: String,
         handle: String,
@@ -150,6 +151,9 @@ impl fmt::Display for BootProblem {
             }
             BootProblem::UnknownPaymentSite(site) => {
                 write!(f, "payment settings name the unknown site {site}")
+            }
+            BootProblem::UnknownOrderMailSite(site) => {
+                write!(f, "order email settings name the unknown site {site}")
             }
             BootProblem::UnknownPaymentGateway { site, handle } => {
                 write!(f, "site {site} names the unknown payment gateway {handle}")
@@ -259,7 +263,9 @@ pub(crate) fn check(
         .ok_or_else(|| BootProblem::InvalidOrderNumberTimezone(zone.to_owned()))?;
 
     let payment_window = payment_settings(builder, sites)?;
+    check_mail_sites(builder, sites)?;
     Ok(CommerceSettings {
+        order_mail: builder.order_mail.clone(),
         purchasable: builder.purchasable.clone(),
         markets: configured,
         tax_categories,
@@ -273,6 +279,15 @@ pub(crate) fn check(
         gateways: builder.gateways.clone(),
         payment_window,
     })
+}
+
+fn check_mail_sites(builder: &CommerceBuilder, sites: &[&str]) -> Result<(), BootProblem> {
+    for site in builder.order_mail.sites() {
+        if !sites.contains(&site.as_str()) {
+            return Err(BootProblem::UnknownOrderMailSite(site.clone()));
+        }
+    }
+    Ok(())
 }
 
 fn payment_settings(builder: &CommerceBuilder, sites: &[&str]) -> Result<Duration, BootProblem> {
@@ -582,6 +597,7 @@ mod tests {
         assert_eq!(
             settings,
             CommerceSettings {
+                order_mail: crate::order_mail::Preferences::default(),
                 purchasable: vec!["product"],
                 markets: vec![ConfiguredMarket {
                     handle: "eu".to_owned(),

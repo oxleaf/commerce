@@ -33,6 +33,7 @@ use crate::customers::reads::{
 };
 use crate::markets::{CommerceSettings, MarketList, MarketListView};
 use crate::ops::{OpCx, errors};
+use crate::order_mail::management::{MailSummary, OrderMailList};
 use crate::orders::checkout::{CheckoutReview, Reviewed};
 use crate::orders::reads::{OrderDetail, OrderGet, OrderList, OrderSummary};
 use crate::payments::reads::{PaymentDetail, PaymentGet, PaymentList, PaymentSummary};
@@ -74,6 +75,7 @@ pub(crate) fn register(ext: &mut ExtensionBuilder) {
         .read::<CheckoutReview>()
         .read::<OrderList>()
         .read::<OrderGet>()
+        .read::<OrderMailList>()
         .read::<PaymentList>()
         .read::<PaymentGet>();
 }
@@ -115,6 +117,15 @@ macro_rules! read {
         }
     };
 }
+
+read!(
+    OrderMailList -> Page<MailSummary>,
+    "commerce_order_mail_list",
+    "List order emails",
+    "See delivery attempts and outcomes on the order's site without its address or links.",
+    needs: [crate::capabilities::ORDERS_VIEW],
+    |read, cx| { read.run(cx).await }
+);
 
 read!(
     PaymentList -> Page<PaymentSummary>,

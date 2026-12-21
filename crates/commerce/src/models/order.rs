@@ -56,3 +56,22 @@ pub(crate) enum OrderStatus {
     Cancelled,
     Expired,
 }
+
+/// One automatic or manually requested email, without its recipient or rendered content.
+#[model(table = "commerce_order_mails")]
+pub(crate) struct OrderMail {
+    pub(crate) id: Uuid,
+    pub(crate) order_id: Uuid,
+    pub(crate) kind: String,
+    pub(crate) automatic_key: Option<String>,
+    pub(crate) request_id: Option<Uuid>,
+    pub(crate) status: String,
+    pub(crate) reason: Option<String>,
+    pub(crate) attempts: i64,
+    pub(crate) next_attempt_at: Option<Timestamp>,
+    pub(crate) completed_at: Option<Timestamp>,
+    pub(crate) created_by_kind: String,
+    pub(crate) created_by_id: Option<Uuid>,
+    pub(crate) created_at: Timestamp,
+    pub(crate) updated_at: Timestamp,
+}

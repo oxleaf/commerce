@@ -2,6 +2,7 @@
 //! method and a complete tax calculation. An estimate can never stand in for a selection.
 
 use laravel::db::Condition;
+use laravel::str::Uuid;
 use laravel::time::Timestamp;
 use oxleaf::Error;
 use oxleaf::site::Site;
@@ -28,10 +29,15 @@ pub(crate) struct Quote {
     pub(crate) shipping_method: ShippingOption,
 }
 
-/// A line preserves its original SKU and exchange rate even if the shop later changes them.
+/// A line preserves the published title, SKU and exchange rate at placement.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub(crate) struct FrozenLine {
     pub(crate) variant: VariantId,
+    /// Only needed to read the live title while pricing the order.
+    #[serde(skip)]
+    pub(crate) leaf_id: Uuid,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) title: Option<String>,
     pub(crate) sku: String,
     pub(crate) quantity: Quantity,
     pub(crate) unit_price: i64,
@@ -49,6 +55,8 @@ impl FrozenLine {
     ) -> Self {
         Self {
             variant: line.variant,
+            leaf_id: variant.leaf_id,
+            title: None,
             sku: variant.sku.clone(),
             quantity: line.quantity,
             unit_price: line.amount / line.quantity.get(),

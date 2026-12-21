@@ -2,13 +2,14 @@
 
 The Oxleaf Commerce extension for [Oxleaf CMS](https://github.com/oxleaf/cms) on Laravel Rust: its
 tables, configuration, actions, reads, capabilities, events, the daily rate import, tax, shipping,
-guest carts, orders and hosted payments. Money lives in `oxleaf-money`, the pure price, tax and shipping calculations in
+guest carts, orders, hosted payments and customer emails. Money lives in `oxleaf-money`,
+the pure price, tax and shipping calculations in
 `oxleaf-commerce-pricing`.
 
 ## Installing
 
 The last released pair for a Laravel Rust 0.4.0 application is shown below. The cart,
-checkout and payment sections describe the unreleased source on this branch.
+checkout, payment and customer email sections describe the unreleased source on this branch.
 
 ```toml
 [dependencies]
@@ -75,14 +76,14 @@ that finds everything in step changes nothing.
 
 `Commerce` registers everything under the namespace `commerce`; `extension_list` shows it.
 
-- Commerce registers 50 actions. Of these, 39 have both a CLI command and an MCP tool.
+- Commerce registers 53 actions. Of these, 40 have both a CLI command and an MCP tool.
   Commerce handles visitor changes, catalogue synchronization, cleanup, confirmation
   of payments and provider results internally.
-- All 28 reads have a command and an MCP tool, including `commerce_tax_calculate`,
+- All 29 reads have a command and an MCP tool, including `commerce_tax_calculate`,
   `commerce_shipping_quote`, `commerce_cart_list` and `commerce_cart_get`.
 - **Capabilities, audit codes and target kinds**: see below; the audit log names commerce's
   changes with codes such as `commerce.prices_set` and targets such as `commerce.price_list`.
-- Only commerce's own actions write the 26 `commerce_` tables.
+- Only commerce's own actions write the 27 `commerce_` tables.
 - **No admin screens yet**: every read and action is shaped for core's declarative resources,
   which commerce registers in a later block.
 
@@ -103,8 +104,8 @@ that finds everything in step changes nothing.
 | `commerce.shipping.manage` | install | `edit` | Writing shipping methods |
 | `commerce.carts.view` | every site | `view` | Listing and inspecting active carts |
 | `commerce.carts.manage` | every site | `edit` | Editing active carts |
-| `commerce.orders.view` | site | `view` | Inspecting orders, payments, refunds and exceptions on that site |
-| `commerce.orders.manage` | site | `edit` | Placing, cancelling and fulfilling orders, assessing VAT, starting payments, reviewing exceptions and requesting refunds |
+| `commerce.orders.view` | site | `view` | Inspecting orders, payments, refunds, exceptions and email history on that site |
+| `commerce.orders.manage` | site | `edit` | Placing, cancelling and fulfilling orders, assessing VAT, starting payments, reviewing exceptions, requesting refunds and resending order emails |
 
 Commerce declares no roles: by default only Oxleaf's administrator holds these capabilities. A
 site that wants a shop manager, a price viewer or a tax reader declares its own roles in Oxleaf's
@@ -901,6 +902,143 @@ If a request times out, check the recorded history and the provider dashboard be
 considering another request. A refund or bank chargeback changes the financial record
 independently of fulfillment, inventory and the original order total.
 
+## Customer emails and private order status
+
+Run `migrate` to create the delivery history. Configure the site's Laravel mailer and sender,
+run its queue worker and run the scheduler once a minute. Both messages are enabled by
+default. Commerce queues only the delivery id. It loads the original recipient and renders
+the message after commit. Keep private customer data out of any shared queue context that
+your site sets.
+Commerce leaves the choice of transport to Laravel. It suppresses tracing only during
+the send to prevent raw delivery errors from disclosing customer details. The delivery
+history, audit and other job steps remain available.
+
+| Event | Automatic message |
+|---|---|
+| An order awaiting payment is placed | An overview with the published product titles at placement, SKUs, quantities, delivery, included VAT and the final total. The private page lets the customer continue paying. |
+| A positive payment settles the order | A short receipt with the number, amount paid and private status link. |
+| Nothing is due | A single overview saying that no payment is required. |
+
+The messages use the original order locale. Dutch locales get Dutch, and other locales
+get English. When delivery runs late, an automatic overview for a positive order is
+skipped if the order has already been paid, fulfilled, cancelled or expired. Correcting a
+blocked stock booking sends a receipt only after settlement. Duplicate notifications and
+refunds never cause another automatic confirmation.
+
+### The private page
+
+An email links to `/commerce/{site}/order-status` on the configured order site. The
+private link grants access for 30 days from placement, including when a message is resent.
+Anyone with the link can see the items, quantities, status and amounts. Treat it as a
+credential. Exclude its query string from access logs, analytics and link tracking. The
+separate JSON receipt continues to return status and amounts only.
+
+The page shows a payment action only while the order can accept payment. It establishes
+the shop's CSRF session and posts to the signed payment URL. The browser sends the token
+header when there is a cookie. Laravel also supports checking the request origin alone.
+If the site leaves its market, the cart may return 404 during session setup. The signed
+payment endpoint still decides whether the original order can be paid on that site.
+Opening or refreshing the page cannot start a charge. If the selected method becomes
+unavailable, the page explains the problem and offers the remaining choices. When a
+payment is in progress the guest can refresh its status. The payment deadline and the
+30-day page deadline are independent.
+
+### Site-specific presentation
+
+Use `oxleaf_commerce::order_mail::{MailKind, MailData, MailContent, StatusPage}` in
+your site. The following calls belong in the commerce provider's configuration.
+
+```rust
+c.order_mail_enabled("demo-en", MailKind::Paid, false)
+    .order_mail_view("demo-nl", MailKind::Placed, my_order_email)
+    .order_status_view("demo-nl", my_status_page);
+```
+
+A mail callback `fn(&MailData) -> MailContent` returns the subject, HTML and plain text.
+It receives the order summary, message kind, current payment action and optional private
+link. Only include the link when present. A page callback `fn(&StatusPage) -> String`
+returns a full HTML document. It receives the summary, payment state, available choices
+and the URLs for payment and session setup. Use its per-response `nonce` for local style
+and script tags. Escape dynamic content, use the protected POST and leave customer details
+and external assets off the page. A callback cannot change the recipient or renew access.
+
+### Delivery and resends
+
+- `commerce_order_mail_list` takes `order` and optional `page` and `per_page`.
+  It shows delivery metadata to staff with `commerce.orders.view` on that site.
+- `commerce_order_mail_resend` requires `commerce.orders.manage` there and sends only to
+  the original buyer. Supply `order`, `kind` (`placed` or `paid`) and a unique UUID
+  `request_id`. Reuse the same id and terms when retrying the same request. The audit
+  identifies the initiating person and agent token.
+- A manual overview is also available for closed orders. It reflects current status,
+  omits obsolete payment invitations and omits the link after 30 days. A paid email
+  requires a settled positive payment. An explicitly disabled message remains disabled.
+
+The scheduler runs `commerce:order-mails-send` to recover pending or interrupted jobs.
+A hand-off can be attempted up to three times. If a mail service accepts a message but
+times out before confirming delivery, an automatic retry may deliver a duplicate. The
+history distinguishes pending, sending, sent, skipped and failed messages. Sent means
+the mailer accepted the message. An inbox delivery is outside the shop's control.
+
+The default Laravel log mailer and any failover chain containing it are skipped with
+reason `log_mailer`. Once a delivery transport is configured, a manager may request
+another delivery. Old skipped requests are never silently sent.
+
+### Local preview with Mailpit
+
+For a local test shop only, the host application can use
+[Mailpit's HTTP API](https://mailpit.axllent.org/docs/usage/sending-messages/).
+This example handles the recipient and both body formats used for order messages.
+Keep the inbox private, use fictitious recipients and leave forwarding off.
+
+```rust
+use laravel::config::mail::MailerConfig;
+use laravel::http::client;
+use laravel::mail::{Email, SentMessage, Transport};
+use serde_json::json;
+
+struct LocalMailpit;
+
+impl Transport for LocalMailpit {
+    async fn send(&self, email: &Email) -> laravel::Result<SentMessage> {
+        let to: Vec<_> = email.to().iter()
+            .map(|recipient| json!({"Email":recipient.email()}))
+            .collect();
+        client::post("http://127.0.0.1:8025/api/v1/send")
+            .json(json!({
+                "From":{"Email":email.from().email()},
+                "To":to,
+                "Subject":email.subject(),
+                "HTML":email.html().unwrap_or_default(),
+                "Text":email.text().unwrap_or_default()
+            }))
+            .ensure_successful()
+            .await
+            .map_err(|_| laravel::Error::msg("Local mail preview failed."))?;
+        Ok(SentMessage::default())
+    }
+}
+```
+
+Add the two methods below to the site's existing application builder in `src/app.rs`.
+
+```rust
+laravel::Application::configure()
+    .with_config(|config, env| {
+        if env.get::<String>("APP_ENV").as_deref() == Some("local") {
+            config.mail.add_mailer("mailpit", MailerConfig::custom("mailpit"));
+        }
+    })
+    .with_services(|app| {
+        app.mail().extend("mailpit", async |_, _| Ok(LocalMailpit));
+    })
+```
+
+Set `APP_ENV=local`, `MAIL_MAILER=mailpit` and a test sender such as
+`MAIL_FROM_ADDRESS=shop@example.test` in the local application. Run Mailpit on the
+same machine and inspect the local inbox at `http://127.0.0.1:8025`. The mailer belongs
+to the site. Commerce installs no Mailpit service or dependency.
+
 ## Configuration
 
 What shapes the shop is configured in code, in the closure of `CommerceServiceProvider::new`:
@@ -939,11 +1077,12 @@ It deletes the lists whose markets are all removed, with their prices, and remov
 markets from the other lists. It runs as commerce itself and is audited as
 `commerce.markets_pruned`.
 
-Environment variables are only for what differs per environment.
+### Environment settings
 
-| Variable | Default | What it does |
-|---|---|---|
-| — | — | Commerce reads no environment variable yet. |
+Commerce reads `COMMERCE_MOLLIE_KEY` for [hosted payments](#hosted-payments-and-refunds).
+[Order emails](#customer-emails-and-private-order-status) use Laravel's mail and queue
+settings. Choose the transport in the application and configure message preferences
+per site in `CommerceServiceProvider::new`.
 
 ## Building
 

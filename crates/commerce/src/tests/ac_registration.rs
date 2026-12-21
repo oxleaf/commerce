@@ -14,7 +14,7 @@ use crate::Commerce;
 /// The actions by wire name: struct name, the capability they need (`commerce.<needs>.manage`, or
 /// `-` for none and no transport, as for commerce's own `SyncLeafVariants`), audit code and whether
 /// they are destructive.
-const ACTIONS: [&str; 50] = [
+const ACTIONS: [&str; 53] = [
     "commerce_cart_update UpdateCart carts updated no",
     "commerce_cart_visit VisitCart - updated no",
     "commerce_carts_prune PruneCarts - commerce.carts_pruned yes",
@@ -36,6 +36,9 @@ const ACTIONS: [&str; 50] = [
     "commerce_order_cancellation_complete CompleteOrderCancellation - commerce.order_cancelled yes",
     "commerce_order_expire ExpireOrder - commerce.order_expired yes",
     "commerce_order_fulfill FulfillOrder orders commerce.order_fulfilled no",
+    "commerce_order_mail_claim ClaimOrderMail - commerce.order_mail_updated no",
+    "commerce_order_mail_finish FinishOrderMail - commerce.order_mail_updated no",
+    "commerce_order_mail_resend ResendOrderMail orders commerce.order_mail_requested yes",
     "commerce_order_payment_confirm ConfirmOrderPayment - commerce.order_paid no",
     "commerce_order_place PlaceOrder orders commerce.order_placed no",
     "commerce_order_vat_review ReviewOrderVat orders commerce.order_vat_reviewed no",
@@ -124,6 +127,7 @@ fn reads() -> Value {
         read("commerce_option_list", catalog.clone()),
         read("commerce_order_get", json!(["commerce.orders.view"])),
         read("commerce_order_list", json!(["commerce.orders.view"])),
+        read("commerce_order_mail_list", json!(["commerce.orders.view"])),
         read("commerce_payment_get", json!(["commerce.orders.view"])),
         read("commerce_payment_list", json!(["commerce.orders.view"])),
         read("commerce_price_list_get", prices.clone()),
@@ -227,6 +231,7 @@ async fn ac_creg_01_extension_list_shows_what_commerce_registers() {
                 "commerce_option_values",
                 "commerce_options",
                 "commerce_order_lines",
+                "commerce_order_mails",
                 "commerce_order_sequences",
                 "commerce_orders",
                 "commerce_payments",
@@ -416,6 +421,7 @@ async fn assert_commerce_transports(app: &TestApp, secret: &str) {
             "commerce_markets_prune",
             "commerce_option_delete",
             "commerce_order_cancel",
+            "commerce_order_mail_resend",
             "commerce_payment_refund",
             "commerce_price_list_delete",
             "commerce_shipping_method_delete",
@@ -430,6 +436,8 @@ async fn assert_commerce_transports(app: &TestApp, secret: &str) {
                 | "commerce_cart_visit"
                 | "commerce_carts_prune"
                 | "commerce_order_expire"
+                | "commerce_order_mail_claim"
+                | "commerce_order_mail_finish"
                 | "commerce_order_payment_confirm"
                 | "commerce_order_cancellation_complete"
                 | "commerce_payment_claim"

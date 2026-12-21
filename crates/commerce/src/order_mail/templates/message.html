@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="{language}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{subject}</title>
+</head>
+<body style="margin:0;padding:0;background:#f3f6f2;color:#182f27;font-family:Arial,Helvetica,sans-serif">
+  <table role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0" bgcolor="#f3f6f2">
+    <tr>
+      <td align="center" style="padding:24px 12px">
+        <!--[if mso]><table role="presentation" width="580" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
+        <table role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0" bgcolor="#ffffff" style="max-width:580px;border-radius:14px">
+          <tr>
+            <td align="left" style="padding:28px 6%;font-family:Arial,Helvetica,sans-serif;color:#182f27;font-size:16px;line-height:24px;overflow-wrap:anywhere">
+              <p style="margin:0 0 20px;font-size:16px;font-weight:700;color:#205943">{shop}</p>
+              <h1 style="margin:0 0 12px;font-size:26px;line-height:32px;letter-spacing:-0.5px">{subject}</h1>
+              <p style="margin:0 0 12px"><span style="display:inline-block;background:#e8f1eb;color:#174731;padding:4px 12px;border-radius:6px;font-size:14px;font-weight:700">{status}</span></p>
+              <table width="100%" cellpadding="0" cellspacing="0" border="0" style="font-family:Arial,Helvetica,sans-serif;color:#182f27;font-size:16px;line-height:24px;border-collapse:collapse">
+                {rows}
+                <tr>
+                  <th scope="row" align="left" style="padding:16px 8px 0 0;font-size:18px">{amount_label}</th>
+                  <td align="right" style="padding:16px 0 0;font-size:20px;font-weight:700">{amount}</td>
+                </tr>
+              </table>
+              <div style="font-size:14px;color:#52675f">{notes}</div>
+              {action}
+            </td>
+          </tr>
+        </table>
+        <!--[if mso]></td></tr></table><![endif]-->
+      </td>
+    </tr>
+  </table>
+</body>
+</html>

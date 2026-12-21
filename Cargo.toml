@@ -39,6 +39,8 @@ serde_path_to_error = "0.1.20"
 # Store only a digest of the random cart cookie.
 sha2 = "0.11.3"
 thiserror = "2.0.21"
+# Keep transport errors containing recipient details out of the application's telemetry.
+tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 # Identifiers of variants, price lists, groups and companies; core pins uuid =1.29.3.
 uuid = { version = "1.29.3", default-features = false, features = ["std", "serde"] }
 

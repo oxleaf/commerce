@@ -3,7 +3,7 @@
 use laravel::container::Registrar;
 use laravel::http::{Next, Request, Response, header, middleware};
 
-use crate::http::handlers::{cart, orders, payments};
+use crate::http::handlers::{cart, order_status, orders, payments};
 
 pub(crate) fn register(app: &mut Registrar) {
     app.routing().web(|router| {
@@ -17,6 +17,7 @@ pub(crate) fn register(app: &mut Registrar) {
             .without_middleware::<laravel::session::StartSession>()
             .without_middleware::<laravel::http::middleware::PreventRequestForgery>()
             .group(|router| {
+                router.get("/commerce/{site}/order-status", order_status::show);
                 router
                     .get("/commerce/{site}/orders/{order}", orders::show)
                     .middleware(laravel::http::middleware::ValidateSignature);
@@ -41,7 +42,9 @@ pub(crate) fn register(app: &mut Registrar) {
 /// Run outside the CSRF middleware so a refusal receives the same cache policy as a cart.
 #[middleware]
 async fn private_shop(request: Request, next: Next) -> Response {
-    let is_shop = request.route_is(cart::show)
+    let status_page = request.route_is(order_status::show);
+    let is_shop = status_page
+        || request.route_is(cart::show)
         || request.route_is(cart::update)
         || request.route_is(cart::destroy)
         || request.route_is(cart::refresh)
@@ -54,7 +57,12 @@ async fn private_shop(request: Request, next: Next) -> Response {
         || request.route_is(payments::webhook)
         || request.route_is(orders::show);
     let response = next.run(request).await;
-    if is_shop {
+    if status_page {
+        response
+            .with_header(header::CACHE_CONTROL, "private, no-store")
+            .with_header("referrer-policy", "no-referrer")
+            .with_header("x-robots-tag", "noindex, nofollow")
+    } else if is_shop {
         response.with_header(header::CACHE_CONTROL, "private, no-store")
     } else {
         response
