@@ -45,6 +45,9 @@ use crate::ops::audit::{
     ORDER_CANCELLATION, ORDER_CANCELLED, ORDER_EXPIRED, ORDER_FULFILLED, ORDER_PAID, ORDER_PLACED,
     ORDER_VAT_REVIEWED, PAYMENT_REVIEWED, PAYMENT_STARTED, PAYMENT_UPDATED, REFUND_REQUESTED,
 };
+use crate::ops::audit::{ORDER_MAIL_REQUESTED, ORDER_MAIL_UPDATED};
+use crate::order_mail::delivery::{ClaimOrderMail, FinishOrderMail};
+use crate::order_mail::management::{MailSummary, ResendOrderMail};
 use crate::orders::checkout::PlaceOrder;
 use crate::orders::lifecycle::{
     CancelOrder, CompleteOrderCancellation, ConfirmOrderPayment, ExpireOrder, FulfillOrder,
@@ -103,6 +106,9 @@ pub(crate) fn register(ext: &mut ExtensionBuilder) {
         .action::<UpdateShippingMethod>()
         .action::<DeleteShippingMethod>()
         .action::<PlaceOrder>()
+        .action::<ResendOrderMail>()
+        .action::<ClaimOrderMail>()
+        .action::<FinishOrderMail>()
         .action::<CancelOrder>()
         .action::<FulfillOrder>()
         .action::<ReviewOrderVat>()
@@ -621,6 +627,17 @@ action!(
 );
 
 action!(
+    ResendOrderMail -> MailSummary, "commerce_order_mail_resend",
+    audit_code: ORDER_MAIL_REQUESTED,
+    event: "OrderMailRequested",
+    "Resend an order email",
+    "Send an eligible order email again to the original recipient.",
+    needs: crate::capabilities::ORDERS_MANAGE,
+    destructive: true,
+    authorize: |input, cx| crate::orders::manage(cx, input.order).await
+);
+
+action!(
     PlaceOrder -> OrderSummary, "commerce_order_place",
     audit_code: ORDER_PLACED,
     event: "OrderPlaced",
@@ -713,6 +730,18 @@ macro_rules! internal_action {
         }
     };
 }
+
+internal_action!(
+    ClaimOrderMail -> Option<i64>, "commerce_order_mail_claim", ORDER_MAIL_UPDATED,
+    "OrderMailUpdated", "Claim an order email", "Claim one delivery for a bounded attempt.",
+    destructive: false
+);
+
+internal_action!(
+    FinishOrderMail -> (), "commerce_order_mail_finish", ORDER_MAIL_UPDATED,
+    "OrderMailUpdated", "Record an order email outcome", "Record the outcome of a mail hand-off.",
+    destructive: false
+);
 
 internal_action!(
     CompleteOrderCancellation -> OrderSummary, "commerce_order_cancellation_complete", ORDER_CANCELLED,

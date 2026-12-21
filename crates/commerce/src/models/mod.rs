@@ -25,7 +25,7 @@ pub(crate) use catalog::{
     LeafSite, LeafState, OptionValue, ProductOption, Variant, VariantOptionValue, VariantStatus,
 };
 pub(crate) use customers::{Company, CustomerGroup};
-pub(crate) use order::{Order, OrderStatus};
+pub(crate) use order::{Order, OrderMail, OrderStatus};
 pub(crate) use payment::{PaymentAttempt, PaymentRefund};
 pub(crate) use prices::{
     CurrencyMode, Price, PriceList, PriceListCurrency, PriceListKind, PriceListMarket,

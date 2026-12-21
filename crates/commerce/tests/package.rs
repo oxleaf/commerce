@@ -130,7 +130,8 @@ async fn the_app_boots_with_commerce_installed() {
 
 /// Commerce's tables: the catalog, where each leaf is live, customers, price lists and exchange
 /// rates.
-const TABLES: [&str; 19] = [
+const TABLES: [&str; 20] = [
+    "commerce_order_mails",
     "commerce_payments",
     "commerce_refunds",
     "commerce_orders",
@@ -219,6 +220,7 @@ async fn the_extension_declares_every_commerce_table() {
             "commerce_option_values",
             "commerce_options",
             "commerce_order_lines",
+            "commerce_order_mails",
             "commerce_order_sequences",
             "commerce_orders",
             "commerce_payments",
@@ -318,6 +320,15 @@ async fn the_payment_scheduler_command_is_installed_with_the_package() {
     assert!(
         app.command_names()
             .contains(&"commerce:payments-sync".to_owned())
+    );
+}
+
+#[laravel::test]
+async fn the_order_mail_recovery_command_is_registered_on_the_installation() {
+    let app = kit_app().await;
+    assert!(
+        app.command_names()
+            .contains(&"commerce:order-mails-send".to_owned())
     );
 }
 

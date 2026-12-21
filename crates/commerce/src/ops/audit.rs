@@ -43,6 +43,8 @@ pub(crate) const CARTS_PRUNED: &str = "commerce.carts_pruned";
 pub(crate) const ORDER_PLACED: &str = "commerce.order_placed";
 pub(crate) const ORDER_CANCELLED: &str = "commerce.order_cancelled";
 pub(crate) const ORDER_PAID: &str = "commerce.order_paid";
+pub(crate) const ORDER_MAIL_REQUESTED: &str = "commerce.order_mail_requested";
+pub(crate) const ORDER_MAIL_UPDATED: &str = "commerce.order_mail_updated";
 pub(crate) const ORDER_FULFILLED: &str = "commerce.order_fulfilled";
 pub(crate) const ORDER_EXPIRED: &str = "commerce.order_expired";
 pub(crate) const ORDER_VAT_REVIEWED: &str = "commerce.order_vat_reviewed";
@@ -53,7 +55,17 @@ pub(crate) const PAYMENT_REVIEWED: &str = "commerce.payment_reviewed";
 pub(crate) const REFUND_REQUESTED: &str = "commerce.refund_requested";
 
 /// Every code with its English and Dutch text.
-const CODES: [(&str, &str, &str); 27] = [
+const CODES: [(&str, &str, &str); 29] = [
+    (
+        ORDER_MAIL_REQUESTED,
+        "Order email requested",
+        "Bestelmail aangevraagd",
+    ),
+    (
+        ORDER_MAIL_UPDATED,
+        "Order email delivery updated",
+        "Bezorgstatus bestelmail bijgewerkt",
+    ),
     (
         ORDER_CANCELLATION,
         "Order cancellation",

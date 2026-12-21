@@ -377,6 +377,7 @@ impl PlaceOrder {
             _ => return Err(gateways::unavailable()),
         }
         review.quote = fresh;
+        crate::order_mail::facts::freeze_titles(cx, &review.site, &mut review.quote).await?;
         save(cx, review, &cart, confirmation_digest).await
     }
 }
@@ -464,6 +465,8 @@ async fn save(
         cart.visitor_changed_at
     };
     finish_cart(cx, cart, &mut order, last_visit).await?;
+    crate::order_mail::delivery::prepare(cx, &order, crate::order_mail::MailKind::Placed, None)
+        .await?;
 
     let mut result = changed(
         summary(&order)?,

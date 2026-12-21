@@ -395,6 +395,26 @@ event! {
 }
 
 event! {
+    /// An order manager requested another copy for the original buyer.
+    OrderMailRequested {
+        /// The order id.
+        order: Uuid,
+        /// The delivery id.
+        delivery: Uuid,
+    }
+}
+
+event! {
+    /// Delivery progress changed. The actual message is private.
+    OrderMailUpdated {
+        /// The order id.
+        order: Uuid,
+        /// The delivery id.
+        delivery: Uuid,
+    }
+}
+
+event! {
     /// An attempt or a refund on it changed. Read the current details with order permission.
     PaymentUpdated {
         /// The order id.

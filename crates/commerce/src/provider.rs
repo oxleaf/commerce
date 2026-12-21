@@ -61,6 +61,10 @@ impl ServiceProvider for CommerceServiceProvider {
             .every_minute()
             .on_one_runner()
             .without_overlapping_for(PAYMENT_SYNC_LEASE);
+        app.schedule()
+            .command("commerce:order-mails-send")
+            .every_minute()
+            .on_one_runner();
         // A time the boot check refuses schedules nothing, so the boot fails with commerce's
         // problem rather than with the scheduler's, which checks its tasks before any boot.
         if let Some(time) = markets::scheduled_rate_import(&self.builder) {

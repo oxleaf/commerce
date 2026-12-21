@@ -41,8 +41,9 @@ written in full (`1.43.0`), as in the core; the workspace's own crates are `=x.y
 
 `crates/commerce` follows the Laravel Rust package skeleton
 (`ryangjchandler/laravel-rust-package-skeleton`) and the framework's `packages.md`. Commerce
-provides JSON routes for the shop and ships no views or assets. Its admin screens are declarative
-resources that the core renders.
+provides JSON routes for the shop. The customer order emails and private status page include
+replaceable defaults under `src/order_mail/`. Its admin screens are declarative resources
+that the core renders.
 
 - **Layout:** `src/lib.rs` holds only `mod` declarations and public exports (Rust skips a file no
   `mod` line names, so `discover` never sees it); `src/provider.rs` only registers the package's

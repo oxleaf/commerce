@@ -151,6 +151,7 @@ impl Market {
 /// ```
 #[derive(Clone, Debug, Default)]
 pub struct CommerceBuilder {
+    pub(crate) order_mail: crate::order_mail::Preferences,
     purchasable: Vec<&'static str>,
     markets: Vec<Market>,
     tax_categories: Vec<TaxCategory>,
@@ -300,6 +301,7 @@ impl Eq for SharedProvider {}
 /// The checked configuration, fixed at boot: a singleton of the app's container.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct CommerceSettings {
+    pub(crate) order_mail: crate::order_mail::Preferences,
     purchasable: Vec<&'static str>,
     markets: Vec<ConfiguredMarket>,
     tax_categories: Vec<TaxCategory>,

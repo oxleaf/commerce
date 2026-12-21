@@ -134,7 +134,7 @@ fn not_payable() -> Error {
     )
 }
 
-async fn has_ended_attempt(order: Uuid) -> Result<bool, Error> {
+pub(crate) async fn has_ended_attempt(order: Uuid) -> Result<bool, Error> {
     PaymentAttempt::query()
         .use_write_connection()
         .filter(

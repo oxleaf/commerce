@@ -183,6 +183,15 @@ impl Change {
         };
         update.await.map_err(db_failed)?;
 
+        if matches!(self, Self::Confirm) {
+            crate::order_mail::delivery::prepare(
+                cx,
+                &order,
+                crate::order_mail::MailKind::Paid,
+                None,
+            )
+            .await?;
+        }
         if matches!(
             self,
             Self::Cancel(_) | Self::CompleteCancellation | Self::Confirm | Self::Expire

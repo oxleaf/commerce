@@ -15,7 +15,8 @@ use crate::{actions, capabilities, messages, reads};
 pub struct Commerce;
 
 /// The tables commerce's migrations create, which only commerce's own actions write.
-const TABLES: [&str; 26] = [
+const TABLES: [&str; 27] = [
+    "commerce_order_mails",
     "commerce_payments",
     "commerce_refunds",
     "commerce_order_sequences",
@@ -106,6 +107,8 @@ mod tests {
                 "commerce.order_cancelled",
                 "commerce.order_expired",
                 "commerce.order_fulfilled",
+                "commerce.order_mail_requested",
+                "commerce.order_mail_updated",
                 "commerce.order_paid",
                 "commerce.order_placed",
                 "commerce.order_vat_reviewed",

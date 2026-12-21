@@ -37,6 +37,7 @@ mod migration;
 )]
 mod models;
 mod ops;
+pub mod order_mail;
 mod orders;
 pub mod payments;
 mod prices;

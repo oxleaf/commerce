@@ -173,13 +173,10 @@ async fn ac_order_05_a_cart_must_still_be_current_complete_and_buyable() {
     assert_eq!(rows(&app, "commerce_cart_lines").await, 0);
 }
 
-#[laravel::test]
-async fn ac_order_14_pricing_sku_delivery_and_tax_are_frozen_at_placement() {
-    let app = shop().await;
-    let original = placed(&app, 1).await;
+pub(super) async fn change_catalog(app: &TestApp) {
     let ada = app.as_user("ada");
-    set_price(&app, 2100).await;
-    let red = fixture::variant_id(&app, "HO-RED").await;
+    set_price(app, 2100).await;
+    let red = fixture::variant_id(app, "HO-RED").await;
     let variant = ada
         .read_json("commerce_variant_get", json!({"variant":red}))
         .await
@@ -207,7 +204,7 @@ async fn ac_order_14_pricing_sku_delivery_and_tax_are_frozen_at_placement() {
     )
     .await
     .expect("change shipping");
-    let rate = nl_rate(&app).await;
+    let rate = nl_rate(app).await;
     ada.dispatch_json(
         "commerce_tax_rate_update",
         json!({
@@ -216,6 +213,13 @@ async fn ac_order_14_pricing_sku_delivery_and_tax_are_frozen_at_placement() {
     )
     .await
     .expect("change VAT");
+}
+
+#[laravel::test]
+async fn ac_order_14_pricing_sku_delivery_and_tax_are_frozen_at_placement() {
+    let app = shop().await;
+    let original = placed(&app, 1).await;
+    change_catalog(&app).await;
     let frozen = order(&app, original["number"].as_str().unwrap()).await;
     assert_eq!(frozen, original);
     let line = &frozen["lines"][0];
