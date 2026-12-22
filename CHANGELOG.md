@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.1.0-alpha.6
+
+Requires [Oxleaf CMS `0.1.0-alpha.7`](https://github.com/oxleaf/cms/releases/tag/v0.1.0-alpha.7)
+and Laravel Rust `0.4.0`. Update the site's Oxleaf frontend packages to match the CMS.
+When upgrading from alpha.5, let running mail jobs finish before replacing workers.
+No database migration is needed for this release.
+
 - [Order emails](crates/commerce/README.md#customer-emails-and-private-order-status)
   wait for a definitive payment result. Buyers who pay immediately receive one complete
   paid overview. An unsuccessful attempt on a payable order sends an overview with a

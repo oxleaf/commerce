@@ -12,8 +12,8 @@ Use these versions together in a Laravel Rust 0.4.0 application.
 
 ```toml
 [dependencies]
-oxleaf = "=0.1.0-alpha.6"
-oxleaf-commerce = "=0.1.0-alpha.5"
+oxleaf = "=0.1.0-alpha.7"
+oxleaf-commerce = "=0.1.0-alpha.6"
 ```
 
 Then install commerce with two lines:
@@ -903,8 +903,8 @@ independently of fulfillment, inventory and the original order total.
 
 ## Customer emails and private order status
 
-The timing below applies to the unreleased changes after alpha.5. That release sends
-the overview at placement. Let running mail jobs finish before replacing workers.
+When upgrading from alpha.5, let running mail jobs finish before replacing workers.
+Starting with alpha.6, Commerce waits for a payment result on orders with an amount due.
 
 Run `migrate` to create the delivery history. Configure the site's Laravel mailer and sender,
 run its queue worker and run the scheduler once a minute. Both messages are enabled by
