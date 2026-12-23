@@ -101,10 +101,8 @@ pub(crate) fn stale_version(
     )
 }
 
-/// The actor reference of the stored `updated_by_kind` and `updated_by_id` columns: the user or
-/// the token by id, as core's own rows read them. Core resolves user and token names with
-/// crate-private lookups, so the names stay empty; an extension, the system or a value no actor
-/// has reads as the system.
+/// The stored writer of a Commerce row. The editor resolves user and token
+/// names inside the active transaction when an edit conflicts.
 pub(crate) fn actor_ref(kind: &str, id: Option<Uuid>) -> ActorRef {
     let mut actor = ActorRef {
         kind: ActorKind::System,
@@ -126,6 +124,10 @@ pub(crate) fn actor_ref(kind: &str, id: Option<Uuid>) -> ActorRef {
                 actor.kind = ActorKind::Token;
                 actor.token = Some(token);
             }
+        }
+        ("extension", _) => {
+            actor.kind = ActorKind::Extension;
+            actor.namespace = Some(<crate::Commerce as oxleaf::Extension>::NAMESPACE.to_owned());
         }
         _ => {}
     }
