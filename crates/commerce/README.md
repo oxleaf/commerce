@@ -12,7 +12,7 @@ Use these versions together in a Laravel Rust 0.5.0 application.
 
 ```toml
 [dependencies]
-oxleaf = "=0.1.0-beta.1"
+oxleaf = "=0.1.0-beta.2"
 oxleaf-commerce = "=0.1.0-alpha.7"
 ```
 

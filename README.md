@@ -30,7 +30,7 @@ for upgrade instructions and current limits.
 
 ## Installing
 
-Commerce 0.1.0-alpha.7 works with [Oxleaf CMS 0.1.0-beta.1](https://github.com/oxleaf/cms/releases/tag/v0.1.0-beta.1)
+Commerce 0.1.0-alpha.7 works with [Oxleaf CMS 0.1.0-beta.2](https://github.com/oxleaf/cms/releases/tag/v0.1.0-beta.2)
 and Laravel Rust 0.5.0. See the [installation guide](crates/commerce/README.md) for setup, markets and roles.
 
 ## Where things live
