@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- [Product administration](crates/commerce/README.md#product-administration) adds
+  optional Variants, Options and Prices tabs to the Oxleaf editor. Manage stock
+  and fixed prices, including quantity tiers, independently of the product draft.
+  Requires [Oxleaf CMS `0.1.0-beta.2`](https://github.com/oxleaf/cms/releases/tag/v0.1.0-beta.2).
+
 ## 0.1.0-alpha.7
 
 Requires [Oxleaf CMS `0.1.0-beta.1`](https://github.com/oxleaf/cms/releases/tag/v0.1.0-beta.1)

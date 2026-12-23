@@ -13,6 +13,7 @@
 
 mod access;
 mod actions;
+mod admin;
 pub mod capabilities;
 mod cart;
 mod catalog;
@@ -51,6 +52,7 @@ mod tax;
 #[cfg(test)]
 mod tests;
 
+pub use admin::{CommerceAdmin, ProductTypes};
 pub use config::CommerceConfig;
 pub use extension::Commerce;
 pub use markets::{CommerceBuilder, Market};

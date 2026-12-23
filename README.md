@@ -25,7 +25,9 @@
 The pluggable e-commerce extension for [Oxleaf CMS](https://github.com/oxleaf/cms), built on Laravel
 Rust. Add a catalogue, prices, a guest cart and checkout to your site. Commerce calculates tax
 and shipping, handles Mollie payments and refunds, and sends order emails with a private
-status page. Manage the shop through Oxleaf's CLI and MCP. See the [changelog](CHANGELOG.md)
+status page. Manage the shop through Oxleaf's CLI and MCP. The
+[product editor](crates/commerce/README.md#product-administration) also supports
+variants, options, stock and prices. See the [changelog](CHANGELOG.md)
 for upgrade instructions and current limits.
 
 ## Installing

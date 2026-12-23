@@ -8,7 +8,8 @@ the pure price, tax and shipping calculations in
 
 ## Installing
 
-Use these versions together in a Laravel Rust 0.5.0 application.
+The latest published pair for a Laravel Rust 0.5.0 application is shown below.
+The product administration features described below are available on this branch.
 
 ```toml
 [dependencies]
@@ -71,6 +72,64 @@ Until then commerce does not know where the leaves of existing variants are live
 existing variant is unsellable. The command writes that from core and is safe to run again: a run
 that finds everything in step changes nothing.
 
+## Product administration
+
+The site can add three tabs to its product editor. Oxleaf supplies the tables,
+dialogs, translations and conflict handling. The existing headless registration
+continues to work. To enable the tabs, use the same type in both registrations
+in place of `Commerce` and `CommerceServiceProvider::new`.
+
+```rust
+// src/oxleaf.rs
+pub type Shop = oxleaf_commerce::CommerceAdmin<Product>;
+
+// In configure, after registering the Product content type
+ox.extension::<Shop>();
+
+// src/app.rs, after Oxleaf's provider
+providers.add(crate::oxleaf::Shop::provider(|c| {
+    // Keep the site's markets, tax categories, gateways and other settings here.
+    c.market(Market::new("eu").sites(&["demo-en", "demo-nl"]).currencies(&["EUR"]));
+}));
+```
+
+`Shop::provider` marks the type as purchasable. For several product types,
+declare their handles once and use that declaration for `Shop`.
+
+```rust
+use oxleaf::schema::ContentType;
+use oxleaf_commerce::{CommerceAdmin, ProductTypes};
+
+pub struct Catalogue;
+
+impl ProductTypes for Catalogue {
+    const HANDLES: &'static [&'static str] = &[Product::HANDLE, Ticket::HANDLE];
+}
+
+pub type Shop = CommerceAdmin<Catalogue>;
+```
+
+Save the product once to open its tabs. **Saving a Commerce dialog takes
+effect immediately** across the sites sharing the record. It leaves the
+product draft and publication state alone.
+
+- **Variants** shows SKU, choices, status, availability on this site and stock.
+  New variants start active. Enter one option code and value code per option
+  using the choices shown in the form. A blank stock count disables tracking.
+  Zero means out of stock. You can correct an archived variant's stock without
+  restoring it. Restoring a variant leaves it inactive.
+- **Options** manages option codes, labels and ordered values. Adding an option
+  assigns the first value to existing variants. A value in use cannot be removed.
+- **Prices** lists the fixed currencies of existing price lists, including
+  the base currency. Enter a unit price such as `14.95` or `14,95` for EUR.
+  Leave out thousands separators. Zero sets a free price. Remove a price with
+  the separate confirmation. Keep a price from one unit while higher tiers exist.
+  Derived currencies follow the price list. The last valid price save wins.
+
+The catalogue and price permissions below apply independently. A manager can
+change prices only on lists they manage across all affected sites. The tabs
+add no storefront scripts, database migrations, CLI commands or MCP tools.
+
 ## What commerce registers
 
 `Commerce` registers everything under the namespace `commerce`; `extension_list` shows it.
@@ -83,8 +142,7 @@ that finds everything in step changes nothing.
 - **Capabilities, audit codes and target kinds**: see below; the audit log names commerce's
   changes with codes such as `commerce.prices_set` and targets such as `commerce.price_list`.
 - Only commerce's own actions write the 27 `commerce_` tables.
-- **No admin screens yet**: every read and action is shaped for core's declarative resources,
-  which commerce registers in a later block.
+- `CommerceAdmin` also registers the product tabs and their form actions and reads.
 
 ### Capabilities and roles
 
@@ -213,10 +271,10 @@ later listeners, the site's and other extensions', still run. `commerce:variants
 every variant in step after a missed sync; it never archives a variant, and a leaf core no longer
 has is live nowhere.
 
-The sync is not yet serialized with the leaf's other writes. A publish that commits while a
-variant is being created on the same leaf can leave the new variant unsellable on that site:
-creating it read the leaf before the publish, and the publish's sync ran before the variant
-existed. `commerce:variants-sync` repairs it.
+Catalogue edits from the admin, CLI and MCP lock the product's localizations
+before checking the options and variants. Concurrent requests cannot create
+two SKUs with the same option combination. The event listeners still run after
+the CMS commits. The lock applies while the product exists.
 
 ### Events
 

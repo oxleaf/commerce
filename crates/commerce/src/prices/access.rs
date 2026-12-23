@@ -86,9 +86,19 @@ impl SetPrices {
         principal: &Principal,
         settings: &CommerceSettings,
     ) -> Result<(), Error> {
-        let stored = stored_markets(self.price_list).await?;
-        require_manage(access, principal, settings, &stored, &[]).await
+        authorize_price_change(self.price_list, access, principal, settings).await
     }
+}
+
+/// Checks management of the named list on all of its sites.
+pub(crate) async fn authorize_price_change(
+    list: PriceListId,
+    access: &Access,
+    principal: &Principal,
+    settings: &CommerceSettings,
+) -> Result<(), Error> {
+    let stored = stored_markets(list).await?;
+    require_manage(access, principal, settings, &stored, &[]).await
 }
 
 /// The stored markets of the list `list`.
@@ -121,20 +131,27 @@ async fn require_manage(
     stored: &[String],
     input: &[String],
 ) -> Result<(), Error> {
-    let configured = all_sites(settings);
-    let sites = if has_removed_market(settings, stored) {
-        configured.clone()
-    } else {
-        let markets: Vec<&String> = stored.iter().chain(input).collect();
-        sites_of_markets(settings, &markets)
-    };
+    let sites = management_sites(settings, stored, input);
     if !sites.is_empty() {
         return require_on_every_site(access, principal, PRICES_MANAGE, &sites).await;
     }
-    if holds_on_any_site(access, principal, PRICES_MANAGE, &configured).await? {
+    if holds_on_any_site(access, principal, PRICES_MANAGE, &all_sites(settings)).await? {
         return Ok(());
     }
     access
         .capability(principal, PRICES_MANAGE.into(), None)
         .await
+}
+
+/// The sites a manager needs for the stored list and its new markets.
+pub(crate) fn management_sites<'a>(
+    settings: &'a CommerceSettings,
+    stored: &[String],
+    input: &[String],
+) -> Vec<&'a str> {
+    if has_removed_market(settings, stored) {
+        return all_sites(settings);
+    }
+    let markets: Vec<&String> = stored.iter().chain(input).collect();
+    sites_of_markets(settings, &markets)
 }

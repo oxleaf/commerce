@@ -102,6 +102,20 @@ pub(crate) fn uk() -> Market {
 /// (`commerce.prices.view`), and the users `sam` (shop manager on the site `demo-en`), `max` (shop
 /// manager on the site group `demo`) and `vera` (price viewer on the site `demo-en`).
 pub(crate) fn access_builder() -> TestAppBuilder {
+    with_access(
+        registration,
+        CommerceServiceProvider::new(|c| {
+            configure(c);
+            c.market(uk());
+        }),
+    )
+}
+
+/// The same roles and users with the site's choice of Commerce registration.
+pub(super) fn with_access(
+    register: fn(&mut Oxleaf),
+    provider: CommerceServiceProvider,
+) -> TestAppBuilder {
     let user = |name, email, assignment| SeedUser {
         name,
         email,
@@ -109,8 +123,8 @@ pub(crate) fn access_builder() -> TestAppBuilder {
         assignments: vec![assignment],
     };
     TestApp::builder()
-        .configure(|ox: &mut Oxleaf| {
-            registration(ox);
+        .configure(move |ox: &mut Oxleaf| {
+            register(ox);
             ox.role(
                 Role::new("shop-manager")
                     .label("en", "Shop manager")
@@ -125,10 +139,7 @@ pub(crate) fn access_builder() -> TestAppBuilder {
             );
         })
         .seed(Fixture::Ux)
-        .provider(CommerceServiceProvider::new(|c| {
-            configure(c);
-            c.market(uk());
-        }))
+        .provider(provider)
         .user(user(
             "Sam Shop",
             "sam@oxleaf.test",

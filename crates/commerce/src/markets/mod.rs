@@ -230,6 +230,11 @@ impl CommerceBuilder {
         self
     }
 
+    /// Share the editor's statically registered types with the provider.
+    pub(crate) fn product_types(&mut self, handles: &[&'static str]) {
+        self.purchasable.extend_from_slice(handles);
+    }
+
     /// Adds a market.
     pub fn market(&mut self, market: Market) -> &mut Self {
         self.markets.push(market);

@@ -24,6 +24,7 @@ use crate::capabilities::{
 use crate::cart::actions::{PruneCarts, UpdateCart, VisitCart, VisitedCart};
 use crate::cart::reads::CartDetail;
 use crate::catalog::lifecycle::{SyncLeafVariants, SyncedVariants};
+use crate::catalog::lock::lock_product;
 use crate::catalog::options::{CreateOption, DeleteOption, UpdateOption};
 use crate::catalog::reads::{OptionView, VariantView};
 use crate::catalog::variants::{
@@ -138,7 +139,7 @@ const fn needs(capability: ExtensionCapability) -> Permission {
 /// audit code, event, title, description and `destructive`, with `user_only: false` and both
 /// transports; `authorize` as the check of the install-wide `$needs`, or as the `authorize` body
 /// given, which checks the input's own target; `validate` and `execute` as the operation's own,
-/// with the [`OpCx`] of the dispatch.
+/// with the [`OpCx`] of the dispatch. `lock`, when given, takes the write's lock before validation.
 macro_rules! action {
     (
         $input:ident -> $output:ty,
@@ -148,7 +149,7 @@ macro_rules! action {
         $title:literal,
         $description:literal,
         needs: $needs:expr,
-        destructive: $destructive:literal
+        destructive: $destructive:literal $(, lock: $lock:path)?
     ) => {
         action!(
             $input -> $output,
@@ -160,6 +161,7 @@ macro_rules! action {
             needs: $needs,
             destructive: $destructive,
             authorize: |_input, cx| require(&*cx, $needs).await
+            $(, lock: $lock)?
         );
     };
     (
@@ -172,6 +174,7 @@ macro_rules! action {
         needs: $needs:expr,
         destructive: $destructive:literal,
         authorize: |$this:ident, $cx:ident| $authorize:expr
+        $(, lock: $lock:path)?
     ) => {
         impl Action for $input {
             type Output = $output;
@@ -195,6 +198,7 @@ macro_rules! action {
             }
 
             async fn validate(&self, cx: &mut ActionCx<'_>) -> Result<(), Error> {
+                $($lock(self, cx).await?;)?
                 let settings = settings().await?;
                 $input::validate(self, &op_cx(cx, &settings, Self::META.name)).await
             }
@@ -216,7 +220,8 @@ action!(
     "Adds an option such as size to a purchasable leaf, with its values in order. Every variant \
      the leaf already has gets the option's first value.",
     needs: CATALOG_MANAGE,
-    destructive: false
+    destructive: false,
+    lock: lock_product
 );
 
 action!(
@@ -228,7 +233,8 @@ action!(
     "Changes an option's label and its values, in order. A value left out is removed, which no \
      variant may still have.",
     needs: CATALOG_MANAGE,
-    destructive: false
+    destructive: false,
+    lock: lock_product
 );
 
 action!(
@@ -240,7 +246,8 @@ action!(
     "Deletes an option and its values while its leaf has at most one variant that is not \
      archived; the variants lose their value of it.",
     needs: CATALOG_MANAGE,
-    destructive: true
+    destructive: true,
+    lock: lock_product
 );
 
 action!(
@@ -252,7 +259,8 @@ action!(
     "Adds a variant with its own SKU to a purchasable leaf, with one value of each of the leaf's \
      options.",
     needs: CATALOG_MANAGE,
-    destructive: false
+    destructive: false,
+    lock: lock_product
 );
 
 action!(
@@ -263,7 +271,8 @@ action!(
     "Update a variant",
     "Changes a variant's SKU, status, option values or measures.",
     needs: CATALOG_MANAGE,
-    destructive: false
+    destructive: false,
+    lock: lock_product
 );
 
 action!(
@@ -274,7 +283,8 @@ action!(
     "Reorder variants",
     "Puts every variant of a leaf, archived ones included, in a new order.",
     needs: CATALOG_MANAGE,
-    destructive: false
+    destructive: false,
+    lock: lock_product
 );
 
 action!(
@@ -285,7 +295,8 @@ action!(
     "Archive a variant",
     "Stops selling a variant and keeps it for the orders that refer to it.",
     needs: CATALOG_MANAGE,
-    destructive: false
+    destructive: false,
+    lock: lock_product
 );
 
 action!(
@@ -297,7 +308,8 @@ action!(
     "Brings an archived variant back as inactive, when no other variant of its leaf has its \
      option values.",
     needs: CATALOG_MANAGE,
-    destructive: false
+    destructive: false,
+    lock: lock_product
 );
 
 action!(
@@ -569,7 +581,7 @@ action!(
 
 /// The context of an operation that an action runs, for the action `action`: the dispatch's now,
 /// its principal's actor and source, and the dispatch's transaction, which sees its own writes.
-fn op_cx<'a>(
+pub(crate) fn op_cx<'a>(
     cx: &'a mut ActionCx<'_>,
     settings: &'a CommerceSettings,
     action: &'static str,

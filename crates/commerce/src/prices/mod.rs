@@ -20,6 +20,8 @@ pub(crate) mod reads;
 pub(crate) mod resolve;
 pub(crate) mod set_prices;
 
+pub(crate) use access::{authorize_price_change, management_sites};
+
 use std::collections::BTreeMap;
 
 use laravel::db::{self, col};

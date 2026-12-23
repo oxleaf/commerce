@@ -11,6 +11,7 @@
 //! two concurrent writers the second gets `StaleVersion`.
 
 pub(crate) mod lifecycle;
+pub(crate) mod lock;
 pub(crate) mod options;
 pub(crate) mod reads;
 pub(crate) mod sellable;
@@ -146,7 +147,7 @@ pub(crate) async fn options_of(leaf: Uuid) -> Result<Vec<LoadedOption>, Error> {
 }
 
 /// The values of the options `ids`, by option, each by position.
-async fn values_of(ids: &[Uuid]) -> Result<BTreeMap<Uuid, Vec<OptionValue>>, Error> {
+pub(crate) async fn values_of(ids: &[Uuid]) -> Result<BTreeMap<Uuid, Vec<OptionValue>>, Error> {
     let values = OptionValue::query()
         .use_write_connection()
         .filter(OptionValue::option_id.is_in(ids))
