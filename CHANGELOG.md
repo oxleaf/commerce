@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 0.1.0-alpha.7
+
+Requires [Oxleaf CMS `0.1.0-beta.1`](https://github.com/oxleaf/cms/releases/tag/v0.1.0-beta.1)
+and Laravel Rust `0.5.0`. Upgrade both together with commerce, and update the site's Oxleaf
+frontend packages to match the CMS. No database migration is needed for this release.
+
+- Laravel Rust `0.5.0` retries a query once after a lost database connection, but never inside
+  a transaction. Commerce writes orders, payments, refunds and emails inside one, so a retry
+  cannot repeat them.
+
 ## 0.1.0-alpha.6
 
 Requires [Oxleaf CMS `0.1.0-alpha.7`](https://github.com/oxleaf/cms/releases/tag/v0.1.0-alpha.7)

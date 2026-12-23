@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/commerce-pricing", "crates/commerce"]
 
 [workspace.package]
-version = "0.1.0-alpha.6"
+version = "0.1.0-alpha.7"
 edition = "2024"
 rust-version = "1.99"
 license = "MIT"
@@ -12,7 +12,7 @@ repository = "https://github.com/oxleaf/commerce"
 [workspace.dependencies]
 # The rate provider trait (`#[async_trait::async_trait]`); core pins =0.1.92.
 async-trait = "0.1.92"
-oxleaf-commerce-pricing = { path = "crates/commerce-pricing", version = "=0.1.0-alpha.6" }
+oxleaf-commerce-pricing = { path = "crates/commerce-pricing", version = "=0.1.0-alpha.7" }
 # Money lives in its own repository with its own version line.
 oxleaf-money = "0.1.0-alpha.2"
 # Oxleaf CMS as published. `scripts/check-core-main.sh` and a CI job build against core's
@@ -20,9 +20,9 @@ oxleaf-money = "0.1.0-alpha.2"
 # commerce forces none on it. Without a driver `oxleaf` does not compile, so the workspace builds
 # through its test targets (which enable `testing`): `cargo clippy --all-targets` and `cargo test`,
 # never a plain `cargo build` or `check`.
-oxleaf = { version = "0.1.0-alpha.7", default-features = false }
+oxleaf = { version = "0.1.0-beta.1", default-features = false }
 # Keep the framework in step with core. Each crate enables only the features it uses.
-laravel-rust = { version = "0.4.0", default-features = false }
+laravel-rust = { version = "0.5.0", default-features = false }
 # Instants (`at`, `observed_at`) use the same jiff type as `laravel::time::Timestamp`.
 jiff = { version = "1.1.0", default-features = false, features = ["std", "serde"] }
 rust_decimal = { version = "1.43.0", default-features = false, features = ["std", "serde-with-str"] }
