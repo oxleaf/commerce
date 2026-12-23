@@ -8,12 +8,12 @@ the pure price, tax and shipping calculations in
 
 ## Installing
 
-Use these versions together in a Laravel Rust 0.4.0 application.
+Use these versions together in a Laravel Rust 0.5.0 application.
 
 ```toml
 [dependencies]
-oxleaf = "=0.1.0-alpha.7"
-oxleaf-commerce = "=0.1.0-alpha.6"
+oxleaf = "=0.1.0-beta.1"
+oxleaf-commerce = "=0.1.0-alpha.7"
 ```
 
 Then install commerce with two lines:

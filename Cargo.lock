@@ -2700,7 +2700,7 @@ dependencies = [
 
 [[package]]
 name = "oxleaf-commerce"
-version = "0.1.0-alpha.6"
+version = "0.1.0-alpha.7"
 dependencies = [
  "async-trait",
  "laravel-rust",
@@ -2721,7 +2721,7 @@ dependencies = [
 
 [[package]]
 name = "oxleaf-commerce-pricing"
-version = "0.1.0-alpha.6"
+version = "0.1.0-alpha.7"
 dependencies = [
  "jiff",
  "oxleaf-money",

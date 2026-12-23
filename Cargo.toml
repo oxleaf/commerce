@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/commerce-pricing", "crates/commerce"]
 
 [workspace.package]
-version = "0.1.0-alpha.6"
+version = "0.1.0-alpha.7"
 edition = "2024"
 rust-version = "1.99"
 license = "MIT"
@@ -12,7 +12,7 @@ repository = "https://github.com/oxleaf/commerce"
 [workspace.dependencies]
 # The rate provider trait (`#[async_trait::async_trait]`); core pins =0.1.92.
 async-trait = "0.1.92"
-oxleaf-commerce-pricing = { path = "crates/commerce-pricing", version = "=0.1.0-alpha.6" }
+oxleaf-commerce-pricing = { path = "crates/commerce-pricing", version = "=0.1.0-alpha.7" }
 # Money lives in its own repository with its own version line.
 oxleaf-money = "0.1.0-alpha.2"
 # Oxleaf CMS as published. `scripts/check-core-main.sh` and a CI job build against core's
