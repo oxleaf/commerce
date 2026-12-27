@@ -8,13 +8,12 @@ the pure price, tax and shipping calculations in
 
 ## Installing
 
-The latest published pair for a Laravel Rust 0.5.0 application is shown below.
-The product administration features described below are available on this branch.
+Use these versions together in a Laravel Rust 0.7.0 application.
 
 ```toml
 [dependencies]
-oxleaf = "=0.1.0-beta.2"
-oxleaf-commerce = "=0.1.0-alpha.7"
+oxleaf = "=0.1.0-beta.3"
+oxleaf-commerce = "=0.1.0-alpha.8"
 ```
 
 Then install commerce with two lines:

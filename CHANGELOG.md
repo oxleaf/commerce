@@ -1,11 +1,17 @@
 # Changelog
 
-## Unreleased
+## 0.1.0-alpha.8
+
+Requires [Oxleaf CMS `0.1.0-beta.3`](https://github.com/oxleaf/cms/releases/tag/v0.1.0-beta.3)
+and Laravel Rust `0.7.0`. Upgrade both together with commerce, and update the site's Oxleaf
+frontend packages to match the CMS. Follow the
+[Laravel Rust upgrade guide](https://github.com/laravel/rust-framework/blob/v0.7.0/docs/upgrade.md)
+for `0.6.0` and `0.7.0` in the site's own code. No database migration is needed for this release.
 
 - [Product administration](crates/commerce/README.md#product-administration) adds
   optional Variants, Options and Prices tabs to the Oxleaf editor. Manage stock
-  and fixed prices, including quantity tiers, independently of the product draft.
-  Requires [Oxleaf CMS `0.1.0-beta.2`](https://github.com/oxleaf/cms/releases/tag/v0.1.0-beta.2).
+  and fixed prices, including quantity tiers, independently of the product draft. The tabs
+  are opt-in: a site that keeps its current registration works as before.
 
 ## 0.1.0-alpha.7
 

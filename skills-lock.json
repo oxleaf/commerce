@@ -1,25 +1,25 @@
 {
   "skills": {
     "ai-sdk": {
-      "commit": "2b825621c61a6118256dcc3186a084f18ef2da4b",
+      "commit": "6f13e0f7ab4a0382e915c1e3bc6dbfe2dda8f546",
       "computedHash": "109e741a304104087b7e571c28098ee37201f511cc4073eddd44dc4ec304d309",
-      "ref": "v0.5.0",
+      "ref": "v0.7.0",
       "skillPath": ".agents/skills/ai-sdk/SKILL.md",
       "source": "laravel/rust",
       "sourceType": "github"
     },
     "auth-and-authorization": {
-      "commit": "2b825621c61a6118256dcc3186a084f18ef2da4b",
-      "computedHash": "cb522dea66b16a7a4493d88aafb325234ff6bb49b398920ae880f57c271691d0",
-      "ref": "v0.5.0",
+      "commit": "6f13e0f7ab4a0382e915c1e3bc6dbfe2dda8f546",
+      "computedHash": "256533dfc91705edabd4d97b6d7ce89718055dc8c52b0e94265712b94241d69c",
+      "ref": "v0.7.0",
       "skillPath": ".agents/skills/auth-and-authorization/SKILL.md",
       "source": "laravel/rust",
       "sourceType": "github"
     },
     "database-and-models": {
-      "commit": "2b825621c61a6118256dcc3186a084f18ef2da4b",
+      "commit": "6f13e0f7ab4a0382e915c1e3bc6dbfe2dda8f546",
       "computedHash": "0850356e965b13364f66bbf9ffe09413c98615ca62058966db5fbfad51785a91",
-      "ref": "v0.5.0",
+      "ref": "v0.7.0",
       "skillPath": ".agents/skills/database-and-models/SKILL.md",
       "source": "laravel/rust",
       "sourceType": "github"
@@ -32,17 +32,17 @@
       "sourceType": "github"
     },
     "inertia-frontend": {
-      "commit": "2b825621c61a6118256dcc3186a084f18ef2da4b",
+      "commit": "6f13e0f7ab4a0382e915c1e3bc6dbfe2dda8f546",
       "computedHash": "ee6451e4333ae44a880869a2b6c5ba1b739a5afa80c98f99a72f7f361726b9c9",
-      "ref": "v0.5.0",
+      "ref": "v0.7.0",
       "skillPath": ".agents/skills/inertia-frontend/SKILL.md",
       "source": "laravel/rust",
       "sourceType": "github"
     },
     "queues-and-workflows": {
-      "commit": "2b825621c61a6118256dcc3186a084f18ef2da4b",
+      "commit": "6f13e0f7ab4a0382e915c1e3bc6dbfe2dda8f546",
       "computedHash": "3f143def3e6a88869252a1ce95b82bdbc11f342c582722ffe71bb13f5d03ae8d",
-      "ref": "v0.5.0",
+      "ref": "v0.7.0",
       "skillPath": ".agents/skills/queues-and-workflows/SKILL.md",
       "source": "laravel/rust",
       "sourceType": "github"
@@ -55,33 +55,33 @@
       "sourceType": "github"
     },
     "testing-laravel-rust-apps": {
-      "commit": "2b825621c61a6118256dcc3186a084f18ef2da4b",
-      "computedHash": "8eeef371404a96a054fdb39239e5de9b7ce5c977788789c55960e5dec749c97e",
-      "ref": "v0.5.0",
+      "commit": "6f13e0f7ab4a0382e915c1e3bc6dbfe2dda8f546",
+      "computedHash": "9ee983174aef90a2336ea37de1b0c8a9c144226bc4c8b523c6903a2f5f43d808",
+      "ref": "v0.7.0",
       "skillPath": ".agents/skills/testing-laravel-rust-apps/SKILL.md",
       "source": "laravel/rust",
       "sourceType": "github"
     },
     "upgrading-laravel-rust": {
-      "commit": "2b825621c61a6118256dcc3186a084f18ef2da4b",
+      "commit": "6f13e0f7ab4a0382e915c1e3bc6dbfe2dda8f546",
       "computedHash": "1a46bbaabb58e03611376c41c9035625ab18bd1952744d73e45a67e9ad0e6959",
-      "ref": "v0.5.0",
+      "ref": "v0.7.0",
       "skillPath": ".agents/skills/upgrading-laravel-rust/SKILL.md",
       "source": "laravel/rust",
       "sourceType": "github"
     },
     "validation-and-input": {
-      "commit": "2b825621c61a6118256dcc3186a084f18ef2da4b",
+      "commit": "6f13e0f7ab4a0382e915c1e3bc6dbfe2dda8f546",
       "computedHash": "54f8ee4992325ca38b073a16eab773b25b9bae60431d1c95bc7e045e91122650",
-      "ref": "v0.5.0",
+      "ref": "v0.7.0",
       "skillPath": ".agents/skills/validation-and-input/SKILL.md",
       "source": "laravel/rust",
       "sourceType": "github"
     },
     "writing-laravel-rust-apps": {
-      "commit": "2b825621c61a6118256dcc3186a084f18ef2da4b",
-      "computedHash": "6186f5e1dba8fc5d95d0c54602ad7d29e7234710f6bae826dd05fcaece368148",
-      "ref": "v0.5.0",
+      "commit": "6f13e0f7ab4a0382e915c1e3bc6dbfe2dda8f546",
+      "computedHash": "4376659da14797bf625ec926fc7908f3b55daa6023102177702c513ff5c662ed",
+      "ref": "v0.7.0",
       "skillPath": ".agents/skills/writing-laravel-rust-apps/SKILL.md",
       "source": "laravel/rust",
       "sourceType": "github"
