@@ -66,7 +66,7 @@ pub(super) async fn describe(app: &TestApp, user: &str) -> Value {
 }
 
 #[laravel::test]
-async fn ac_padmin_01_tabs_follow_the_product_without_a_sidebar_group() {
+async fn ac_padmin_01_tabs_follow_the_product_without_sidebar_links() {
     let app = app().await;
     let data = describe(&app, "ada").await;
     let slots = data["slots"].as_array().expect("leaf slots");
@@ -90,7 +90,8 @@ async fn ac_padmin_01_tabs_follow_the_product_without_a_sidebar_group() {
             .as_array()
             .unwrap()
             .iter()
-            .all(|group| group["namespace"] != "commerce")
+            .flat_map(|group| group["items"].as_array().unwrap())
+            .all(|item| !handles.contains(&item["resource"].as_str().unwrap()))
     );
 }
 
@@ -150,17 +151,18 @@ async fn ac_padmin_03_the_editor_uses_the_administrators_language() {
             "The CMS displays extension messages verbatim: {message}"
         );
     }
+    let product_tabs = ["commerce.variants", "commerce.options", "commerce.prices"];
     for (en, nl) in en["resources"]
         .as_array()
         .unwrap()
         .iter()
-        .filter(|item| item["namespace"] == "commerce")
+        .filter(|item| product_tabs.contains(&item["handle"].as_str().unwrap()))
         .zip(
             nl["resources"]
                 .as_array()
                 .unwrap()
                 .iter()
-                .filter(|item| item["namespace"] == "commerce"),
+                .filter(|item| product_tabs.contains(&item["handle"].as_str().unwrap())),
         )
     {
         assert_eq!(en["handle"], nl["handle"]);

@@ -16,6 +16,8 @@ include = ["src/**", "database/migrations/**", "build.rs", "Cargo.toml", "README
 # its test targets (see the workspace manifest).
 [dependencies]
 async-trait.workspace = true
+hex.workspace = true
+hmac.workspace = true
 laravel-rust = { workspace = true, features = ["database"] }
 oxleaf.workspace = true
 oxleaf-commerce-pricing.workspace = true

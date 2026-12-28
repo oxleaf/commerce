@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- [Orders in the admin](crates/commerce/README.md#order-administration) lets
+  operators find orders by market, check payments and emails, cancel or fulfill
+  an order, record a VAT decision and resend customer emails. Run `migrate`
+  with the application keys for existing orders before accepting new orders.
+
 ## 0.1.0-alpha.8
 
 Requires [Oxleaf CMS `0.1.0-beta.3`](https://github.com/oxleaf/cms/releases/tag/v0.1.0-beta.3)

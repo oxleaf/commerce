@@ -27,6 +27,9 @@ pub(crate) struct Order {
     pub(crate) no_payment_required: bool,
     /// Contact and addresses encrypted with the application's key.
     pub(crate) customer: String,
+    /// Lookup of the checkout email under the application key.
+    #[serde(skip)]
+    pub(crate) email_index: Option<String>,
     /// The immutable price, tax, shipping and line details at placement.
     pub(crate) snapshot: String,
     pub(crate) vat_status: String,

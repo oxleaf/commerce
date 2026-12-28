@@ -26,17 +26,17 @@ pub(crate) struct PaymentSummary {
     pub(crate) id: Uuid,
     order: Uuid,
     site: String,
-    gateway: String,
-    currency: String,
-    amount: i64,
-    status: String,
-    financial_status: FinancialStatus,
-    refunded: i64,
-    reserved: i64,
-    remaining: i64,
-    charged_back: i64,
+    pub(crate) gateway: String,
+    pub(crate) currency: String,
+    pub(crate) amount: i64,
+    pub(crate) status: String,
+    pub(crate) financial_status: FinancialStatus,
+    pub(crate) refunded: i64,
+    pub(crate) reserved: i64,
+    pub(crate) remaining: i64,
+    pub(crate) charged_back: i64,
     attention: Option<String>,
-    attention_reasons: Vec<String>,
+    pub(crate) attention_reasons: Vec<String>,
     #[schemars(with = "Option<WireTime>")]
     #[serde(serialize_with = "crate::ops::time::serialize_option")]
     chargeback_opened_at: Option<Timestamp>,
@@ -48,12 +48,12 @@ pub(crate) struct PaymentSummary {
     version: Version,
     #[schemars(with = "WireTime")]
     #[serde(serialize_with = "crate::ops::time::serialize")]
-    created_at: Timestamp,
+    pub(crate) created_at: Timestamp,
 }
 
 #[derive(Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
-enum FinancialStatus {
+pub(crate) enum FinancialStatus {
     Unconfirmed,
     Paid,
     PartiallyRefunded,
@@ -137,6 +137,30 @@ pub(crate) struct PaymentList {
 }
 
 impl PaymentList {
+    pub(crate) async fn for_order(
+        cx: &ReadCx<'_>,
+        order: Uuid,
+        page: Option<u32>,
+        per_page: Option<u32>,
+    ) -> Result<Page<PaymentSummary>, Error> {
+        let site = Order::query()
+            .use_write_connection()
+            .filter(Order::id.eq(order))
+            .value(Order::site)
+            .await
+            .map_err(db_failed)?
+            .ok_or_else(|| errors::not_found("order", order))?;
+        Self {
+            site: Some(site),
+            order: Some(order),
+            attention: None,
+            page,
+            per_page,
+        }
+        .run(cx)
+        .await
+    }
+
     pub(crate) async fn run(self, cx: &ReadCx<'_>) -> Result<Page<PaymentSummary>, Error> {
         let sites = orders::visible_sites(cx, self.site.as_deref()).await?;
         let paging = Paging::checked(self.page, self.per_page)?;

@@ -12,6 +12,9 @@ repository = "https://github.com/oxleaf/commerce"
 [workspace.dependencies]
 # The rate provider trait (`#[async_trait::async_trait]`); core pins =0.1.92.
 async-trait = "0.1.92"
+# The keyed lookup for encrypted order email addresses.
+hex = "0.4.3"
+hmac = "0.13.0"
 oxleaf-commerce-pricing = { path = "crates/commerce-pricing", version = "=0.1.0-alpha.8" }
 # Money lives in its own repository with its own version line.
 oxleaf-money = "0.1.0-alpha.2"
