@@ -1,17 +1,17 @@
 use laravel::str::Uuid;
 use laravel::time::Timestamp;
+use oxleaf::Error;
 use oxleaf::action::{ExtensionBuilder, ReadCx};
 use oxleaf::admin::resource::{
     Column, Cond, Confirm, Control, Detail, LabelSource, Ref, Section, Success, Text, Tone,
 };
 use oxleaf::audit::ActorRef;
 use oxleaf::storage::{Storage, Version};
-use oxleaf::{Error, ErrorKind};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::{history, money, status_tones};
-use crate::capabilities::{ORDERS_MANAGE, ORDERS_VIEW};
+use crate::capabilities::ORDERS_VIEW;
 use crate::models::{Order, OrderStatus};
 use crate::ops::{
     errors,
@@ -321,6 +321,7 @@ read!(AdminOrderGet -> AdminOrderDetail, GET, ORDERS_VIEW);
 #[derive(Serialize, schemars::JsonSchema)]
 struct AdminOrderDetail {
     id: Uuid,
+    row_key: Uuid,
     number: String,
     site: String,
     market: String,
@@ -370,15 +371,7 @@ impl AdminOrderGet {
     async fn run(self, cx: &ReadCx<'_>) -> Result<AdminOrderDetail, Error> {
         let order = authorized_order(cx, self.order).await?;
         let (customer, quote) = purchase(&order)?;
-        let can_manage = match cx
-            .access()
-            .capability(cx.principal(), ORDERS_MANAGE.into(), Some(&order.site))
-            .await
-        {
-            Ok(()) => true,
-            Err(error) if error.kind == ErrorKind::PermissionDenied => false,
-            Err(error) => return Err(error),
-        };
+        let can_manage = super::can_manage(cx, &order.site).await?;
         let (placed_request_id, paid_request_id) = history::resend_ids(&order, can_manage);
         let cancel_state = if order.status == OrderStatus::AwaitingPayment {
             let payment = crate::payments::active(order.id).await?;
@@ -414,6 +407,7 @@ impl AdminOrderGet {
 
         Ok(AdminOrderDetail {
             id: order.id,
+            row_key: order.id,
             number: order.number,
             site: order.site,
             market: order.market,

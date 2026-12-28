@@ -89,6 +89,7 @@ macro_rules! catalog_action {
     };
 }
 
+mod amount;
 mod options;
 mod orders;
 mod prices;

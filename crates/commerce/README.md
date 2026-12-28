@@ -148,12 +148,37 @@ email history. The financial status is independent of fulfillment.
 With `commerce.orders.manage` on the same site, you can cancel an unpaid order,
 mark a paid one as fulfilled or record a VAT decision. A cancellation can wait
 for the payment provider. Check the order status before treating it as cancelled.
-A VAT decision does not change the amount charged. Refunds and financial reviews
-are available through the existing CLI and MCP operations.
+A VAT decision does not change the amount charged.
 
 The Emails tab lets a manager request another overview or, for a settled
 positive amount, a receipt. The request keeps the original address, mail
 settings and link deadline. Check the history for the delivery outcome.
+
+### Refunds and financial reviews
+
+Open **Orders → Payments** on the order. The Payments and Refunds tables share
+a reference for each attempt. For example, `ORD-2612001-02` is the second
+attempt on order `ORD-2612001`. The table includes refunds made in the provider
+dashboard. People who can read orders can see this history. To act, you need
+`commerce.orders.manage` on the order's original site.
+
+Choose a payment's actions menu. **Full refund** asks you to confirm the
+remaining amount. **Partial refund** accepts a positive amount up to that
+balance in the payment currency. For example, enter `4.95` or `4,95` for
+EUR 4.95 and select **Request refund**. If the payment changed while the
+dialog was open, reload the order and check the new balance first.
+
+Commerce reserves the amount and the [payment worker](#hosted-payments-and-refunds)
+checks the provider before submitting it. Refresh the tab to check progress.
+Only a confirmed refund counts as returned money. A pending or uncertain refund
+keeps its amount reserved. Check an uncertain outcome with the provider before
+requesting another refund. Refunding money leaves the order, inventory and
+customer emails unchanged.
+
+Review a chargeback, late payment or duplicate payment separately. Each action
+records the selected reason without moving money. The payment shows the latest
+decision, who made it and when. The audit log keeps all decisions. Operational
+warnings such as a missing payment notification clear only after recovery.
 
 ### Upgrading an existing shop
 
@@ -165,6 +190,10 @@ keys and rerun the migration. Keep earlier keys in `APP_PREVIOUS_KEYS` when
 rotating `APP_KEY` so earlier orders remain readable and searchable. After a
 rotation, clear any active email filter and enter the address again. Old
 filter links cannot include new orders and are rejected.
+
+The payment migration numbers earlier attempts on each order by creation time
+and then id. It preserves all existing payment ids and refund associations.
+Stop old payment writers before migrating and restart workers on the new version.
 
 ## What commerce registers
 
@@ -179,7 +208,7 @@ filter links cannot include new orders and are rejected.
   changes with codes such as `commerce.prices_set` and targets such as `commerce.price_list`.
 - Only commerce's own actions write the 27 `commerce_` tables.
 - `CommerceAdmin` also registers the product tabs, their form actions and reads,
-  and the Orders screen with its admin-only reads.
+  and the Orders screen with its admin-only reads and refund forms.
 
 ### Capabilities and roles
 
@@ -979,6 +1008,7 @@ result before acting again.
 - `commerce_payment_list` filters by `order`, `site` and `attention`. Use
   `{"attention":true}` for the worklist. `commerce_payment_get` takes the local `payment` id
   and returns the financial state, amounts and refund history, including dashboard refunds.
+  Both reads expose `payment_reference` for display. Keep using the local id for actions.
 - `commerce_payment_start` takes `order` and an optional `gateway`. A manager can retrieve
   the hosted link from the payment detail while the checkout is open.
 - `commerce_payment_review` records who reviewed a chargeback, late receipt or duplicate

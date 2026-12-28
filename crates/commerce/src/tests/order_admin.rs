@@ -234,7 +234,7 @@ async fn ac_oadmin_03_management_alone_never_exposes_orders_or_search() {
     assert!(menu(&describe(&app, "reader").await).is_some());
 }
 
-async fn action(app: &TestApp, user: &str, name: &str, input: Value) -> TestResponse {
+pub(super) async fn action(app: &TestApp, user: &str, name: &str, input: Value) -> TestResponse {
     app.as_user(user)
         .request("POST", &format!("/admin/api/actions/{name}"))
         .json(input)

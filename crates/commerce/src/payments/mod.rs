@@ -38,6 +38,10 @@ pub(crate) async fn manage(cx: &impl Guarded, payment: Uuid) -> Result<(), Error
     crate::orders::manage(cx, find(payment).await?.order_id).await
 }
 
+pub(crate) fn reference(order_number: &str, attempt_number: i64) -> String {
+    format!("{order_number}-{attempt_number:02}")
+}
+
 pub(crate) async fn find(id: Uuid) -> Result<PaymentAttempt, Error> {
     PaymentAttempt::query()
         .use_write_connection()
@@ -126,14 +130,21 @@ const BATCH: u64 = 50;
 
 /// A disabled gateway must still recognize previously submitted payments. A live
 /// credential must never be used for a test attempt or vice versa.
+pub(crate) fn original_provider(
+    settings: &CommerceSettings,
+    gateway: &str,
+    mode: &str,
+) -> Option<Arc<dyn PaymentProvider>> {
+    settings
+        .payment_provider(gateway)
+        .filter(|provider| provider.mode().key() == mode)
+}
+
 fn provider(
     settings: &CommerceSettings,
     attempt: &PaymentAttempt,
 ) -> Result<Arc<dyn PaymentProvider>, Error> {
-    settings
-        .payment_provider(&attempt.gateway)
-        .filter(|provider| provider.mode().key() == attempt.mode)
-        .ok_or_else(gateways::unavailable)
+    original_provider(settings, &attempt.gateway, &attempt.mode).ok_or_else(gateways::unavailable)
 }
 
 fn matches_payment(attempt: &PaymentAttempt, observed: &Payment) -> bool {

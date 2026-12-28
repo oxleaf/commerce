@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- [Refunds and financial reviews](crates/commerce/README.md#refunds-and-financial-reviews)
+  are available on the Payments tab of an order. Run `migrate` to give each payment
+  attempt a permanent reference shared by the admin, CLI and MCP.
 - [Orders in the admin](crates/commerce/README.md#order-administration) lets
   operators find orders by market, check payments and emails, cancel or fulfill
   an order, record a VAT decision and resend customer emails. Run `migrate`
