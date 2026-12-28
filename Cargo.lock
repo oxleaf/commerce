@@ -2740,6 +2740,8 @@ name = "oxleaf-commerce"
 version = "0.1.0-alpha.8"
 dependencies = [
  "async-trait",
+ "hex",
+ "hmac",
  "laravel-rust",
  "oxleaf",
  "oxleaf-commerce-pricing",

@@ -6,15 +6,49 @@ use laravel::str::Uuid;
 use oxleaf::Error;
 use oxleaf::action::Outcome;
 use oxleaf::storage::Version;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::reads::{OrderSummary, summary};
 use crate::catalog::{db_failed, next_version};
 use crate::events::{OrderCancelled, OrderExpired, OrderFulfilled, OrderPaid, OrderVatReviewed};
-use crate::models::{Order, OrderStatus};
+use crate::models::{Order, OrderStatus, PaymentAttempt};
 use crate::ops::{OpCx, Target, changed, errors, input::check_base};
 use crate::payments;
+
+#[derive(Clone, Copy, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum CancellationState {
+    Available,
+    Pending,
+    Blocked,
+}
+
+impl CancellationState {
+    pub(crate) fn for_payment(payment: Option<&PaymentAttempt>) -> Self {
+        let Some(payment) = payment else {
+            return Self::Available;
+        };
+        if payment.confirmed_at.is_some() {
+            Self::Blocked
+        } else if payment.cancel_requested {
+            Self::Pending
+        } else if not_submitted(payment) || (payment.cancelable && payment.provider_id.is_some()) {
+            Self::Available
+        } else {
+            Self::Blocked
+        }
+    }
+}
+
+fn not_submitted(payment: &PaymentAttempt) -> bool {
+    payment.status == "requested" && payment.submitted_at.is_none()
+}
+
+pub(crate) fn vat_review_open(order: &Order) -> bool {
+    order.vat_review.as_deref() == Some("pending")
+        && !matches!(order.status, OrderStatus::Cancelled | OrderStatus::Expired)
+}
 
 /// A review records the tax decision. Any correction and refund are separate operations.
 #[derive(Clone, Copy, Debug, Deserialize, schemars::JsonSchema)]
@@ -87,10 +121,7 @@ impl Change {
                 order.status == OrderStatus::AwaitingPayment
             }
             Self::Fulfill(_) => order.status == OrderStatus::Paid,
-            Self::Review(_, _) => {
-                order.vat_review.as_deref() == Some("pending")
-                    && !matches!(order.status, OrderStatus::Cancelled | OrderStatus::Expired)
-            }
+            Self::Review(_, _) => vat_review_open(&order),
             Self::Confirm => matches!(
                 order.status,
                 OrderStatus::AwaitingPayment | OrderStatus::Paid | OrderStatus::Fulfilled
@@ -224,19 +255,21 @@ impl Change {
                 Ok(None)
             };
         };
-        if payment.confirmed_at.is_some() {
-            return Err(payment_in_progress());
-        }
         let complete = matches!(self, Self::CompleteCancellation);
-        let unsent = payment.status == "requested" && payment.submitted_at.is_none();
+        let unsent = not_submitted(&payment);
         if complete {
-            if !payment.cancel_requested || !payments::ended(&payment.status) {
+            if payment.confirmed_at.is_some()
+                || !payment.cancel_requested
+                || !payments::ended(&payment.status)
+            {
                 return Err(payment_in_progress());
             }
-        } else if payment.cancel_requested {
-            return Ok(Some(Outcome::unchanged(summary(order)?)));
-        } else if !unsent && (!payment.cancelable || payment.provider_id.is_none()) {
-            return Err(payment_in_progress());
+        } else {
+            match CancellationState::for_payment(Some(&payment)) {
+                CancellationState::Available => {}
+                CancellationState::Pending => return Ok(Some(Outcome::unchanged(summary(order)?))),
+                CancellationState::Blocked => return Err(payment_in_progress()),
+            }
         }
         let waiting = !complete && !unsent;
         let version = next_version(payment.version)?;

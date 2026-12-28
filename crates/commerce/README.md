@@ -75,7 +75,8 @@ that finds everything in step changes nothing.
 
 The site can add three tabs to its product editor. Oxleaf supplies the tables,
 dialogs, translations and conflict handling. The existing headless registration
-continues to work. To enable the tabs, use the same type in both registrations
+continues to work. To enable the tabs and [Orders](#order-administration),
+use the same type in both registrations
 in place of `Commerce` and `CommerceServiceProvider::new`.
 
 ```rust
@@ -129,6 +130,42 @@ The catalogue and price permissions below apply independently. A manager can
 change prices only on lists they manage across all affected sites. The tabs
 add no storefront scripts, database migrations, CLI commands or MCP tools.
 
+## Order administration
+
+With the [admin registration](#product-administration), open **Commerce → Orders**.
+The first market by name opens automatically. Choose another market to see its
+orders. The market recorded at checkout stays with the order, even when a site
+moves. A removed market remains available by its handle while you can read an
+order there.
+
+You need `commerce.orders.view` on the order's site. Search by the start of
+an order number or enter the full checkout email address in the email filter
+and select the search option. The email comparison ignores case and surrounding
+spaces. Filter by status or outstanding VAT review. Open an order to see its
+original items, shipping and totals, customer details, payment attempts and
+email history. The financial status is independent of fulfillment.
+
+With `commerce.orders.manage` on the same site, you can cancel an unpaid order,
+mark a paid one as fulfilled or record a VAT decision. A cancellation can wait
+for the payment provider. Check the order status before treating it as cancelled.
+A VAT decision does not change the amount charged. Refunds and financial reviews
+are available through the existing CLI and MCP operations.
+
+The Emails tab lets a manager request another overview or, for a settled
+positive amount, a receipt. The request keeps the original address, mail
+settings and link deadline. Check the history for the delivery outcome.
+
+### Upgrading an existing shop
+
+Run `migrate` before reopening checkout, including on headless installations.
+Pause old writers during this upgrade. The migration reads encrypted customer
+details in batches and adds a keyed index for exact email matches. It needs the
+original application keys. If an order cannot be decrypted, restore the required
+keys and rerun the migration. Keep earlier keys in `APP_PREVIOUS_KEYS` when
+rotating `APP_KEY` so earlier orders remain readable and searchable. After a
+rotation, clear any active email filter and enter the address again. Old
+filter links cannot include new orders and are rejected.
+
 ## What commerce registers
 
 `Commerce` registers everything under the namespace `commerce`; `extension_list` shows it.
@@ -141,7 +178,8 @@ add no storefront scripts, database migrations, CLI commands or MCP tools.
 - **Capabilities, audit codes and target kinds**: see below; the audit log names commerce's
   changes with codes such as `commerce.prices_set` and targets such as `commerce.price_list`.
 - Only commerce's own actions write the 27 `commerce_` tables.
-- `CommerceAdmin` also registers the product tabs and their form actions and reads.
+- `CommerceAdmin` also registers the product tabs, their form actions and reads,
+  and the Orders screen with its admin-only reads.
 
 ### Capabilities and roles
 

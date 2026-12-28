@@ -2,6 +2,7 @@
 //! All later reads use the immutable purchase, regardless of catalogue changes.
 
 pub(crate) mod checkout;
+pub(crate) mod email_index;
 pub(crate) mod input;
 pub(crate) mod lifecycle;
 pub(crate) mod messages;

@@ -59,6 +59,14 @@ pub(crate) struct OrderMailList {
 }
 
 impl OrderMailList {
+    pub(crate) fn for_order(order: Uuid, page: Option<u32>, per_page: Option<u32>) -> Self {
+        Self {
+            order,
+            page,
+            per_page,
+        }
+    }
+
     pub(crate) async fn run(self, cx: &ReadCx<'_>) -> Result<Page<MailSummary>, Error> {
         let site = Order::query()
             .use_write_connection()
@@ -134,7 +142,7 @@ impl ResendOrderMail {
     }
 }
 
-pub(super) fn settled(order: &Order) -> bool {
+pub(crate) fn settled(order: &Order) -> bool {
     matches!(order.status, OrderStatus::Paid | OrderStatus::Fulfilled)
         && order.gross > 0
         && !order.no_payment_required

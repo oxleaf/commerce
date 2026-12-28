@@ -388,6 +388,8 @@ async fn save(
     cart: &Cart,
     confirmation_digest: String,
 ) -> Result<Outcome<OrderSummary>, Error> {
+    let email_index =
+        super::email_index::current(&review.checkout.email).map_err(errors::internal)?;
     let customer = laravel::crypt::encrypt(&review.checkout).map_err(errors::internal)?;
     let snapshot = serde_json::to_string(&review.quote).map_err(errors::internal)?;
     let taxes = &review.quote.taxes;
@@ -425,6 +427,7 @@ async fn save(
         shipping: taxes.shipping.gross,
         oversold: false,
         customer: customer,
+        email_index: Some(email_index),
         snapshot: snapshot,
         vat_status: vat_status.to_owned(),
         vat_checked_at: review.vat.checked_at,
@@ -445,20 +448,7 @@ async fn save(
     })
     .await
     .map_err(db_failed)?;
-    let lines: Vec<_> = review
-        .quote
-        .lines
-        .iter()
-        .map(|line| {
-            values! {
-                order_id:order.id,variant_id:line.variant.0,quantity:line.quantity.get()
-            }
-        })
-        .collect();
-    db::table("commerce_order_lines")
-        .insert(lines)
-        .await
-        .map_err(db_failed)?;
+    save_lines(order.id, &review.quote.lines).await?;
     let last_visit = if review.visitor.is_some() {
         cx.now
     } else {
@@ -487,6 +477,24 @@ async fn save(
         }));
     }
     Ok(result)
+}
+
+async fn save_lines(order: Uuid, lines: &[checkout::FrozenLine]) -> Result<(), Error> {
+    let rows: Vec<_> = lines
+        .iter()
+        .map(|line| {
+            values! {
+                order_id: order,
+                variant_id: line.variant.0,
+                quantity: line.quantity.get()
+            }
+        })
+        .collect();
+    db::table("commerce_order_lines")
+        .insert(rows)
+        .await
+        .map_err(db_failed)?;
+    Ok(())
 }
 
 /// Only a payable balance keeps a cart for a later payment attempt.

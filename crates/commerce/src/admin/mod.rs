@@ -1,4 +1,4 @@
-//! Native tabs on the product editor. Oxleaf builds the descriptions before
+//! Order administration and native product tabs. Oxleaf builds the descriptions before
 //! the site's Commerce service provider boots, so both use the same type list.
 
 use std::marker::PhantomData;
@@ -9,8 +9,8 @@ use oxleaf::{Error, Extension};
 
 use crate::{Commerce, CommerceBuilder, CommerceServiceProvider};
 
-// These reads supply the editor's rows and conflict reloads. The regular
-// catalogue and price reads remain the interface for the CLI and MCP.
+// The admin projections are private to the editor. The existing reads remain
+// the interface for the CLI and MCP.
 macro_rules! read {
     ($input:ident -> $output:ty, $wire:expr, $view:expr) => {
         impl oxleaf::action::Read for $input {
@@ -18,8 +18,8 @@ macro_rules! read {
             const META: oxleaf::action::ReadMeta = oxleaf::action::ReadMeta {
                 name: $wire,
                 struct_name: stringify!($input),
-                title: "Read product editor data",
-                description: "Load product data for the Oxleaf editor.",
+                title: "Read Commerce admin data",
+                description: "Load Commerce data for the Oxleaf admin.",
                 needs: &[oxleaf::action::Permission::Capability(
                     oxleaf::auth::Capability::Extension($view),
                 )],
@@ -90,6 +90,7 @@ macro_rules! catalog_action {
 }
 
 mod options;
+mod orders;
 mod prices;
 mod variants;
 
@@ -134,7 +135,7 @@ impl<T: ContentType> ProductTypes for T {
     const HANDLES: &'static [&'static str] = &[T::HANDLE];
 }
 
-/// Commerce with the Variants, Options and Prices tabs on the site's products.
+/// Commerce with order management and the Variants, Options and Prices tabs on products.
 ///
 /// Register this extension in place of [`Commerce`] and use its [`Self::provider`]
 /// to mark the same types as purchasable.
@@ -164,5 +165,6 @@ impl<T: ProductTypes> Extension for CommerceAdmin<T> {
         variants::register(ext, T::HANDLES);
         options::register(ext, T::HANDLES);
         prices::register(ext, T::HANDLES);
+        orders::register(ext);
     }
 }

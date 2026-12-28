@@ -99,20 +99,35 @@ pub(crate) fn summary(order: &Order) -> Result<OrderSummary, Error> {
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct OrderList {
-    site: Option<String>,
-    status: Option<OrderStatus>,
-    vat_review: Option<String>,
+    pub(crate) site: Option<String>,
+    pub(crate) status: Option<OrderStatus>,
+    pub(crate) vat_review: Option<String>,
     /// Prefix of the public order number.
-    q: Option<String>,
-    page: Option<u32>,
-    per_page: Option<u32>,
+    pub(crate) q: Option<String>,
+    pub(crate) page: Option<u32>,
+    pub(crate) per_page: Option<u32>,
 }
 
 impl OrderList {
     pub(crate) async fn run(self, cx: &ReadCx<'_>) -> Result<Page<OrderSummary>, Error> {
         let sites = super::visible_sites(cx, self.site.as_deref()).await?;
+        let page = self.page(&sites, None, None).await?;
+        Ok(Page {
+            items: page.items.iter().map(summary).collect::<Result<_, _>>()?,
+            total: page.total,
+            page: page.page,
+            per_page: page.per_page,
+        })
+    }
+
+    pub(crate) async fn page(
+        &self,
+        sites: &[String],
+        market: Option<&str>,
+        email_indexes: Option<&[String]>,
+    ) -> Result<Page<Order>, Error> {
         let paging = Paging::checked(self.page, self.per_page)?;
-        let matching = || self.matching(&sites);
+        let matching = || self.matching(sites, market, email_indexes);
         let total = matching().count().await.map_err(db_failed)?;
         let orders: Vec<Order> = matching()
             .order_by(Order::created_at.desc())
@@ -122,14 +137,24 @@ impl OrderList {
             .get()
             .await
             .map_err(db_failed)?;
-        let items = orders.iter().map(summary).collect::<Result<_, _>>()?;
-        Ok(paging.page(items, total))
+        Ok(paging.page(orders, total))
     }
 
-    fn matching(&self, sites: &[String]) -> db::Builder<Order> {
+    fn matching(
+        &self,
+        sites: &[String],
+        market: Option<&str>,
+        email_indexes: Option<&[String]>,
+    ) -> db::Builder<Order> {
         let mut query = Order::query()
             .use_write_connection()
             .filter(Order::site.is_in(sites));
+        if let Some(market) = market {
+            query = query.filter(Order::market.eq(market));
+        }
+        if let Some(indexes) = email_indexes {
+            query = query.filter(Order::email_index.is_in(indexes));
+        }
         if let Some(status) = self.status {
             query = query.filter(Order::status.eq(status));
         }
@@ -174,13 +199,8 @@ pub(crate) struct OrderDetail {
 
 impl OrderGet {
     pub(crate) async fn run(self, cx: &ReadCx<'_>) -> Result<OrderDetail, Error> {
-        let order = super::find(self.order).await?;
-        cx.access()
-            .capability(cx.principal(), ORDERS_VIEW.into(), Some(&order.site))
-            .await?;
-        let customer: CheckoutInput =
-            laravel::crypt::decrypt(&order.customer).map_err(errors::internal)?;
-        let snapshot: Quote = serde_json::from_str(&order.snapshot).map_err(errors::internal)?;
+        let order = authorized_order(cx, self.order).await?;
+        let (customer, snapshot) = purchase(&order)?;
         Ok(OrderDetail {
             summary: summary(&order)?,
             shipping: customer.delivery().clone(),
@@ -193,4 +213,19 @@ impl OrderGet {
             shipping_method: snapshot.shipping_method,
         })
     }
+}
+
+/// Authorize the stored order site before exposing any part of the purchase.
+pub(crate) async fn authorized_order(cx: &ReadCx<'_>, id: Uuid) -> Result<Order, Error> {
+    let order = super::find(id).await?;
+    cx.access()
+        .capability(cx.principal(), ORDERS_VIEW.into(), Some(&order.site))
+        .await?;
+    Ok(order)
+}
+
+pub(crate) fn purchase(order: &Order) -> Result<(CheckoutInput, Quote), Error> {
+    let customer = laravel::crypt::decrypt(&order.customer).map_err(errors::internal)?;
+    let snapshot = serde_json::from_str(&order.snapshot).map_err(errors::internal)?;
+    Ok((customer, snapshot))
 }
