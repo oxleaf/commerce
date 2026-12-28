@@ -8,6 +8,7 @@ use laravel::time::Timestamp;
 pub(crate) struct PaymentAttempt {
     pub(crate) id: Uuid,
     pub(crate) order_id: Uuid,
+    pub(crate) attempt_number: i64,
     pub(crate) gateway: String,
     pub(crate) mode: String,
     pub(crate) credential_id: String,

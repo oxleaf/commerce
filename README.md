@@ -27,8 +27,9 @@ Rust. Add a catalogue, prices, a guest cart and checkout to your site. Commerce 
 and shipping, handles Mollie payments and refunds, and sends order emails with a private
 status page. Manage the shop through Oxleaf's CLI and MCP. In the admin,
 edit variants, options, stock and prices in the
-[product editor](crates/commerce/README.md#product-administration) and
-[manage orders by market](crates/commerce/README.md#order-administration).
+[product editor](crates/commerce/README.md#product-administration),
+[manage orders by market](crates/commerce/README.md#order-administration) and
+[request refunds and review payments](crates/commerce/README.md#refunds-and-financial-reviews).
 See the [changelog](CHANGELOG.md) for upgrade instructions and current limits.
 
 ## Installing

@@ -20,7 +20,7 @@ const EMAILS: &str = "commerce_admin_order_emails";
 const ORDER: &str = "commerce_admin_order_get";
 const RESEND: &str = "commerce_order_mail_resend";
 
-async fn shop(extra: impl FnOnce(&mut CommerceBuilder)) -> (TestApp, MollieFake) {
+pub(super) async fn shop(extra: impl FnOnce(&mut CommerceBuilder)) -> (TestApp, MollieFake) {
     let builder = builder_with(|c| {
         c.payment_gateways(EN, &["mollie"])
             .payment_gateways(NL, &["mollie"]);
@@ -101,7 +101,7 @@ async fn ac_oadmin_23_payment_history_pages_attempts_and_shows_exact_balances() 
 }
 
 #[laravel::test]
-async fn ac_oadmin_24_payment_history_shows_concurrent_attention_without_financial_actions() {
+async fn ac_oadmin_24_payment_history_shows_each_reason_without_starting_another_payment() {
     let (app, fake) = shop(|_| {}).await;
     let customer = payment::paid(&app, &fake).await;
     fake.fail_refund();
@@ -132,17 +132,18 @@ async fn ac_oadmin_24_payment_history_shows_concurrent_attention_without_financi
 
     let description = describe(&app, "noor").await;
     let resource = orders(&description);
-    for action in [
-        "commerce_payment_refund",
-        "commerce_payment_start",
-        "commerce_payment_review",
-    ] {
-        assert!(!resource.to_string().contains(action));
-    }
+    assert!(!resource.to_string().contains("commerce_payment_start"));
+    assert!(!resource.to_string().contains("commerce_payment_refund"));
     let table = related_table(resource, "payments");
     assert_eq!(table["read"], PAYMENTS);
     assert_eq!(table["header_controls"], json!([]));
-    assert_eq!(table["row_controls"], json!([]));
+    assert!(
+        table["row_controls"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|control| control["input"]["payment"] == json!({"row":"id"}))
+    );
     let badges = table["columns"]
         .as_array()
         .unwrap()

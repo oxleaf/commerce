@@ -5,6 +5,7 @@ use std::future::{Ready, ready};
 use std::sync::Arc;
 use std::time::Duration;
 
+use laravel::db;
 use laravel::str::Uuid;
 use laravel::time::{Timestamp, ToSpan};
 use oxleaf::Error;
@@ -83,10 +84,12 @@ impl StartPayment {
             .ok_or_else(unavailable)?;
 
         let site = crate::cart::reads::site(&order.site).await?;
+        let attempt_number = next_attempt_number(order.id).await?;
         let id = laravel::str::uuid();
         let attempt = laravel::model::create!(PaymentAttempt {
             id: id,
             order_id: order.id,
+            attempt_number: attempt_number,
             gateway: gateway,
             mode: provider.mode().key(),
             credential_id: provider.credential_id(),
@@ -116,6 +119,19 @@ impl StartPayment {
             json!({"status":"requested"}),
         ))
     }
+}
+
+// The caller holds the order lock that also serializes retries and cancellations.
+async fn next_attempt_number(order: Uuid) -> Result<i64, Error> {
+    db::table("commerce_payments")
+        .use_write_connection()
+        .filter(PaymentAttempt::order_id.eq(order))
+        .max::<i64>(PaymentAttempt::attempt_number)
+        .await
+        .map_err(db_failed)?
+        .unwrap_or(0)
+        .checked_add(1)
+        .ok_or_else(|| errors::internal("The payment attempt number cannot grow."))
 }
 
 pub(crate) fn payable(order: &Order, now: Timestamp) -> bool {

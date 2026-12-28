@@ -7,12 +7,16 @@ use laravel::time::Timestamp;
 use oxleaf::Error;
 use oxleaf::action::{ExtensionBuilder, ReadCx};
 use oxleaf::admin::resource::{
-    Column, Cond, Confirm, Control, Detail, Ref, Section, Success, Table, Text, Tone,
+    Column, Cond, Confirm, Control, Detail, Form, FormField, Ref, Section, Success, Table, Text,
+    Tone,
 };
 use oxleaf::query::Page;
+use oxleaf::schema::FieldType;
+use oxleaf::storage::Version;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use super::{refund, refund_history, review};
 use crate::capabilities::ORDERS_VIEW;
 use crate::models::Order;
 use crate::ops::input::WireTime;
@@ -32,11 +36,14 @@ pub(super) fn tabs(detail: Detail) -> Detail {
         .tab(
             "payments",
             ("Payments", "Betalingen"),
-            vec![Section::Related {
-                name: "payments",
-                heading: None,
-                table: payment_table(),
-            }],
+            vec![
+                Section::Related {
+                    name: "payments",
+                    heading: Some(("Payments", "Betalingen").into()),
+                    table: payment_table(),
+                },
+                refund_history::section(),
+            ],
         )
         .tab(
             "emails",
@@ -57,19 +64,17 @@ pub(super) fn resend_ids(order: &Order, can_manage: bool) -> (Option<Uuid>, Opti
 }
 
 fn payment_table() -> Table {
-    Table::read(PAYMENTS)
+    let table = Table::read(PAYMENTS)
+        .caption(("Payments", "Betalingen"))
         .input("order", Ref::Record("id"))
         .empty(("No payment attempts yet.", "Nog geen betaalpogingen."))
-        .column(Column::datetime(
-            "created_at",
-            ("Attempted at", "Poging op"),
-        ))
-        .column(Column::text(
-            "gateway",
-            ("Payment provider", "Betaalprovider"),
-        ))
         .column(
-            Column::badge("status", ("Attempt status", "Status betaalpoging"))
+            Column::text("payment_reference", ("Reference", "Referentie"))
+                .secondary("{gateway}", Cond::NotNull(Ref::Row("gateway"))),
+        )
+        .column(Column::datetime("created_at", ("Date", "Datum")))
+        .column(
+            Column::badge("status", ("Attempt", "Poging"))
                 .tone("requested", Tone::Neutral, ("Requested", "Aangevraagd"))
                 .tone("creating", Tone::Neutral, ("Starting", "Wordt gestart"))
                 .tone("open", Tone::Neutral, ("Open", "Open"))
@@ -82,37 +87,133 @@ fn payment_table() -> Table {
                 .tone("expired", Tone::Neutral, ("Expired", "Verlopen")),
         )
         .column(financial_status())
-        .column(Column::text("amount", ("Amount", "Bedrag")))
-        .column(Column::text("refunded", ("Refunded", "Terugbetaald")))
-        .column(Column::text(
-            "reserved",
-            ("Refund pending", "Terugbetaling in behandeling"),
+        .column(Column::text("amount", ("Amount", "Bedrag")).with_badge(
+            Cond::Eq(Ref::Row("has_chargeback"), json!(true)),
+            Tone::Danger,
+            ("Charged back {charged_back}", "Teruggeboekt {charged_back}"),
         ))
+        .column(
+            Column::text("refunded", ("Refunded", "Terugbetaald")).with_badge(
+                Cond::Eq(Ref::Row("has_reservation"), json!(true)),
+                Tone::Warning,
+                ("Pending {reserved}", "In behandeling {reserved}"),
+            ),
+        )
         .column(Column::text("remaining", ("Refundable", "Terugbetaalbaar")))
-        .column(Column::text(
-            "charged_back",
-            ("Charged back", "Teruggeboekt"),
+        .row_control(full_refund())
+        .row_control(partial_refund());
+    review::controls(table)
+}
+
+fn refund_control(
+    action: &'static str,
+    label: (&'static str, &'static str),
+    request: &'static str,
+) -> Control {
+    Control::dispatch(action, label)
+        .input("order", Ref::Record("id"))
+        .input("payment", Ref::Row("id"))
+        .input("base_version", Ref::Row("version"))
+        .input("currency", Ref::Row("currency"))
+        .input("request_id", Ref::Row(request))
+        .visible_when(Cond::NotNull(Ref::Row(request)))
+        .success(Success::toast(("Refund requested.", "Terugbetaling aangevraagd.")))
+        .error("stale_version", (
+            "This payment changed. Reload the order and choose the amount again.",
+            "Deze betaling is gewijzigd. Laad de bestelling opnieuw en kies het bedrag nogmaals.",
+        ))
+        .error("conflict:refund_unavailable", (
+            "This amount is no longer refundable. Reload the order to check the balance.",
+            "Dit bedrag kan niet meer worden terugbetaald. Laad de bestelling opnieuw om het saldo te controleren.",
+        ))
+        .error("conflict:refund_request_reused", (
+            "This request was already used. Reload the order to check its status.",
+            "Dit verzoek is al gebruikt. Laad de bestelling opnieuw om de status te controleren.",
+        ))
+        .error("conflict:refund_payment_mismatch", (
+            "The order or currency does not match the payment. Reload the order.",
+            "De bestelling of valuta hoort niet bij deze betaling. Laad de bestelling opnieuw.",
+        ))
+        .error("conflict:payment_unavailable", (
+            "The original payment provider is unavailable.",
+            "De oorspronkelijke betaalprovider is niet beschikbaar.",
         ))
 }
 
+fn full_refund() -> Control {
+    refund_control(
+        refund::FULL,
+        ("Full refund", "Volledig terugbetalen"),
+        "full_request_id",
+    )
+    .confirm(
+        Confirm::new(
+            Text::from((
+                "Refund {remaining} on {payment}?",
+                "{remaining} terugbetalen voor {payment}?",
+            ))
+            .arg("remaining", Ref::Row("remaining"))
+            .arg("payment", Ref::Row("payment_reference")),
+        )
+        .text((
+            "Request a refund of the entire available balance. The order and stock stay unchanged.",
+            "Vraag het volledige beschikbare bedrag terug. De bestelling en voorraad blijven ongewijzigd.",
+        ))
+        .confirm_label(("Request refund", "Terugbetaling aanvragen"))
+        .danger(),
+    )
+}
+
+fn partial_refund() -> Control {
+    refund_control(
+        refund::PARTIAL,
+        ("Partial refund", "Gedeeltelijk terugbetalen"),
+        "partial_request_id",
+    )
+    .form(
+        Form::create(refund::PARTIAL)
+            .dialog(
+                Text::from((
+                    "Partial refund for {payment}",
+                    "Gedeeltelijke terugbetaling voor {payment}",
+                ))
+                .arg("payment", Ref::Row("payment_reference")),
+            )
+            .field(
+                FormField::of(
+                    FieldType::Text,
+                    "amount",
+                    Text::from(("Amount ({currency})", "Bedrag ({currency})"))
+                        .arg("currency", Ref::Row("currency")),
+                )
+                .required()
+                .help(
+                    Text::from((
+                        "Maximum {remaining}. Use a comma or period for decimals.",
+                        "Maximaal {remaining}. Gebruik een komma of punt voor decimalen.",
+                    ))
+                    .arg("remaining", Ref::Row("remaining")),
+                ),
+            )
+            .submit(("Request refund", "Terugbetaling aanvragen")),
+    )
+}
+
 fn financial_status() -> Column {
-    let status = Column::badge(
-        "financial_status",
-        ("Financial status", "Financiële status"),
-    )
-    .tone("unconfirmed", Tone::Neutral, ("Unconfirmed", "Onbevestigd"))
-    .tone("paid", Tone::Success, ("Paid", "Betaald"))
-    .tone(
-        "partially_refunded",
-        Tone::Warning,
-        ("Partially refunded", "Deels terugbetaald"),
-    )
-    .tone("refunded", Tone::Neutral, ("Refunded", "Terugbetaald"))
-    .tone(
-        "charged_back",
-        Tone::Danger,
-        ("Charged back", "Teruggeboekt"),
-    );
+    let status = Column::badge("financial_status", ("Financial status", "Financieel"))
+        .tone("unconfirmed", Tone::Neutral, ("Unconfirmed", "Onbevestigd"))
+        .tone("paid", Tone::Success, ("Paid", "Betaald"))
+        .tone(
+            "partially_refunded",
+            Tone::Warning,
+            ("Partially refunded", "Deels terugbetaald"),
+        )
+        .tone("refunded", Tone::Neutral, ("Refunded", "Terugbetaald"))
+        .tone(
+            "charged_back",
+            Tone::Danger,
+            ("Charged back", "Teruggeboekt"),
+        );
     [
         ("attention.chargeback", ("Chargeback", "Terugboeking")),
         (
@@ -286,13 +387,33 @@ struct OrderEmails {
     per_page: Option<u32>,
 }
 
-read!(OrderEmails -> Page<MailSummary>, EMAILS, ORDERS_VIEW);
+#[derive(Serialize, schemars::JsonSchema)]
+struct EmailRow {
+    row_key: Uuid,
+    #[serde(flatten)]
+    mail: MailSummary,
+}
+
+read!(OrderEmails -> Page<EmailRow>, EMAILS, ORDERS_VIEW);
 
 impl OrderEmails {
-    async fn run(self, cx: &ReadCx<'_>) -> Result<Page<MailSummary>, Error> {
-        OrderMailList::for_order(self.order, self.page, self.per_page)
+    async fn run(self, cx: &ReadCx<'_>) -> Result<Page<EmailRow>, Error> {
+        let page = OrderMailList::for_order(self.order, self.page, self.per_page)
             .run(cx)
-            .await
+            .await?;
+        Ok(Page {
+            items: page
+                .items
+                .into_iter()
+                .map(|mail| EmailRow {
+                    row_key: mail.id,
+                    mail,
+                })
+                .collect(),
+            total: page.total,
+            page: page.page,
+            per_page: page.per_page,
+        })
     }
 }
 
@@ -309,10 +430,19 @@ read!(OrderPayments -> Page<PaymentRow>, PAYMENTS, ORDERS_VIEW);
 impl OrderPayments {
     async fn run(self, cx: &ReadCx<'_>) -> Result<Page<PaymentRow>, Error> {
         let found = PaymentList::for_order(cx, self.order, self.page, self.per_page).await?;
+        let can_manage = match found.items.first() {
+            Some(payment) => super::can_manage(cx, &payment.site).await?,
+            None => false,
+        };
+        let settings = crate::reads::settings().await?;
+        let mut reviews = review::latest(&found.items).await?;
         let items = found
             .items
             .into_iter()
-            .map(PaymentRow::new)
+            .map(|payment| {
+                let latest = reviews.remove(&payment.id).unwrap_or_default();
+                PaymentRow::new(payment, can_manage, &settings, latest)
+            })
             .collect::<Result<_, _>>()?;
         Ok(Page {
             items,
@@ -326,6 +456,17 @@ impl OrderPayments {
 #[derive(Serialize, schemars::JsonSchema)]
 struct PaymentRow {
     id: Uuid,
+    // Oxleaf keeps open dialogs by row and control position. A provider change can
+    // add refund controls before the review actions without a new payment version.
+    row_key: String,
+    payment_reference: String,
+    version: Version,
+    currency: String,
+    can_manage: bool,
+    full_request_id: Option<Uuid>,
+    partial_request_id: Option<Uuid>,
+    #[serde(flatten)]
+    latest: review::Latest,
     gateway: String,
     status: String,
     financial_status: FinancialStatus,
@@ -334,6 +475,8 @@ struct PaymentRow {
     reserved: String,
     remaining: String,
     charged_back: String,
+    has_chargeback: bool,
+    has_reservation: bool,
     attention: BTreeMap<String, bool>,
     #[schemars(with = "WireTime")]
     #[serde(serialize_with = "crate::ops::time::serialize")]
@@ -341,10 +484,26 @@ struct PaymentRow {
 }
 
 impl PaymentRow {
-    fn new(payment: PaymentSummary) -> Result<Self, Error> {
+    fn new(
+        payment: PaymentSummary,
+        can_manage: bool,
+        settings: &crate::markets::CommerceSettings,
+        latest: review::Latest,
+    ) -> Result<Self, Error> {
         let amount = |minor| super::money(minor, &payment.currency);
+        let can_refund = can_manage
+            && payment.remaining > 0
+            && crate::payments::original_provider(settings, &payment.gateway, &payment.mode)
+                .is_some();
         Ok(Self {
             id: payment.id,
+            row_key: format!("{}:{}:{can_refund}", payment.id, payment.version),
+            payment_reference: payment.payment_reference,
+            version: payment.version,
+            can_manage,
+            full_request_id: can_refund.then(Uuid::new_v4),
+            partial_request_id: can_refund.then(Uuid::new_v4),
+            latest,
             gateway: payment.gateway,
             status: payment.status,
             financial_status: payment.financial_status,
@@ -353,6 +512,9 @@ impl PaymentRow {
             reserved: amount(payment.reserved)?,
             remaining: amount(payment.remaining)?,
             charged_back: amount(payment.charged_back)?,
+            has_chargeback: payment.charged_back > 0,
+            has_reservation: payment.reserved > 0,
+            currency: payment.currency,
             attention: payment
                 .attention_reasons
                 .into_iter()

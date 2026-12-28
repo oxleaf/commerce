@@ -19,7 +19,7 @@ use crate::payments;
 /// Delivery metadata only. The address and private link belong to the outgoing message.
 #[derive(Serialize, schemars::JsonSchema)]
 pub(crate) struct MailSummary {
-    id: Uuid,
+    pub(crate) id: Uuid,
     order: Uuid,
     kind: String,
     status: String,

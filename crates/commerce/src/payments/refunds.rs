@@ -10,6 +10,8 @@ use laravel::model::create;
 use laravel::str::Uuid;
 use oxleaf::Error;
 use oxleaf::action::Outcome;
+use oxleaf::storage::Version;
+use oxleaf_money::Currency;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -19,7 +21,7 @@ pub(crate) use reconcile::reconcile;
 use super::{changed, locked_payment, provider};
 use crate::catalog::{db_failed, next_version};
 use crate::models::{PaymentAttempt, PaymentRefund};
-use crate::ops::{OpCx, errors};
+use crate::ops::{OpCx, errors, input::check_base};
 
 /// The request identity also identifies this refund if the initial response is lost.
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -48,12 +50,23 @@ pub(crate) fn view(refund: &PaymentRefund) -> RefundView {
         amount: refund.amount,
         currency: refund.currency.clone(),
         status: refund.status.clone(),
-        source: if refund.created_by_kind == "extension" {
-            "dashboard"
-        } else {
-            "commerce"
-        },
+        source: source(&refund.created_by_kind),
     }
+}
+
+pub(crate) fn source(created_by_kind: &str) -> &'static str {
+    if created_by_kind == "extension" {
+        "dashboard"
+    } else {
+        "commerce"
+    }
+}
+
+/// The payment state confirmed by an administrator.
+pub(crate) struct RefundConfirmation {
+    pub(crate) order: Uuid,
+    pub(crate) currency: Currency,
+    pub(crate) version: Version,
 }
 
 /// The local charge and the provider balance each impose a ceiling.
@@ -93,6 +106,14 @@ pub(crate) fn totals(payment: &PaymentAttempt, refunds: &[PaymentRefund]) -> Tot
 }
 
 impl RefundPayment {
+    pub(crate) const fn new(payment: Uuid, request_id: Uuid, amount: Option<i64>) -> Self {
+        Self {
+            payment,
+            request_id,
+            amount,
+        }
+    }
+
     pub(crate) fn validate(&self, _: &OpCx<'_>) -> Ready<Result<(), Error>> {
         if self.amount.is_some_and(|amount| amount <= 0) {
             return ready(Err(errors::invalid_input(
@@ -105,7 +126,24 @@ impl RefundPayment {
     }
 
     pub(crate) async fn execute(self, cx: &OpCx<'_>) -> Result<Outcome<RefundView>, Error> {
+        self.reserve(cx, None).await
+    }
+
+    pub(crate) async fn reserve(
+        self,
+        cx: &OpCx<'_>,
+        confirmed: Option<RefundConfirmation>,
+    ) -> Result<Outcome<RefundView>, Error> {
         let (order, mut payment) = locked_payment(self.payment).await?;
+        if let Some(confirmed) = &confirmed
+            && (order.id != confirmed.order || payment.currency != confirmed.currency.code())
+        {
+            return Err(errors::conflict(
+                "refund_payment_mismatch",
+                json!({}),
+                "The payment does not match the confirmed order and currency.",
+            ));
+        }
         if let Some(previous) = PaymentRefund::query()
             .use_write_connection()
             .filter(PaymentRefund::id.eq(self.request_id))
@@ -121,6 +159,12 @@ impl RefundPayment {
                 return Err(reused_request());
             }
             return Ok(Outcome::unchanged(view(&previous)));
+        }
+
+        // A committed reservation advanced the payment's version. Only a fresh request
+        // needs to compare with the current version.
+        if let Some(confirmed) = confirmed {
+            check_base("payment", confirmed.version, &payment)?;
         }
 
         // A provider can key its idempotency cache across both payments and refunds.

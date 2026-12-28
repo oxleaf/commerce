@@ -108,14 +108,15 @@ struct Index {
 #[derive(Serialize, schemars::JsonSchema)]
 struct IndexPage {
     #[serde(flatten)]
-    rows: Page<Row>,
+    rows: Page<OrderRow>,
     market: Option<String>,
     email_filter: &'static str,
 }
 
 #[derive(Serialize, schemars::JsonSchema)]
-struct Row {
+struct OrderRow {
     id: Uuid,
+    row_key: Uuid,
     number: String,
     site: String,
     status: OrderStatus,
@@ -126,13 +127,14 @@ struct Row {
     vat_review_pending: bool,
 }
 
-impl TryFrom<Order> for Row {
+impl TryFrom<Order> for OrderRow {
     type Error = Error;
 
     fn try_from(order: Order) -> Result<Self, Error> {
         let vat_review_pending = crate::orders::lifecycle::vat_review_open(&order);
         Ok(Self {
             id: order.id,
+            row_key: order.id,
             number: order.number,
             site: order.site,
             status: order.status,
@@ -181,7 +183,7 @@ impl Index {
         sites: &[String],
         market: &str,
         indexes: Option<&[String]>,
-    ) -> Result<Page<Row>, Error> {
+    ) -> Result<Page<OrderRow>, Error> {
         let page = OrderList {
             site: None,
             status: self.status,
@@ -196,7 +198,7 @@ impl Index {
             items: page
                 .items
                 .into_iter()
-                .map(Row::try_from)
+                .map(OrderRow::try_from)
                 .collect::<Result<_, _>>()?,
             total: page.total,
             page: page.page,

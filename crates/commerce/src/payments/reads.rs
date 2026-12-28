@@ -25,8 +25,11 @@ use crate::orders;
 pub(crate) struct PaymentSummary {
     pub(crate) id: Uuid,
     order: Uuid,
-    site: String,
+    pub(crate) site: String,
+    pub(crate) payment_reference: String,
     pub(crate) gateway: String,
+    #[serde(skip)]
+    pub(crate) mode: String,
     pub(crate) currency: String,
     pub(crate) amount: i64,
     pub(crate) status: String,
@@ -40,12 +43,12 @@ pub(crate) struct PaymentSummary {
     #[schemars(with = "Option<WireTime>")]
     #[serde(serialize_with = "crate::ops::time::serialize_option")]
     chargeback_opened_at: Option<Timestamp>,
-    reviewed_reason: Option<String>,
-    reviewed_by: Option<Reviewer>,
+    pub(crate) reviewed_reason: Option<String>,
+    pub(crate) reviewed_by: Option<Reviewer>,
     #[schemars(with = "Option<WireTime>")]
     #[serde(serialize_with = "crate::ops::time::serialize_option")]
-    reviewed_at: Option<Timestamp>,
-    version: Version,
+    pub(crate) reviewed_at: Option<Timestamp>,
+    pub(crate) version: Version,
     #[schemars(with = "WireTime")]
     #[serde(serialize_with = "crate::ops::time::serialize")]
     pub(crate) created_at: Timestamp,
@@ -62,9 +65,9 @@ pub(crate) enum FinancialStatus {
 }
 
 #[derive(Serialize, schemars::JsonSchema)]
-struct Reviewer {
-    kind: String,
-    id: Option<Uuid>,
+pub(crate) struct Reviewer {
+    pub(crate) kind: String,
+    pub(crate) id: Option<Uuid>,
 }
 
 pub(crate) async fn summary(
@@ -72,11 +75,16 @@ pub(crate) async fn summary(
     order: &Order,
 ) -> Result<PaymentSummary, Error> {
     let refunds = refunds::history(attempt.id).await?;
-    PaymentSummary::new(attempt, &order.site, &refunds)
+    PaymentSummary::new(attempt, &order.site, &order.number, &refunds)
 }
 
 impl PaymentSummary {
-    fn new(payment: &PaymentAttempt, site: &str, history: &[PaymentRefund]) -> Result<Self, Error> {
+    fn new(
+        payment: &PaymentAttempt,
+        site: &str,
+        order_number: &str,
+        history: &[PaymentRefund],
+    ) -> Result<Self, Error> {
         let totals = refunds::totals(payment, history);
         let financial_status = if payment.confirmed_at.is_none() {
             FinancialStatus::Unconfirmed
@@ -101,7 +109,9 @@ impl PaymentSummary {
             id: payment.id,
             order: payment.order_id,
             site: site.to_owned(),
+            payment_reference: super::reference(order_number, payment.attempt_number),
             gateway: payment.gateway.clone(),
+            mode: payment.mode.clone(),
             currency: payment.currency.clone(),
             amount: payment.amount,
             status: payment.status.clone(),
@@ -182,9 +192,18 @@ impl PaymentList {
             query = query.filter(if attention { pending } else { !pending });
         }
         let total = query.count().await.map_err(db_failed)?;
+        let query = query.order_by(PaymentAttempt::created_at.desc());
+        let query = if self.order.is_some() {
+            query.order_by(PaymentAttempt::attempt_number.desc())
+        } else {
+            query
+        };
         let rows: Vec<PaymentRow> = query
-            .select(["commerce_payments.*", "commerce_orders.site"])
-            .order_by(PaymentAttempt::created_at.desc())
+            .select([
+                "commerce_payments.*",
+                "commerce_orders.site",
+                "commerce_orders.number",
+            ])
             .order_by(PaymentAttempt::id.desc())
             .offset(paging.offset())
             .limit(paging.limit())
@@ -209,7 +228,7 @@ impl PaymentList {
             .iter()
             .map(|row| {
                 let refunds = history.get(&row.attempt.id).map_or(&[][..], Vec::as_slice);
-                PaymentSummary::new(&row.attempt, &row.site, refunds)
+                PaymentSummary::new(&row.attempt, &row.site, &row.order_number, refunds)
             })
             .collect::<Result<_, _>>()?;
         Ok(paging.page(items, total))
@@ -219,6 +238,7 @@ impl PaymentList {
 struct PaymentRow {
     attempt: PaymentAttempt,
     site: String,
+    order_number: String,
 }
 
 impl FromRow for PaymentRow {
@@ -226,6 +246,7 @@ impl FromRow for PaymentRow {
         Ok(Self {
             attempt: PaymentAttempt::from_row(row)?,
             site: row.try_get("site")?,
+            order_number: row.try_get("number")?,
         })
     }
 }
@@ -256,7 +277,7 @@ impl PaymentGet {
             .await?;
         let refunds = refunds::history(self.payment).await?;
         Ok(PaymentDetail {
-            summary: PaymentSummary::new(&attempt, &order.site, &refunds)?,
+            summary: PaymentSummary::new(&attempt, &order.site, &order.number, &refunds)?,
             refunds: refunds.iter().map(refunds::view).collect(),
             checkout_url: checkout_url(cx, &order, &attempt).await?,
         })
@@ -324,7 +345,7 @@ impl ReviewPayment {
         update.await.map_err(db_failed)?;
         Ok(super::changed(
             cx,
-            PaymentSummary::new(&payment, &order.site, &history)?,
+            PaymentSummary::new(&payment, &order.site, &order.number, &history)?,
             &order,
             self.payment,
             details,
