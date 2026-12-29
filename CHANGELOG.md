@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.1.0-alpha.9
+
+Requires [Oxleaf CMS `0.1.0-beta.4`](https://github.com/oxleaf/cms/releases/tag/v0.1.0-beta.4)
+and Laravel Rust `0.7.0`. Upgrade both crates together, and update the site's Oxleaf frontend
+packages to match the CMS. This release has database migrations. Before you run `migrate`, read
+[Upgrading an existing shop](crates/commerce/README.md#upgrading-an-existing-shop): stop the old
+version and its workers first, and keep the original application keys.
 
 - [Refunds and financial reviews](crates/commerce/README.md#refunds-and-financial-reviews)
   are available on the Payments tab of an order. Run `migrate` to give each payment

@@ -12,8 +12,8 @@ Use these versions together in a Laravel Rust 0.7.0 application.
 
 ```toml
 [dependencies]
-oxleaf = "=0.1.0-beta.3"
-oxleaf-commerce = "=0.1.0-alpha.8"
+oxleaf = "=0.1.0-beta.4"
+oxleaf-commerce = "=0.1.0-alpha.9"
 ```
 
 Then install commerce with two lines:
